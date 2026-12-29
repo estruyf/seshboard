@@ -86,6 +86,7 @@ export function vibeModelOption(model: ModelConfigView): ModelOption {
   return { value: model.alias, displayName: model.displayName || model.alias, description: '', supportsEffort: efforts.length > 0, ...(efforts.length ? { efforts: efforts as Effort[] } : {}) };
 }
 
+const CLOSED = 'This Vibe session was closed';
 /** What a crash says on each session it took down. */
 const CRASHED = 'Vibe stopped. Send a message to continue the session.';
 /** What a steer says when the turn it was for was stopped before Vibe took it. */
@@ -275,7 +276,7 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
    * One turn in a throwaway fork of a session, read-only (Ask about this session, a companion's look): `servers` for
    * the fork alone, `allows` says which tool calls go through (by Vibe's name and the card's), any other is declined.
    */
-  const forkTurn = async ({ sessionId, cwd, prompt, onText, onFork, servers, allows }: { sessionId: string; cwd: string; prompt: string; onText(text: AskText): void; onFork(forkId: string): void; servers: ReturnType<typeof vibeServers>; allows(tool: string, card: { name: string; input: Record<string, unknown> }): boolean }): Promise<{ answer: string | null; error?: string; spent: number; usage: AskUsage[] | null }> => {
+  const forkTurn = async ({ sessionId, cwd, prompt, onText, onFork, servers, allows }: { sessionId: string; cwd: string; prompt: string; onText(text: AskText): void; onFork(forkId: string): void; servers: ReturnType<typeof vibeServers>; allows(tool: string, card: { name: string; input: Record<string, unknown> }): Promise<boolean> }): Promise<{ answer: string | null; error?: string; spent: number; usage: AskUsage[] | null }> => {
       let forkId: string | null = null;
       // What the fork spent: its totals in the last `session/statsUpdated` less those it was forked with (both are
       // the session's `token_usage`). None arrived: Vibe said nothing, and the spend is unknown.
@@ -289,6 +290,8 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
       let error: string | undefined;
       let turnId: string | null = null;
       let unaskedRan = false;
+      /** The checks of what ran unasked that are still under way: the answer waits for them. */
+      let checked: Promise<unknown> = Promise.resolve();
       let finish: () => void = () => {};
       const finished = new Promise<void>((resolve) => (finish = resolve));
       try {
@@ -340,11 +343,13 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
           // A tool Vibe's own config let run with no callback, that the fork may not use: the turn stops, and says why.
           entry: (entry) => {
             if (unaskedRan) return;
-            const tool = vibeRanUnasked(entry, (name, card) => allows(name, card) || vibeReadsOnly(card, cwd));
-            if (!tool) return;
-            unaskedRan = true;
-            error = unaskedMessage(tool, 'this turn');
-            if (turnId) void conn.request('turn/interrupt', { sessionId: id, expectedTurnId: turnId }).catch(() => {});
+            const check = vibeRanUnasked(entry, async (name, card) => (await allows(name, card)) || vibeReadsOnly(card, cwd)).then((tool) => {
+              if (!tool || unaskedRan) return;
+              unaskedRan = true;
+              error = unaskedMessage(tool, 'this turn');
+              if (turnId) void conn.request('turn/interrupt', { sessionId: id, expectedTurnId: turnId }).catch(() => {});
+            });
+            checked = Promise.all([checked, check]);
           },
         });
         running.set(id, {
@@ -362,15 +367,14 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
             const callbackId = str(callback.callbackId) ?? '';
             if (request.method !== 'callback/call' || !callbackId) throw new Error(READ_ONLY_REASON);
             const detail = obj(callback.detail);
-            let output: CallbackOutput | null = null;
+            const answered = (output: CallbackOutput) => conn.request('callback/result', { sessionId: id, result: { callbackId, output } });
             if (detail.kind === 'approval') {
               const effect = obj(detail.effect);
               const card = vibeToolCard(str(effect.toolName)?.trim() ?? '', obj(effect.input), { kind: str(effect.kind) });
-              output = { type: 'approval', decision: { type: allows(str(effect.toolName)?.trim() ?? '', card) ? 'approve' : 'deny' } };
+              void allows(str(effect.toolName)?.trim() ?? '', card).then((allowed) => answered({ type: 'approval', decision: { type: allowed ? 'approve' : 'deny' } })).catch(() => {});
             } else if (detail.kind === 'user_input') {
-              output = { type: 'user_input', result: { answers: [], cancelled: true } };
+              void answered({ type: 'user_input', result: { answers: [], cancelled: true } }).catch(() => {});
             }
-            if (output) void conn.request('callback/result', { sessionId: id, result: { callbackId, output } }).catch(() => {});
             return { callbackId, accepted: true };
           },
           crashed() {
@@ -390,6 +394,7 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
           if (turnId) await conn.request('turn/interrupt', { sessionId: id, expectedTurnId: turnId }).catch(() => {});
         }
         clearTimeout(timer);
+        await checked;
       } catch (failed) {
         error = (failed as Error).message;
       } finally {
@@ -419,7 +424,7 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
     // A companion's look: the same throwaway fork, with the look's server for the fork alone, and its tools allowed.
     // What it spent is recorded under the companion's chat, as Claude Code's look is.
     look: ({ sessionId, cwd, prompt, server, tools, scope, onFork }) =>
-      forkTurn({ sessionId, cwd, prompt, onText: () => {}, onFork, servers: vibeServers({ [server.name]: server.config }), allows: (tool, card) => readsInScope(card.name, card.input, cwd, scope) || tools.some((t) => toolNames(server.name, t).includes(tool)) }),
+      forkTurn({ sessionId, cwd, prompt, onText: () => {}, onFork, servers: vibeServers({ [server.name]: server.config }), allows: async (tool, card) => (await readsInScope(card.name, card.input, cwd, scope)) || tools.some((t) => toolNames(server.name, t).includes(tool)) }),
 
     status: (open) => options.status(open),
 
@@ -480,26 +485,38 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
       const { conn, end } = connectOne(() => sessionId || null);
       /** A read-only session: a tool that can change something ran with no callback (Vibe's own config let it), so the turn is stopped and ends with this. */
       let unasked: string | null = null;
+      /** The checks of what ran unasked that are still under way: a read-only session's states wait for them, so a turn never ends well before its last check. */
+      let checked: Promise<unknown> = Promise.resolve();
+      const report = (state: 'running' | 'idle' | 'error', error?: string) => {
+        if (unasked === null || state === 'running') return events.state(state, error);
+        const failed = unasked;
+        unasked = null;
+        events.state('error', failed);
+      };
       // A usage limit that stopped a turn: when it resets comes from the last account read (a read starts a process, so none is made now).
       const liveEvents: DriverEvents & { entry?: (entry: Loose) => void } = {
         ...events,
         limit: (stop) => events.limit?.({ ...stop, resetsAt: vibeLimitReset(account?.read ?? null) }),
         state: (state, error) => {
-          if (unasked === null || state === 'running') return events.state(state, error);
-          const failed = unasked;
-          unasked = null;
-          events.state('error', failed);
+          if (!config.readOnly) return report(state, error);
+          const held = release;
+          void checked.then(() => {
+            // `release` changes with a crash, which said its own error: an older state must not hide it. A closed session says nothing more.
+            if (!closed && release === held) report(state, error);
+          });
         },
         ...(config.readOnly
           ? {
               entry: (entry: Loose) => {
                 if (unasked !== null) return;
-                const tool = vibeRanUnasked(entry, (_tool, card) => vibeReadsOnly(card, config.cwd));
-                if (!tool) return;
-                unasked = unaskedMessage(tool);
-                log('warn', `Vibe ${sessionId}: ${unasked}`);
-                dropAll();
-                if (turnId && loaded) void conn.request('turn/interrupt', { sessionId, expectedTurnId: turnId }).catch((error: Error) => log('warn', `Stopping ${sessionId}: ${error.message}`));
+                const check = vibeRanUnasked(entry, (_tool, card) => vibeReadsOnly(card, config.cwd)).then((tool) => {
+                  if (!tool || unasked !== null) return;
+                  unasked = unaskedMessage(tool);
+                  log('warn', `Vibe ${sessionId}: ${unasked}`);
+                  dropAll();
+                  if (turnId && loaded) void conn.request('turn/interrupt', { sessionId, expectedTurnId: turnId }).catch((error: Error) => log('warn', `Stopping ${sessionId}: ${error.message}`));
+                });
+                checked = Promise.all([checked, check]);
               },
             }
           : {}),
@@ -675,10 +692,18 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
       };
       running.set(sessionId, session_);
 
+      /** Waits for the checks of the turn before: they must not stop what comes next. The session can close or crash meanwhile. */
+      const turnBeforeEnded = async () => {
+        await checked;
+        if (closed) throw new Error(CLOSED);
+        await ensureLoaded();
+      };
+
       const startTurn = async (input: ContentBlock[], clientId: string): Promise<VibeTurn> => {
-        unasked = null;
         starting = true;
         try {
+          await turnBeforeEnded();
+          unasked = null;
           const { turn } = await conn.request('turn/start', { sessionId, message: input, clientUserMessageId: clientId });
           turnKnown(turn.id);
           return turn;
@@ -695,7 +720,7 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
       const resume = async () => {
         const state = await open(sessionId);
         // Closed meanwhile: it must not count as running again.
-        if (closed) throw new Error('This Vibe session was closed');
+        if (closed) throw new Error(CLOSED);
         if (crashed) live = makeLive(sessionId, liveEvents);
         live.setSession(obj(state.session), state.history);
         crashed = false;
@@ -721,7 +746,7 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
         },
         canSteer: () => !compacting,
         async send(text: string, attachments: readonly ImageAttachment[], steer?: boolean) {
-          if (closed) throw new Error('This Vibe session was closed');
+          if (closed) throw new Error(CLOSED);
           await ensureLoaded();
           // After the wait: a `/compact` can have shared the resume.
           if (compacting) throw new Error(COMPACTING);
@@ -731,8 +756,9 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
             // A summary is a turn's worth of waiting, so the session shows as running until it is done. The request
             // answers only once the summary is written: it gets longer than a request's 30 seconds, which would stop the process.
             compacting = true;
-            events.state('running');
             try {
+              await turnBeforeEnded();
+              events.state('running');
               await conn.request('session/compact', { sessionId, ...(instructions ? { extraInstructions: instructions } : {}) }, { timeoutMs: COMPACT_TIMEOUT_MS });
             } finally {
               compacting = false;
@@ -747,7 +773,7 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
           // Vibe refuses a second turn while one starts: the message joins that one, or fails with it.
           if (steer && starting) {
             await started;
-            if (closed) throw new Error('This Vibe session was closed');
+            if (closed) throw new Error(CLOSED);
           }
           if (steer && turnId) {
             // The turn ended meanwhile: the message starts the next one.

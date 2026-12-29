@@ -1040,7 +1040,7 @@ export class HostManager {
     })();
     const guard: HookCallback = async (hook) => {
       const tool = hook as { tool_name?: string; tool_input?: unknown };
-      const allowed = isReadOnlyTool(tool.tool_name ?? '', (tool.tool_input ?? {}) as Record<string, unknown>, cwd);
+      const allowed = await isReadOnlyTool(tool.tool_name ?? '', (tool.tool_input ?? {}) as Record<string, unknown>, cwd);
       return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: allowed ? 'allow' : 'deny', ...(allowed ? {} : { permissionDecisionReason: refusalFor(tool.tool_name ?? '', (tool.tool_input ?? {}) as Record<string, unknown>, READ_ONLY_REASON) }) } };
     };
     const query = sdk.query({
@@ -1064,7 +1064,7 @@ export class HostManager {
         permissionMode: 'default',
         hooks: { PreToolUse: [{ hooks: [guard] }] },
         // The hook already allowed or denied; this only answers what it let through that would otherwise prompt.
-        canUseTool: async (name, toolInput) => (isReadOnlyTool(name, toolInput, cwd) ? { behavior: 'allow', updatedInput: toolInput } : { behavior: 'deny', message: refusalFor(name, toolInput, READ_ONLY_REASON) }),
+        canUseTool: async (name, toolInput) => ((await isReadOnlyTool(name, toolInput, cwd)) ? { behavior: 'allow', updatedInput: toolInput } : { behavior: 'deny', message: refusalFor(name, toolInput, READ_ONLY_REASON) }),
         ...(model ? { model } : {}),
         ...(effort ? { effort: claudeEffort(effort) } : {}),
         // So the question is answered while the main model is overloaded.
@@ -1136,7 +1136,7 @@ export class HostManager {
       const tool = hook as { tool_name?: string; tool_input?: unknown };
       const name = tool.tool_name ?? '';
       const toolInput = (tool.tool_input ?? {}) as Record<string, unknown>;
-      const why = check(name, toolInput, cwd);
+      const why = await check(name, toolInput, cwd);
       if (why) refused.push({ name, input: toolInput });
       return { hookSpecificOutput: { hookEventName: 'PreToolUse', permissionDecision: why ? 'deny' : 'allow', ...(why ? { permissionDecisionReason: refusalFor(name, toolInput, why) } : {}) } };
     };
@@ -1161,7 +1161,7 @@ export class HostManager {
         permissionMode: 'default',
         hooks: { PreToolUse: [{ hooks: [guard] }] },
         canUseTool: async (name, toolInput) => {
-          const why = check(name, toolInput, cwd);
+          const why = await check(name, toolInput, cwd);
           return why ? { behavior: 'deny', message: refusalFor(name, toolInput, why) } : { behavior: 'allow', updatedInput: toolInput };
         },
         ...(model ? { model } : {}),

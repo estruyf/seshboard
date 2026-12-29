@@ -58,6 +58,7 @@ export interface AgyDriver extends ProviderDriver {
 
 const INSTALL = 'Install Google Antigravity CLI to run Antigravity sessions here.';
 export const AGY_SIGN_IN = 'Not signed in to Antigravity CLI. Use Sign in on this profile in Settings › Profiles, or run `agy`. Seshboard uses that login.';
+const CLOSED = 'This Antigravity session was closed';
 const CRASHED = 'Antigravity stopped. Send a message to continue the session.';
 /** How long a status found by a probe session holds, when it was signed out (signing in should show soon). */
 const SIGNED_OUT_RETRY_MS = 10_000;
@@ -240,7 +241,7 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
     onFork(forkId: string): void;
     timeoutMs: number;
     reason: string;
-    allows(call: AcpToolCall, card: { toolName: string; input: Record<string, unknown> }): boolean;
+    allows(call: AcpToolCall, card: { toolName: string; input: Record<string, unknown> }): Promise<boolean>;
   }): Promise<{ answer: string | null; error?: string; spent: number; usage: AskUsage[] | null }> => {
     let answer = '';
     let error: string | undefined;
@@ -280,9 +281,9 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
         connection.notify('session/cancel', { sessionId: id });
       };
       const guard = unaskedGuard(
-        (call) => {
+        async (call) => {
           const card = agyToolCard(call, noServers);
-          return { toolName: card.toolName, allowed: p.allows(call, card) };
+          return { toolName: card.toolName, allowed: await p.allows(call, card) };
         },
         (toolName, firm) => {
           // Any fire stops this Ask; only a call that ended and changes things turns Ask off for good.
@@ -313,7 +314,7 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
         async permission(request) {
           guard.asked(request.toolCall.toolCallId);
           const card = agyToolCard(request.toolCall, noServers);
-          return acpOutcome(p.allows(request.toolCall, card) ? { behavior: 'allow' } : { behavior: 'deny', message: refusalFor(card.toolName, card.input, p.reason) }, request.options ?? []);
+          return acpOutcome((await p.allows(request.toolCall, card)) ? { behavior: 'allow' } : { behavior: 'deny', message: refusalFor(card.toolName, card.input, p.reason) }, request.options ?? []);
         },
         crashed() {
           error = 'Antigravity stopped';
@@ -326,9 +327,9 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
       const turn = connection.request<AcpPromptResponse>('session/prompt', { sessionId: id, prompt: [{ type: 'text', text }] }, { timeoutMs: null });
       settled = turn.then(() => {}, () => {});
       const finished = await Promise.race([turn, late]);
-      if (finished === 'late') {
-        stop('Antigravity took too long to answer');
-      } else if (abilities.turnUsage && !cancelled) {
+      if (finished === 'late') stop('Antigravity took too long to answer');
+      await guard.settled();
+      if (finished !== 'late' && abilities.turnUsage && !cancelled) {
         const spent = agyTurnTokens(finished);
         if (spent) usage = [{ model: currentValue(obj(response).configOptions, 'model') ?? 'antigravity', tokens: spent }];
       }
@@ -381,7 +382,7 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
     async ask({ sessionId, cwd, model, prompt, onText, onFork }) {
       if (askOff) throw new Error(ASK_OFF);
       // Read on each Ask: a change in agy's settings takes effect without a restart.
-      const unsafe = agyUnsafeSettingIn(geminiDir, cwd);
+      const unsafe = await agyUnsafeSettingIn(geminiDir, cwd);
       if (unsafe) throw new Error(`Antigravity's own settings let tools run without asking, so Ask is off for this profile (${unsafe}).`);
       const { usage: _usage, ...answered } = await forkTurn({ sessionId, cwd, model, prompt, onText, onFork, timeoutMs: ASK_TIMEOUT_MS, reason: READ_ONLY_REASON, allows: (_call, card) => isReadOnlyTool(card.toolName, card.input, cwd) });
       return answered;
@@ -391,7 +392,7 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
       const readOnly = config.readOnly === true;
       // A read-only step checks agy's own settings first, as Ask does: with one that lets a tool run unasked it would only fail after the tool ran.
       if (readOnly) {
-        const unsafe = agyUnsafeSettingIn(geminiDir);
+        const unsafe = await agyUnsafeSettingIn(geminiDir);
         if (unsafe) throw new Error(`Antigravity's own settings let tools run without asking, so a read-only step is off for this profile (${unsafe}).`);
       }
       let mode: PermissionMode = config.permissionMode;
@@ -493,11 +494,12 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
       // A read-only step: a tool that can change something and ran with no request (Antigravity's own settings let it) fails the step.
       let unasked: string | null = null;
       const guard = unaskedGuard(
-        (call) => {
+        async (call) => {
           const card = agyToolCard(call, ownServers);
-          return { toolName: card.toolName, allowed: isReadOnlyTool(card.toolName, card.input, config.cwd) };
+          return { toolName: card.toolName, allowed: await isReadOnlyTool(card.toolName, card.input, config.cwd) };
         },
         (toolName) => {
+          if (unasked !== null) return;
           unasked = `Antigravity ran ${toolName} without asking (its own permission settings allow it), so this read-only step was stopped.`;
           dropAll();
           if (loaded && inFlight > 0) connection.notify('session/cancel', { sessionId });
@@ -519,7 +521,7 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
           guard.asked(request.toolCall.toolCallId);
           const card = agyToolCard(request.toolCall, ownServers);
           // A read-only session: what only reads goes through, the rest is declined without a card.
-          if (readOnly) return Promise.resolve(acpOutcome(isReadOnlyTool(card.toolName, card.input, config.cwd) ? { behavior: 'allow' } : { behavior: 'deny', message: refusalFor(card.toolName, card.input, READ_ONLY_STEP_REASON) }, request.options ?? []));
+          if (readOnly) return isReadOnlyTool(card.toolName, card.input, config.cwd).then((allowed) => acpOutcome(allowed ? { behavior: 'allow' } : { behavior: 'deny', message: refusalFor(card.toolName, card.input, READ_ONLY_STEP_REASON) }, request.options ?? []));
           const requestId = `${sessionId}~p${++cards}`;
           let shown: Omit<PermissionRequest, 'sessionId'>;
           try {
@@ -562,20 +564,35 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
       });
 
       /** Gone with a crashed process: the session is resumed in the next one (no replay: its prompts are counted). */
-      const ensureLoaded = async () => {
-        if (loaded) return;
-        holding = connection.hold();
+      const resume = async () => {
+        const held = connection.hold();
+        holding = held;
         try {
           const resumed = await connection.request('session/resume', { sessionId, cwd: config.cwd, mcpServers: servers });
+          // Closed meanwhile. Not closed in agy too: the session can be open again under the same id by now.
+          if (closed) throw new Error(CLOSED);
           sessionOptions = obj(resumed).configOptions ?? sessionOptions;
           loaded = true;
           await applyMode().catch(() => {});
+          if (!loaded && !closed) throw new Error(CRASHED);
         } catch (error) {
-          holding();
+          held();
           holding = null;
           throw startError(error);
         }
       };
+      /** The resume under way: a message and a model change at once share it. */
+      let resuming: Promise<void> | null = null;
+      const ensureLoaded = async () => {
+        if (!loaded) await (resuming ??= resume().finally(() => (resuming = null)));
+      };
+
+      /** The end of the last answered prompt: it is said once its unasked tools are judged. */
+      let ending: Promise<void> = Promise.resolve();
+      /** How often Stop was pressed: a message that still waits to go out is stopped too. */
+      let stops = 0;
+      /** The message on its way out: the next one waits for it, so they arrive in order. */
+      let sending: Promise<unknown> = Promise.resolve();
 
       /** One prompt to the end of its turn: the session goes idle when the last prompt under way is answered. */
       const prompt = (blocks: AcpContentBlock[]) => {
@@ -583,10 +600,19 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
         if (inFlight === 0) unasked = null;
         inFlight++;
         turns++;
+        const held = holding;
+        // A turn never ends well before its last unasked tool is judged. After a crash there is nothing to end: `crashed` did.
+        const end = (say: () => void) => {
+          ending = guard
+            .settled()
+            .then(() => (holding === held ? say() : undefined))
+            // Caught: the next message waits for this.
+            .catch((error: Error) => log('error', `Antigravity: ending a turn of ${sessionId}: ${error.message}`));
+        };
         connection
           .request<AcpPromptResponse>('session/prompt', { sessionId, prompt: blocks }, { timeoutMs: null })
           .then(
-            (answer) => {
+            (answer) => end(() => {
               if (--inFlight > 0 || closed) return;
               live.turnEnded();
               const reason = obj(answer).stopReason;
@@ -596,8 +622,8 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
                 events.state('error', failed);
               } else if (reason === 'refusal') events.state('error', 'Antigravity refused to go on with this request.');
               else events.state('idle');
-            },
-            (error: unknown) => {
+            }),
+            (error: unknown) => end(() => {
               if (--inFlight > 0 || closed) return;
               dropAll();
               live.turnEnded();
@@ -620,21 +646,35 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
                 if (closed || turn !== turns || reset.resetsAt === null) return;
                 events.limit?.({ ...reset, message });
               });
-            },
+            }),
           );
+      };
+
+      /** Sends one message. `stopped`: how often Stop was pressed when it was sent. */
+      const deliver = async (text: string, attachments: readonly ImageAttachment[], stopped: number) => {
+        // The turn before ends first, with its own checks: they must not stop this one.
+        await guard.settled();
+        await ending;
+        if (closed) throw new Error(CLOSED);
+        await ensureLoaded();
+        if (closed) throw new Error(CLOSED);
+        const blocks = acpPrompt(text, attachments, config.cwd);
+        const n = live.prompted(blocks);
+        events.state('running');
+        // While a turn runs, Antigravity steers this one into it, and answers the one before at once.
+        prompt(blocks);
+        // Once the prompt is written, which waits for the connection first.
+        if (stops !== stopped) await connection.ready().then(() => connection.notify('session/cancel', { sessionId }), () => {});
+        return agyPromptId(sessionId, n);
       };
 
       return {
         sessionId,
-        async send(text: string, attachments: readonly ImageAttachment[]) {
-          if (closed) throw new Error('This Antigravity session was closed');
-          await ensureLoaded();
-          const blocks = acpPrompt(text, attachments, config.cwd);
-          const n = live.prompted(blocks);
-          events.state('running');
-          // While a turn runs, Antigravity steers this one into it, and answers the one before at once.
-          prompt(blocks);
-          return agyPromptId(sessionId, n);
+        send(text: string, attachments: readonly ImageAttachment[]) {
+          const stopped = stops;
+          const sent = sending.then(() => deliver(text, attachments, stopped));
+          sending = sent.catch(() => {});
+          return sent;
         },
         async setMode(next: PermissionMode) {
           mode = next;
@@ -646,6 +686,7 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
           throw new Error(AGY_MCP_REFUSED);
         },
         async interrupt() {
+          stops++;
           dropAll();
           if (loaded && inFlight > 0) connection.notify('session/cancel', { sessionId });
         },

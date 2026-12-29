@@ -23,9 +23,10 @@ export function canChange(call: AcpToolCall): boolean {
  * never sees it. This watches the updates too: a tool that runs (`in_progress` in an update, `completed`, `failed`) with no
  * request seen, that can change something and that `judge` doesn't allow, is `ran`. An update for a call never seen counts as run unasked.
  */
-export function unaskedGuard(judge: (call: AcpToolCall) => { toolName: string; allowed: boolean }, ran: (toolName: string, firm: boolean) => void) {
+export function unaskedGuard(judge: (call: AcpToolCall) => Promise<{ toolName: string; allowed: boolean }>, ran: (toolName: string, firm: boolean) => void) {
   const calls = new Map<string, AcpToolCall>();
   const asked = new Set<string>();
+  let judged: Promise<unknown> = Promise.resolve();
   return {
     /** A permission request came for this call. */
     asked: (toolCallId: string) => void asked.add(toolCallId),
@@ -42,13 +43,17 @@ export function unaskedGuard(judge: (call: AcpToolCall) => { toolName: string; a
       const born = kind === 'tool_call';
       if (!(status === 'completed' || (!born && (status === 'failed' || status === 'in_progress')))) return;
       if (asked.has(id) || !canChange(call)) return;
-      const { toolName, allowed } = judge(call);
-      if (allowed) return;
-      // Only a call that ended, of a kind that changes things, is sure enough to turn Ask off: an `in_progress` update is not,
-      // and the call stays watched, so its `completed` or `failed` can still say so.
-      const firm = status !== 'in_progress' && FIRM_KINDS.has(call.kind ?? '');
-      if (firm) asked.add(id);
-      ran(toolName, firm);
+      const verdict = judge(call).then(({ toolName, allowed }) => {
+        if (allowed) return;
+        // Only a call that ended, of a kind that changes things, is sure enough to turn Ask off: an `in_progress` update is not,
+        // and the call stays watched, so its `completed` or `failed` can still say so.
+        const firm = status !== 'in_progress' && FIRM_KINDS.has(call.kind ?? '');
+        if (firm) asked.add(id);
+        ran(toolName, firm);
+      });
+      judged = Promise.all([judged, verdict]);
     },
+    /** Resolves once every tool seen so far is judged: a turn's end waits for it. */
+    settled: () => judged,
   };
 }

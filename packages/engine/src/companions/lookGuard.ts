@@ -19,7 +19,7 @@ export interface RunScope {
 export const NO_SCOPE: RunScope = { github: { repos: [], readAll: false }, roots: [], reach: 'projects', home: '', temp: { folders: [] } };
 
 /** What the hook says about one tool call: why it refuses it, or null when it goes on. */
-export type RunCheck = (name: string, input: Record<string, unknown>, cwd: string | null) => string | null;
+export type RunCheck = (name: string, input: Record<string, unknown>, cwd: string | null) => Promise<string | null>;
 
 /** Said when a run reads outside its folders. */
 export const RUN_FOLDER_REASON = 'That is outside what this run may read: your projects, your own folder and the folders the user chose. Go on without it, or say in your result what you could not read.';
@@ -33,7 +33,7 @@ const isOwnToolResult = (path: unknown, cwd: string): boolean => {
 };
 
 /** Whether a call only reads, in the run's folders. For a provider that checks its other tools itself. */
-export const readsInScope = (name: string, input: Record<string, unknown>, cwd: string | null, scope: RunScope, platform: string = process.platform): boolean => isReadOnlyTool(name, input, cwd) && readsInside(name, input, cwd, scope, platform);
+export const readsInScope = async (name: string, input: Record<string, unknown>, cwd: string | null, scope: RunScope, platform: string = process.platform): Promise<boolean> => (await isReadOnlyTool(name, input, cwd)) && readsInside(name, input, cwd, scope, platform);
 
 /** Whether a call that only reads stays in the run's folders: the same check as its own chat's (`companionScopeCheck`). */
 function readsInside(name: string, input: Record<string, unknown>, cwd: string | null, scope: RunScope, platform: string): boolean {
@@ -58,8 +58,8 @@ export const LOOK_TOOL_NAMES: readonly string[] = LOOK_TOOLS.map((tool) => `mcp_
  * or save.
  */
 export function lookCheck(scope: RunScope = NO_SCOPE, platform: string = process.platform): RunCheck {
-  return (name, input, cwd) => {
-    if (isReadOnlyTool(name, input, cwd)) return readsInside(name, input, cwd, scope, platform) ? null : RUN_FOLDER_REASON;
+  return async (name, input, cwd) => {
+    if (await isReadOnlyTool(name, input, cwd)) return readsInside(name, input, cwd, scope, platform) ? null : RUN_FOLDER_REASON;
     return name === TOOL_SEARCH || LOOK_TOOL_NAMES.includes(name) ? null : LOOK_REASON;
   };
 }
@@ -97,13 +97,13 @@ export const WORK_REASON = 'This run can only read and use the tools it was give
 export function workCheck(allowed: readonly string[], scope: RunScope = NO_SCOPE, platform: string = process.platform): RunCheck {
   const names = new Set(allowed.map((tool) => (tool.includes('__') || /^[A-Z]/.test(tool) ? tool : `mcp__${SESSIONS_SERVER}__${tool}`)));
   const level = names.has('Bash(gh)') ? 'act' : names.has('Bash(gh:read)') ? 'read' : null;
-  return (name, input, cwd) => {
+  return async (name, input, cwd) => {
     if (name === 'Bash') {
       const command = typeof input.command === 'string' ? input.command : '';
       if (names.has('Bash')) return shellGhRefusal(command, level ?? 'act', scope.github);
       if (level && /^\s*gh\s/.test(command)) return ghRefusal(command, level, scope.github);
     }
-    if (isReadOnlyTool(name, input, cwd)) return readsInside(name, input, cwd, scope, platform) ? null : RUN_FOLDER_REASON;
+    if (await isReadOnlyTool(name, input, cwd)) return readsInside(name, input, cwd, scope, platform) ? null : RUN_FOLDER_REASON;
     return name === TOOL_SEARCH || names.has(name) ? null : WORK_REASON;
   };
 }
