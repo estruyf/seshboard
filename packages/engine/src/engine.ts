@@ -875,9 +875,10 @@ export function createEngine(options: EngineOptions): Engine {
     ...(givenEnv instanceof Promise ? { retryDelaysMs: [] } : {}),
     onReplaced: () => {
       hosts.environmentChanged();
-      // Busy means it is looking already, maybe on the old PATH: sessions get the binary found on this one.
-      void claudeUpdater.refresh().then((done) => (done ? undefined : findClaudeAgain()));
-      providerChecks.refresh();
+      // A check that was running can have looked on the old PATH: sessions don't wait for the next one.
+      void claudeUpdater.environmentChanged().then((looked) => (looked ? undefined : findClaudeAgain()));
+      providerChecks.environmentChanged();
+      detected = null;
     },
   });
   // One Claude Code login per config folder. Profiles can be added and removed at runtime, so

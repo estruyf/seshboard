@@ -1,8 +1,11 @@
+import { once } from 'node:events';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { MessageChannel, type MessagePort } from 'node:worker_threads';
-import { expect, it, onTestFinished, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { createRpcClient, messagePortTransport, type Contract, type DomLikePort } from '@seshboard/protocol';
 import { createEngine, type EngineOptions } from './engine.ts';
 import type { SdkRuntime } from './host/hostManager.ts';
@@ -16,6 +19,8 @@ function start(shellEnv: () => Promise<ShellEnv>, dataDir: string, more: Partial
     dataDir,
     claudeConfigDir: join(dataDir, 'claude'),
     shellEnv,
+    // Never the machine's own, which could take longer than the first retry.
+    claudeBinary: '/nonexistent/claude',
     claudeUpdates: { automatic: false },
     copilot: { binary: async () => null },
     codex: { binary: async () => null },
@@ -42,17 +47,45 @@ function start(shellEnv: () => Promise<ShellEnv>, dataDir: string, more: Partial
   return { client, close };
 }
 
+/** A folder with a `claude` that says it is `version`. */
+function claudeIn(dir: string, version: string): string {
+  mkdirSync(dir);
+  writeFileSync(join(dir, 'claude'), `#!/bin/sh\necho "${version} (Claude Code)"\n`, { mode: 0o755 });
+  return dir;
+}
+
 // A `claude` that is a script: Windows has no such thing, and always reads its environment at once.
-it.skipIf(process.platform === 'win32')('finds claude on the PATH of a shell that only answered a retry, also with update checks off', async () => {
-  const dataDir = mkdtempSync(join(tmpdir(), 'seshboard-engine-shell-'));
-  const bin = join(dataDir, 'bin');
-  mkdirSync(bin);
-  writeFileSync(join(bin, 'claude'), '#!/bin/sh\necho "9.9.9 (Claude Code)"\n', { mode: 0o755 });
-  const answers = [failed];
-  const { client } = start(async () => answers.shift() ?? { ...failed, env: { PATH: bin }, resolved: true }, dataDir);
-  expect((await client.call('system.info', {})).shell.resolved).toBe(false);
-  await vi.waitFor(async () => expect(await client.call('system.info', {})).toMatchObject({ shell: { resolved: true }, claude: { path: join(bin, 'claude'), version: '9.9.9' } }), { timeout: 20_000, interval: 100 });
-}, 30_000);
+describe.skipIf(process.platform === 'win32')('claude after a retry read the shell', () => {
+  it('is the one on its PATH, for sessions and in the update check, also with checks off', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'seshboard-engine-shell-'));
+    const oldBin = claudeIn(join(dataDir, 'old'), '1.1.1');
+    const newBin = claudeIn(join(dataDir, 'new'), '9.9.9');
+    const answers = [{ ...failed, env: { PATH: oldBin } }];
+    const { client } = start(async () => answers.shift() ?? { ...failed, env: { PATH: newBin }, resolved: true }, dataDir, { claudeBinary: undefined });
+    await vi.waitFor(async () => {
+      expect(await client.call('system.info', {})).toMatchObject({ shell: { resolved: true }, claude: { path: join(newBin, 'claude'), version: '9.9.9' } });
+      expect(await client.call('claudeUpdate.get', {})).toMatchObject({ installedVersion: '9.9.9' });
+    }, { timeout: 40_000, interval: 100 });
+  }, 60_000);
+
+  it('is the one on its PATH for sessions while an update check still runs', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'seshboard-engine-shell-'));
+    const oldBin = claudeIn(join(dataDir, 'old'), '1.1.1');
+    const newBin = claudeIn(join(dataDir, 'new'), '9.9.9');
+    // A registry that never answers keeps the check running.
+    const registry = createServer(() => {});
+    await new Promise<void>((resolve) => registry.listen(0, '127.0.0.1', resolve));
+    onTestFinished(() => (registry.closeAllConnections(), void registry.close()));
+    let answer: ShellEnv = { ...failed, env: { PATH: oldBin } };
+    const { client } = start(async () => answer, dataDir, { claudeBinary: undefined, claudeUpdates: { automatic: false, registryUrl: `http://127.0.0.1:${(registry.address() as AddressInfo).port}/` } });
+    const asked = once(registry, 'request');
+    void client.call('claudeUpdate.check', {}).catch(() => {});
+    await asked;
+    answer = { ...failed, env: { PATH: newBin }, resolved: true };
+    // Before the registry's own time limit (15 s) ends the check.
+    await vi.waitFor(async () => expect((await client.call('system.info', {})).claude?.version).toBe('9.9.9'), { timeout: 12_000, interval: 50 });
+  }, 60_000);
+});
 
 it('drops what started before the shell answered a retry: the pre-warmed process and a CLI that was not found', async () => {
   const dataDir = mkdtempSync(join(tmpdir(), 'seshboard-engine-shell-'));
@@ -73,8 +106,9 @@ it('drops what started before the shell answered a retry: the pre-warmed process
 
 it('asks the shell nothing more once the engine closed', async () => {
   const shellEnv = vi.fn(async () => failed);
-  const { client, close } = start(shellEnv, mkdtempSync(join(tmpdir(), 'seshboard-engine-shell-')));
-  await client.call('system.info', {});
+  const { close } = start(shellEnv, mkdtempSync(join(tmpdir(), 'seshboard-engine-shell-')));
+  // The first read failed by now, so a retry waits.
+  await new Promise((resolve) => setImmediate(resolve));
   close();
   // The first retry comes after a second.
   await new Promise((resolve) => setTimeout(resolve, 1_300));

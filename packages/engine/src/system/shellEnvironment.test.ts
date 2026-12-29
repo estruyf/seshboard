@@ -21,12 +21,15 @@ describe('ShellEnvironment', () => {
   it('uses the cached PATH for lookups while the shell is still loading, and refreshes the cache', async () => {
     const store = appStateFake({ 'shell.path': '/cached/bin' });
     let finish!: () => void;
-    const env = new ShellEnvironment(store, () => new Promise((resolve) => (finish = () => resolve({ shell: '/bin/zsh', env: { PATH: '/fresh/bin', SECRET: 'x' }, resolved: true, durationMs: 400 }))));
+    const onReplaced = vi.fn();
+    const env = new ShellEnvironment(store, () => new Promise((resolve) => (finish = () => resolve({ shell: '/bin/zsh', env: { PATH: '/fresh/bin', SECRET: 'x' }, resolved: true, durationMs: 400 }))), { onReplaced });
     expect((await env.forLookup()).PATH).toBe('/cached/bin');
     expect(await env.describe()).toMatchObject({ cached: true });
     finish();
     await env.ready;
     expect((await env.forLookup()).PATH).toBe('/fresh/bin');
+    // Nothing was made with a stand-in.
+    expect(onReplaced).not.toHaveBeenCalled();
     // Only PATH is persisted, never the rest of the environment.
     expect(store.dump()).toEqual({ 'shell.path': '/fresh/bin' });
   });
@@ -121,6 +124,7 @@ describe('ShellEnvironment', () => {
     const store = appStateFake();
     const env = new ShellEnvironment(store, async () => failed, { retryDelaysMs: [] });
     expect((await env.ready).env.PATH).toBe('/usr/bin');
+    expect(await env.describe()).toMatchObject({ resolved: false, cached: false });
     expect(store.dump()).toEqual({});
   });
 
@@ -139,13 +143,15 @@ describe('ShellEnvironment', () => {
     const store = appStateFake();
     let finish!: (env: ShellEnv) => void;
     const resolve = vi.fn((): Promise<ShellEnv> => (resolve.mock.calls.length === 1 ? Promise.resolve(failed) : new Promise((done) => (finish = done))));
-    const env = new ShellEnvironment(store, resolve, { retryDelaysMs: [10, 10] });
+    const onReplaced = vi.fn();
+    const env = new ShellEnvironment(store, resolve, { retryDelaysMs: [10, 10], onReplaced });
     await env.ready;
     await vi.advanceTimersByTimeAsync(10);
     env.close();
     finish(read);
     await vi.advanceTimersByTimeAsync(100);
     expect(resolve).toHaveBeenCalledTimes(2);
+    expect(onReplaced).not.toHaveBeenCalled();
     expect(store.dump()).toEqual({});
   });
 });
