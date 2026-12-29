@@ -68,9 +68,13 @@ describe('new session choices', () => {
     expect(toProjectDefaults(choices, { defaultBranch: null, fallbackModel: 'sonnet' }).fallbackModel).toBe('sonnet');
     expect(toProjectDefaults(choices, { defaultBranch: null, globalFallbackModel: true }).globalFallbackModel).toBe(true);
     // Another provider's model it can't show yet stays, until you pick one yourself.
-    expect(losesModel(null, { model: 'gpt-5' }, [])).toBe(true);
-    expect(losesModel(null, { model: 'gpt-5' }, [{ value: 'gpt-5' }])).toBe(false);
-    expect([losesModel('', { model: 'gpt-5' }, []), losesModel(null, { model: null }, [])]).toEqual([false, false]);
+    const own = { model: 'gpt-5', effort: null };
+    expect(losesModel(null, own, 'gpt-5', [])).toBe(true);
+    expect(losesModel(null, own, 'gpt-5', [{ value: 'gpt-5' }])).toBe(false);
+    expect(losesModel('', own, 'gpt-5', [])).toBe(false);
+    // Nor its effort, on its profile's model. With neither of its own, there is nothing to lose.
+    expect(losesModel(null, { model: null, effort: 'high' }, 'gpt-5', [])).toBe(true);
+    expect(losesModel(null, { model: null, effort: null }, 'gpt-5', [])).toBe(false);
     // On the global model and effort, past the profile's: still so after a save, until one is picked.
     const global = { defaultBranch: null, globalModel: true, globalEffort: true };
     expect(toProjectDefaults({ ...choices, model: '', effort: '' }, global)).toMatchObject({ model: null, globalModel: true, effort: null, globalEffort: true });

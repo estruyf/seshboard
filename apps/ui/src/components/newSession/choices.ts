@@ -182,11 +182,12 @@ export function toProjectDefaults(choices: Choices, project: Pick<ProjectDefault
 }
 
 /**
- * Whether Save as project default would lose the project's model on another provider: none is picked, and the
- * provider's list doesn't have it (it is still being asked, or you aren't signed in), so New session shows no model.
+ * Whether Save as project default would lose the project's model or effort on another provider: no model is picked, and
+ * the provider's list doesn't have the `start` one, the project's or its profile's (the provider is still being asked,
+ * or you aren't signed in), so New session shows no model and no effort.
  */
-export const losesModel = (picked: string | null, project: Pick<ProjectDefaults, 'model'>, models: readonly { value: string }[]): boolean =>
-  picked === null && !!project.model && !models.some((m) => m.value === project.model);
+export const losesModel = (picked: string | null, project: Pick<ProjectDefaults, 'model' | 'effort'>, start: string | null | undefined, models: readonly { value: string }[]): boolean =>
+  picked === null && !!(project.model || project.effort) && !!start && !models.some((m) => m.value === start);
 
 export function sameDefaults(a: ProjectDefaults, b: ProjectDefaults): boolean {
   return FIELDS.every((key) => a[key] === b[key]);
