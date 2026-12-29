@@ -34,8 +34,12 @@ describe('what you typed in a side panel', () => {
   it('goes along with a session that goes on under another id', () => {
     store().write('a', 'ask', 'Why');
     store().write('a', 'note', 'first note');
+    store().write('a', 'commit', 'fix: totals');
     store().moveSession('a', 'b');
-    expect([shown('a', 'ask'), shown('b', 'ask'), shown('b', 'note')]).toEqual(['', 'Why', 'first note']);
+    expect([shown('a', 'ask'), shown('b', 'ask'), shown('b', 'commit'), shown('b', 'note')]).toEqual(['', 'Why', 'fix: totals', 'first note']);
+    // Nothing typed under the old id takes nothing from the new one.
+    store().moveSession('empty', 'b');
+    expect(shown('b', 'ask')).toBe('Why');
     // A saved note stays with the old id, so a change to it does too.
     store().write('a', 'note', 'half', 'whole');
     store().moveSession('a', 'c');
