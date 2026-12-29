@@ -3,7 +3,7 @@ import type { Effort, ImageAttachment, LogLevel, ModelOption, PermissionDecision
 import { RpcError } from '@seshboard/protocol';
 import { effortsOf } from '../copilot/copilotActions.ts';
 import { ASK_TIMEOUT_MS, PLAN_APPROVED_MESSAGE, READ_ONLY_REASON, type AskText, type AskUsage } from '../../host/sideQuestions.ts';
-import type { DriverEvents, DriverSession, DriverSessionConfig, DriverStatus, ProviderDriver } from '../provider.ts';
+import { UnreadError, type DriverEvents, type DriverSession, type DriverSessionConfig, type DriverStatus, type ProviderDriver } from '../provider.ts';
 import { AppServerError, type AppServer } from './appServer.ts';
 import { codexInput } from './codexInput.ts';
 import { codexItemId } from './codexEvents.ts';
@@ -620,7 +620,24 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
         else open.resolve(reply);
       };
       /** Messages sent, waiting for the `userMessage` item that names them (by `clientUserMessageId`). */
-      const naming = new Map<string, (id: string) => void>();
+      const naming = new Map<string, (id: string | null) => void>();
+      /**
+       * Messages Codex hasn't read yet, by `clientUserMessageId`, with the turn they joined (null: Codex hasn't
+       * answered). It reads them at the turn's next step or its end, but drops them when the turn is stopped.
+       */
+      const unread = new Map<string, string | null>();
+      /** Those a turn took won't be read any more (`turn`: only that turn's): a `send` still waiting fails, the others go back to Up next. */
+      const dropUnread = (turn?: string) => {
+        const lost = [...unread].filter(([, joined]) => joined !== null && (turn === undefined || joined === turn)).map(([clientId]) => clientId);
+        for (const clientId of lost) unread.delete(clientId);
+        const taken = lost.filter((clientId) => !naming.has(clientId));
+        for (const clientId of lost) naming.get(clientId)?.(null);
+        if (taken.length) events.dropped?.(taken);
+      };
+      /** The turn the last `turn/start` answered with: the same one again means the message joined it. */
+      let startedTurn: string | null = null;
+      /** The turn that ended last, and whether it was stopped. Its end can be handled before an answer that came just ahead of it. */
+      let over: { id: string; stopped: boolean } | null = null;
 
       const settings = () => codexModeSettings(mode, config.readOnly === true);
       /**
@@ -680,9 +697,11 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
       let live = makeLive(threadId, liveEvents);
       /** The turn's id is known now: a Stop pressed while it started goes out. */
       const turnKnown = (id: string) => {
-        turnId = id;
+        const ended = id === over?.id;
+        if (!ended) turnId = id;
         if (!stopAsked) return;
         stopAsked = false;
+        if (ended) return;
         void server.request('turn/interrupt', { threadId, turnId: id }).catch((error: Error) => log('warn', `Stopping ${threadId}: ${error.message}`));
       };
 
@@ -762,7 +781,8 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
       const implement = () => {
         if (implementTimer) clearTimeout(implementTimer);
         implementTimer = null;
-        void handle.send(IMPLEMENT_PLAN, []).catch((error: Error) => events.state('error', error.message));
+        // Unread: it joined a message of yours, and that turn's end has said how the session is.
+        void handle.send(IMPLEMENT_PLAN, []).catch((error: Error) => error instanceof UnreadError || events.state('error', error.message));
       };
 
       /**
@@ -805,11 +825,18 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
             const itemId = str(obj(params.item).id);
             if (itemId) commandStarts.set(itemId, num(params.startedAtMs) ?? Date.now());
           } else if (notification.method === 'turn/completed') {
-            if (str(obj(params.turn).id) === turnId) turnId = null;
+            const ended = str(obj(params.turn).id);
+            if (ended === turnId) turnId = null;
             compacting = false;
+            if (ended) over = { id: ended, stopped: obj(params.turn).status === 'interrupted' };
+            if (ended && over?.stopped) dropUnread(ended);
+            // It ended by itself: Codex has read what joined it (or your own hook in Codex refused it).
+            else if (ended) for (const [clientId, turn] of unread) if (turn === ended) unread.delete(clientId);
           } else if (notification.method === 'item/started') {
             const item = obj(params.item);
-            const name = item.type === 'userMessage' ? naming.get(str(item.clientId) ?? '') : undefined;
+            const clientId = item.type === 'userMessage' ? (str(item.clientId) ?? '') : '';
+            unread.delete(clientId);
+            const name = naming.get(clientId);
             const itemId = str(item.id);
             const itemTurn = str(params.turnId) ?? turnId;
             if (name && itemId && itemTurn) name(codexItemId(itemTurn, itemId));
@@ -873,6 +900,7 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
           commandStarts.clear();
           events.tasks?.([]);
           dropAll();
+          dropUnread();
           for (const name of naming.values()) name('');
           // Its running tools went with the process: their cards end before a new `CodexLive` takes over.
           live.abandon?.();
@@ -881,6 +909,7 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
         busy: () => turnId !== null || starting || compacting,
         letGo() {
           closed = true;
+          dropUnread();
           release?.();
           release = null;
           dropAll();
@@ -913,17 +942,26 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
         return out;
       };
 
-      /** Waits for Codex to name the message, as the transcript names it; its own id when Codex doesn't say in time. */
+      /** Waits for Codex to name the message, as the transcript names it; its own id when Codex doesn't say in time, null when Codex dropped it. */
       const nameOf = (clientId: string) =>
-        new Promise<string>((resolve) => {
+        new Promise<string | null>((resolve) => {
           const timer = setTimeout(() => done(''), messageIdMs);
-          const done = (id: string) => {
+          const done = (id: string | null) => {
             clearTimeout(timer);
             naming.delete(clientId);
-            resolve(id || clientId);
+            resolve(id === null ? null : id || clientId);
           };
           naming.set(clientId, done);
         });
+
+      /** Codex took the message for a running turn, unless it has read it already. Throws when it never will. */
+      const joined = (clientId: string, turn: string) => {
+        if (!unread.has(clientId)) return;
+        if (closed) throw new Error(CLOSED);
+        if (turn !== over?.id) unread.set(clientId, turn);
+        else if (over.stopped) throw new UnreadError(STOPPED);
+        else unread.delete(clientId);
+      };
 
       const startTurn = async (input: UserInput[], clientId: string) => {
         starting = true;
@@ -946,12 +984,18 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
             log('warn', `Codex refused Plan mode (${(error as Error).message}): it runs in the read-only sandbox instead`);
           }
           turnKnown(started.id);
+          // What this message said: the mode can have changed since, and one that says nothing changes nothing.
+          if (noPlanMode()) planSent = false;
+          else if (turn.collaborationMode) planSent = turn.collaborationMode.mode === 'plan';
+          modelChanged = false;
+          effortChanged = false;
+          // Sent while that turn was starting: it joined it. One that starts its turn is read whatever happens.
+          if (started.id === startedTurn) joined(clientId, started.id);
+          else unread.delete(clientId);
+          startedTurn = started.id;
         } finally {
           starting = false;
         }
-        planSent = !noPlanMode() && settings().plan;
-        modelChanged = false;
-        effortChanged = false;
       };
 
       /** Gone with a crashed process: the thread is resumed in the next one first, read by a new `CodexLive`. */
@@ -1052,13 +1096,14 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
           const input = codexInput(text, attachments, config.cwd);
           const clientId = randomUUID();
           const named = nameOf(clientId);
-          let joined = false;
+          unread.set(clientId, null);
           const stopsBefore = stops;
           try {
             if (steer && turnId) {
+              const turn = turnId;
               try {
-                await server.request('turn/steer', { threadId, input, expectedTurnId: turnId, clientUserMessageId: clientId });
-                joined = true;
+                await server.request('turn/steer', { threadId, input, expectedTurnId: turn, clientUserMessageId: clientId });
+                joined(clientId, turn);
               } catch (error) {
                 // The turn ended meanwhile: the message starts the next one.
                 if (!(error instanceof AppServerError) || error.code !== 'rpc') throw error;
@@ -1068,12 +1113,12 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
               }
             } else await startTurn(input, clientId);
           } catch (error) {
+            unread.delete(clientId);
             naming.get(clientId)?.('');
             throw error;
           }
           const name = await named;
-          // Codex took it for the turn's next step, and a Stop or a close before that step dropped it.
-          if (joined && name === clientId && (closed || stops !== stopsBefore)) throw new Error(closed ? CLOSED : STOPPED);
+          if (name === null) throw closed ? new Error(CLOSED) : new UnreadError(loaded ? STOPPED : CRASHED);
           return name;
         },
         async setMode(next: PermissionMode) {
@@ -1126,6 +1171,8 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
           closed = true;
           dropAll();
           running.delete(threadId);
+          // Before the interrupt is awaited, so they are saved by the time the session counts as closed.
+          dropUnread();
           try {
             if (starting) stopAsked = true;
             if (loaded && turnId) await server.request('turn/interrupt', { threadId, turnId }).catch((error: Error) => log('warn', `Stopping ${threadId}: ${error.message}`));
