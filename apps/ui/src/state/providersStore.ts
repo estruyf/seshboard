@@ -121,6 +121,22 @@ export const useProvider = (id: OptionalProvider | null) => useProviders((s) => 
 /** The command that continues a session in its provider's CLI, from the provider's template. */
 export const resumeCommandFor = (provider: Pick<ProviderInfo, 'resumeCommand'>, sessionId: string) => provider.resumeCommand.replaceAll('{sessionId}', sessionId);
 
+/** Asks a profile's status as Settings shows it (`open`), and again while its account is still being read. Returns the function that stops it. */
+export function askOpenStatus(client: EngineClient, profileId: string, show: (status: ProviderStatus) => void, failed: (error: Error) => void): () => void {
+  let current = true;
+  const ask = () =>
+    void client.call('providers.status', { profileId, open: true }).then(
+      (status) => {
+        if (!current) return;
+        show(status);
+        if (status.accountPending) ask();
+      },
+      (error: Error) => current && failed(error),
+    );
+  ask();
+  return () => void (current = false);
+}
+
 /** Counts each time the CLIs can answer differently (what shows a profile asks again), and asks again which are on this computer, in a window that asked before. */
 export const followDetections = (client: EngineClient) =>
   client.on('providers.changed', () => {

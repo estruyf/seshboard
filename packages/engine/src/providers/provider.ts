@@ -102,6 +102,8 @@ export interface DriverStatus {
   problem: string | null;
   /** `problem` is only that it isn't signed in: its Sign in fixes it, so the app offers that where it stopped (`blocked.ts`). */
   needsSignIn?: boolean;
+  /** `open` only: the account is still being read, so asking again waits for it. */
+  accountPending?: boolean;
 }
 
 /** What a running session tells Seshboard, in the shapes Claude Code's sessions use (`HostEvents`). */

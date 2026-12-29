@@ -6,7 +6,7 @@ import type { DriverStatus, ProviderAdapter, ProviderFiles } from '../provider.t
 import { createVibeAppServer, VibeServerError, type VibeAppServer, type VibeAppServerOptions } from './vibeAppServer.ts';
 import { findVibe, type VibeBinary } from './vibeBinary.ts';
 import { vibeSubagentCheck, vibeSessionFiles, vibeSessionsDir, vibeTrashPaths } from './vibeFiles.ts';
-import { vibeAccountLabel } from './vibeAccount.ts';
+import { vibeAccountLabel, vibeKeyRefused } from './vibeAccount.ts';
 import { vibeDriver } from './vibeDriver.ts';
 import { vibeSessionSource } from './vibeSource.ts';
 
@@ -21,7 +21,7 @@ export function vibeHome(env: Record<string, string | undefined>, home: string):
   return env.VIBE_HOME || join(home, '.vibe');
 }
 
-/** The account is looked at again after this long, and Settings waits this long for it the first time. */
+/** The account is looked at again after this long, and an answer to Settings waits this long for it. */
 const ACCOUNT_AGE_MS = 5 * 60_000;
 const ACCOUNT_WAIT_MS = 2_500;
 
@@ -30,6 +30,7 @@ const NO_APP_SERVER = 'Vibe is installed, but its `vibe-app-server` is missing, 
 
 /** Signed in with Mistral, or sign in with `vibe --setup`; Seshboard never sees the key. */
 const SIGN_IN = 'Not signed in to Mistral Vibe. Use Sign in on this profile (it runs `vibe --setup`); Seshboard uses that login.';
+const KEY_REFUSED = "Mistral doesn't accept your Vibe login. Use Sign in on this profile (it runs `vibe --setup`).";
 
 export interface VibeProviderOptions {
   /** The Vibe profile this is (Settings › Profiles). */
@@ -133,17 +134,21 @@ export function vibeProvider({ profileId, vibeHome: home, userHome, shellEnv = a
         driver.forgetAccount();
         return base;
       }
-      // Who it is and its plan, for Settings › Profiles. Asking opens a session for a moment, so the first time waits
-      // only so long: the answer is kept, and the next status has it.
+      // Who it is and its plan, for Settings › Profiles. Asking opens a session for a moment, so this waits only so
+      // long: `accountPending` then says to ask again.
       let timer: ReturnType<typeof setTimeout> | undefined;
-      const wait = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), ACCOUNT_WAIT_MS)));
+      const wait = new Promise<'late'>((resolve) => (timer = setTimeout(() => resolve('late'), ACCOUNT_WAIT_MS)));
       // Only while Settings shows the profile: a read starts the config's MCP servers. Otherwise, and when it fails or
-      // takes too long, the last read's name stands.
-      const last = driver.lastAccount();
-      const read = await Promise.race([open ? driver.account(ACCOUNT_AGE_MS).then(vibeAccountLabel, () => null) : null, wait]);
+      // takes too long, what the last read said stands.
+      const late = (await Promise.race([open ? driver.account(ACCOUNT_AGE_MS).catch(() => null) : null, wait])) === 'late';
       clearTimeout(timer);
-      const who = read ?? (last && vibeAccountLabel(last.read));
-      return who ? { ...base, account: who.label, login: who.email } : base;
+      const last = driver.lastAccount()?.read;
+      const pending = late ? { accountPending: true } : {};
+      // Only Settings says so: a start isn't held back by a read from before, the key may be a new one.
+      if (open && last && vibeKeyRefused(last)) return { ...base, account: null, problem: KEY_REFUSED, ...pending };
+      const who = last && vibeAccountLabel(last);
+      // Where the key is kept is what is left when Vibe can't say who it is, so not while it is still asked.
+      return { ...base, ...(who ? { account: who.label, login: who.email } : late ? { account: null } : {}), ...pending };
     } catch (error) {
       if (error instanceof VibeServerError && error.code === 'notInstalled') return { binary: null, version: null, signedIn: false, account: null, login: null, problem: INSTALL };
       return { binary: vibe.path, version: vibe.version, signedIn: false, account: null, login: null, problem: (error as Error).message };

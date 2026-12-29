@@ -10,7 +10,7 @@ import { VibeLive } from './vibeLive.ts';
 import { VIBE_MODES, vibeModeOf, vibePolicy } from './vibeModes.ts';
 import { unaskedMessage, vibeRanUnasked, vibeReadsOnly } from './vibeUnasked.ts';
 import { vibeAnswer, vibePermissionRequest } from './vibePermissions.ts';
-import { vibeAccountLabel, vibeLimitReset, vibePlanUsage, type VibeAccountRead } from './vibeAccount.ts';
+import { vibeAccountLabel, vibeKeyRefused, vibeLimitReset, vibePlanUsage, type VibeAccountRead } from './vibeAccount.ts';
 import type { CallbackOutput, ContentBlock, HistoryItem, ModelConfigView, SessionState, VibeTurn } from './vibeProtocol.ts';
 import { COMPACT_BUSY, COMPACT_COMMAND, COMPACTING, compactInstructions, MCP_OWN_SERVER, vibeCapabilities, vibeSkills } from './vibeTools.ts';
 
@@ -161,8 +161,6 @@ const ACCOUNT_REFRESH_MS = 30_000;
 const ACCOUNT_TIMEOUT_MS = 20_000;
 /** `session/compact` answers once the summary is written, which takes longer than a request's 30 seconds. */
 const COMPACT_TIMEOUT_MS = 5 * 60_000;
-/** What a failed account read says when Vibe has no key or login: the sign in is Vibe's own. */
-const NOT_SIGNED_IN = 'Not signed in to Mistral Vibe';
 
 export function vibeDriver(options: VibeDriverOptions): VibeDriver {
   const { server } = options;
@@ -219,22 +217,29 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
         work.catch(() => {});
       }
     } catch (error) {
-      throw /MISTRAL_API_KEY|unauthori[sz]ed|sign.?in|api key/i.test((error as Error).message) ? new Error(NOT_SIGNED_IN) : error;
+      // Without a login Vibe doesn't even start the session: the same answer as `account/read`'s own. Not for a keyring
+      // it can't read ("Can't read MISTRAL_API_KEY from the system keyring"): that login can be fine.
+      if (/Missing MISTRAL_API_KEY|Mistral sign-in has expired/.test((error as Error).message)) return { account: { account: { status: 'missing_key' } }, identity: null };
+      throw error;
     } finally {
       connections.delete(conn);
-      await conn.dispose().catch(() => {});
+      // Not waited for: a process that is slow to end doesn't hold up its answer.
+      void conn.dispose().catch(() => {});
     }
   };
   let account: { at: number; read: VibeAccountRead } | null = null;
   let reading: Promise<VibeAccountRead> | null = null;
   const accountOf = (maxAgeMs: number): Promise<VibeAccountRead> => {
-    if (account && Date.now() - account.at < maxAgeMs) return Promise.resolve(account.read);
+    // A refused key is asked again each time: it may be a new one.
+    if (account && !vibeKeyRefused(account.read) && Date.now() - account.at < maxAgeMs) return Promise.resolve(account.read);
     if (reading) return reading;
     const asked = readAccount()
       .then((read) => {
-        // Offline, Vibe answers without a name or plan: the ones known stay. Forgotten meanwhile: not kept.
-        const lost = account && vibeAccountLabel(account.read) && !vibeAccountLabel(read);
-        if (reading === asked && !lost) account = { at: Date.now(), read };
+        // Offline, Vibe answers without a name or plan: the ones known stay. So does a refusal, but not for long: with
+        // another provider's model Vibe answers the same, and then the key doesn't matter. Forgotten meanwhile: not kept.
+        const says = vibeAccountLabel(read) || vibeKeyRefused(read);
+        const stands = account && (vibeAccountLabel(account.read) || (vibeKeyRefused(account.read) && Date.now() - account.at < ACCOUNT_MAX_AGE_MS));
+        if (reading === asked && (says || !stands)) account = { at: Date.now(), read };
         return read;
       })
       .finally(() => {
