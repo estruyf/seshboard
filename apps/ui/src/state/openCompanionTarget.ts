@@ -3,6 +3,7 @@ import { resolveCompanion, type CompanionQuery, type CompanionTarget, type LinkC
 import { openCompanion, useCompanions } from './companionsStore.ts';
 import { useComputers } from './computersStore.ts';
 import { useDrafts } from './draftsStore.ts';
+import { fillBox } from './fillBox.ts';
 import { remoteCompanionEntries } from './remoteCompanions.ts';
 import { parseRemoteRowId } from './remoteSelection.ts';
 import { remoteSessionDraftKey, saveRemoteDraft } from './remoteDrafts.ts';
@@ -63,11 +64,9 @@ export async function openCompanionTarget(target: CompanionTarget, message: stri
     // Its session now, started again if it had none.
     const sessionId = useCompanions.getState().companions.find((c) => c.id === companion.id)?.sessionId ?? null;
     if (!sessionId) return `${companion.name} could not start.`;
-    if (items.length) useDrafts.getState().addContext(sessionId, [...items]);
     // The cursor in its chat's main box (the overview's, not a thread's) once it shows, unless a dialog or a
     // permission card holds the focus. A message goes in as if typed, after anything unsent, with the caret under it.
-    if (message) useDrafts.getState().requestQuote(sessionId, message, { plain: true, soft: true });
-    else useDrafts.getState().requestFocus(sessionId, { soft: true });
+    fillBox(sessionId, { text: message ?? '', items }, true);
     return null;
   }
   const { entry } = target;

@@ -12,6 +12,7 @@ import {
 } from "./retention.ts";
 
 import type { BlockedReason } from "./blocked.ts";
+import type { ContextItem } from "./context.ts";
 import { DEFAULT_ATTENTION, deriveAttention, sanitizeAttention, withSoundColumn, type AttentionPrefs } from "./attention.ts";
 import { DEFAULT_AUTO_MODEL, sanitizeAutoModel, sanitizeHelperModel, type AutoModelPrefs, type HelperModel } from "./autoModel.ts";
 import { DEFAULT_CURRENCY, isCurrencyCode, type CurrencyCode } from "./costEstimate.ts";
@@ -257,8 +258,8 @@ export type BrowserTabsHandoff = Record<string, unknown>;
  */
 export const PAGE_TAB_PREFERENCE = "seshboardTab";
 
-/** What a browser window sends to its session's message, which is in another window: a quote of the page, or an element picked on it. */
-export type BrowserMessageItem = { kind: "quote"; text: string; url: string } | { kind: "element"; element: PickedElement };
+/** What goes to a session's message in another window: a quote of a page or an element picked on it (from its browser window), or text and chips for a session that has a window of its own, such as what a canvas composed (from the main window). `soft`: a dialog or a permission card keeps the focus. */
+export type BrowserMessageItem = { kind: "quote"; text: string; url: string } | { kind: "element"; element: PickedElement } | { kind: "text"; text: string; items: ContextItem[]; soft: boolean };
 
 /** A key press a pop-out hands to the main window (an app-wide shortcut: the palette, search, New session…). */
 export interface ForwardedKeys {
@@ -1812,9 +1813,12 @@ export interface SeshboardBridge {
   onBrowserReturned(listener: (sessionId: string, tabs: BrowserTabsHandoff, show: boolean) => void): () => void;
   /** In a browser window: show this address (a link clicked in the session, or its Browser button with a server offered). */
   onBrowserOpenUrl(listener: (url: string) => void): () => void;
-  /** From a browser window: a quote or a picked element for its session's message, in the window that shows the session. */
-  browserToMessage(item: BrowserMessageItem): void;
-  /** In the window that shows a session: its browser window sent something to its message. */
+  /**
+   * From a browser window: a quote or a picked element for its session's message, in the window that shows the session.
+   * From the main window, with `sessionId`: text and chips for the message of a session that has a window of its own.
+   */
+  browserToMessage(item: BrowserMessageItem, sessionId?: string): void;
+  /** In the window that shows a session: another window sent something to its message. */
   onBrowserMessage(listener: (sessionId: string, item: BrowserMessageItem) => void): () => void;
   /** Whether this window is the menu bar's panel (`?menubar=1`). Read once when the page loads. */
   readonly menuBar: boolean;

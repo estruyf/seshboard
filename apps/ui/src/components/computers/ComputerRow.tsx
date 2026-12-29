@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowUpCircle, Bell, BellDot, BellOff, BellRing, Bot, ChevronDown, Link2, LoaderCircle, Monitor, MoreHorizontal, Pencil, RefreshCw, RotateCw, X } from 'lucide-react';
-import { AGENT_LEVELS, COMPUTER_COLORS, COMPUTER_NOTIFY, type AgentLevel, type Computer, type ComputerColor, type ComputerNotify, type Contract, type RemoteSessions, type RpcClient } from '@seshboard/protocol/client';
+import { AGENT_LEVEL_LABEL, AGENT_LEVELS, COMPUTER_COLORS, COMPUTER_NOTIFY, type AgentLevel, type Computer, type ComputerColor, type ComputerNotify, type Contract, type RemoteSessions, type RpcClient } from '@seshboard/protocol/client';
 import { useComputers } from '../../state/computersStore.ts';
 import { useRemote } from '../../state/remoteStore.ts';
 import { AccessRow } from '../remote/AccessRow.tsx';
@@ -12,7 +12,7 @@ import { useUpdates } from '../../state/updatesStore.ts';
 import { Menu, useMenu, type MenuEntry } from '../Menu.tsx';
 import { ConfirmStrip, RenameField } from '../remote/RemoteRows.tsx';
 import { remoteAge } from '../remote/remoteText.ts';
-import { AGENT_LEVEL_LABEL, agentLevelHint } from '../remote/agentsText.ts';
+import { agentButtonAria, agentButtonLabel, agentLevelHint } from '../remote/agentsText.ts';
 import { Button } from '../ui/Button.tsx';
 import { RadioGroup } from '../ui/Radio.tsx';
 import { callComputer } from './callComputer.ts';
@@ -276,7 +276,7 @@ export function ComputerRow({
       </div>
       <AccessRow device={device} name={name} gives={computer.access} showsPages={computer.browser} client={client} otherAsks={removing} onAsk={() => setRemoving(false)} onError={onError} />
       <div className="grid gap-1 px-4 pb-2.5 pl-11 text-meta text-muted" data-computer-access>
-        <AccessLine label={`Agents here on ${name}`} theirs={computer.peer ? `${name} allows: ${AGENT_LEVEL_LABEL[computer.peer.in]}${stale}` : null} applied={applies(agents, computer.peer?.in)} mine={agents}>
+        <AccessLine label={`Agents here on ${name}`} theirs={computer.peer ? `${name} allows: ${AGENT_LEVEL_LABEL[computer.peer.in]}${stale}` : null} applied={agentsOff ? null : applies(agents, computer.peer?.in)} mine={agents}>
           <Button
             ref={agentsButton}
             size="sm"
@@ -284,38 +284,22 @@ export function ComputerRow({
             icon={<Bot size={13} aria-hidden />}
             aria-haspopup="menu"
             aria-expanded={!!agentsMenu.at}
-            aria-label={`What agents here may do on ${name}: ${AGENT_LEVEL_LABEL[agents]}${agentsOff ? ', but agents across computers are off' : ''}`}
+            aria-label={`What agents here may do on ${name}: ${agentButtonAria(agents, agentsOff)}`}
             data-tooltip={agentsOff ? 'Agents across computers are off. Turn them on above.' : 'What agents here may do there'}
             onClick={(event) => (agentsMenu.at ? agentsMenu.close() : agentsMenu.openBelow(event.currentTarget))}
-            // The level you set, greyed while the switch over all computers is off (it is kept for when it is on).
+            // Greyed while the switch over all computers is off: the level you set is kept for when it is on.
             className={agentsOff ? 'opacity-55' : undefined}
             data-computer-agents={agents}
             data-agents-off={agentsOff || undefined}
           >
-            {AGENT_LEVEL_LABEL[agents]}
+            {agentButtonLabel(agents, agentsOff)}
             <ChevronDown size={11} aria-hidden className="text-faint" />
           </Button>
         </AccessLine>
         {/* Always allow on an agent's start card: starts in these projects there go without one, until you take it back. */}
-        {computer.startsAllowed && computer.startsAllowed.length > 0 && (
-          <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5" data-computer-starts-allowed>
-            <span className="w-40 shrink-0 text-text/85 @max-[640px]:w-auto">Starts without asking</span>
-            {computer.startsAllowed.map((allow) => (
-              <Button
-                key={allow.root}
-                size="sm"
-                variant="quiet"
-                icon={<X size={12} aria-hidden />}
-                aria-label={`Ask again before agents start sessions in ${allow.name} on ${name}`}
-                data-tooltip={`Ask again before agents start sessions in ${allow.name} on ${name} (${allow.root} here)`}
-                onClick={() => void client.call('computers.askStartsAgain', { id: computer.id, root: allow.root }).catch((e: Error) => onError(e.message))}
-                data-computer-start-allowed={allow.root}
-              >
-                {allow.name}
-              </Button>
-            ))}
-          </div>
-        )}
+        <AlwaysAllowed what="starts" label="Starts without asking" again={(project) => `Ask again before agents start sessions in ${project} on ${name}`} allows={computer.startsAllowed} onAskAgain={(root) => void client.call('computers.askStartsAgain', { id: computer.id, root }).catch((e: Error) => onError(e.message))} />
+        {/* The same on the card that passes on your approval (message_session with on_behalf_of_user). */}
+        <AlwaysAllowed what="relays" label="Approves without asking" again={(project) => `Ask again before agents pass on your approvals in ${project} on ${name}`} allows={computer.relaysAllowed} onAskAgain={(root) => void client.call('computers.askRelaysAgain', { id: computer.id, root }).catch((e: Error) => onError(e.message))} />
         {/* Asked once at the first dev server of a session there: they open here until you take it back. */}
         {computer.opensServers && (
           <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5">
@@ -334,20 +318,20 @@ export function ComputerRow({
           </div>
         )}
         {incoming.kind === 'joined' && device?.agents ? (
-          <AccessLine label={`Agents on ${name} here`} theirs={computer.peer?.out ? `${name} lets its agents: ${AGENT_LEVEL_LABEL[computer.peer.out]}${stale}` : null} applied={applies(device.agents.level, computer.peer?.out)} mine={device.agents.level}>
+          <AccessLine label={`Agents on ${name} here`} theirs={computer.peer?.out ? `${name} lets its agents: ${AGENT_LEVEL_LABEL[computer.peer.out]}${stale}` : null} applied={agentsOff ? null : applies(device.agents.level, computer.peer?.out)} mine={device.agents.level}>
             <Button
               size="sm"
               variant="quiet"
               icon={<Bot size={13} aria-hidden />}
               aria-expanded={editingIn}
-              aria-label={`What agents on ${name} may do here: ${AGENT_LEVEL_LABEL[device.agents.level]}${agentsOff ? ', but agents across computers are off' : ''}`}
+              aria-label={`What agents on ${name} may do here: ${agentButtonAria(device.agents.level, agentsOff)}`}
               data-tooltip={agentsOff ? 'Agents across computers are off. Turn them on above.' : 'What its agents may do here: level, projects and highest mode'}
               onClick={() => setEditingIn((open) => !open)}
               className={agentsOff ? 'opacity-55' : undefined}
               data-remote-agents={device.agents.level}
               data-agents-off={agentsOff || undefined}
             >
-              {AGENT_LEVEL_LABEL[device.agents.level]}
+              {agentButtonLabel(device.agents.level, agentsOff)}
               <ChevronDown size={11} aria-hidden className="text-faint" />
             </Button>
           </AccessLine>
@@ -539,6 +523,21 @@ function ColourStrip({ computer, onPick, onClose }: { computer: Computer; onPick
       <Button size="sm" onClick={onClose}>
         Done
       </Button>
+    </div>
+  );
+}
+
+/** The projects you picked Always allow for on one kind of card, each a click away from being asked again. */
+function AlwaysAllowed({ what, label, again, allows, onAskAgain }: { what: 'starts' | 'relays'; label: string; again(project: string): string; allows: Computer['startsAllowed']; onAskAgain(root: string): void }) {
+  if (!allows?.length) return null;
+  return (
+    <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5" data-computer-always={what}>
+      <span className="w-40 shrink-0 text-text/85 @max-[640px]:w-auto">{label}</span>
+      {allows.map((allow) => (
+        <Button key={allow.root} size="sm" variant="quiet" icon={<X size={12} aria-hidden />} aria-label={again(allow.name)} data-tooltip={`${again(allow.name)} (${allow.root} here)`} onClick={() => onAskAgain(allow.root)} data-computer-always-project={allow.root}>
+          {allow.name}
+        </Button>
+      ))}
     </div>
   );
 }

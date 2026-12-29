@@ -3,6 +3,7 @@ import { PanelRightOpen } from 'lucide-react';
 import { canvasSessionKey, type ContextItem } from '@seshboard/protocol/client';
 import { newDraftKey } from '../../state/drafts.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
+import { fillBox } from '../../state/fillBox.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { Button } from '../ui/Button.tsx';
@@ -85,9 +86,7 @@ export function CanvasView() {
         const view = useCanvasView.getState();
         view.setPaneHidden(id, false);
         view.setPaneProject(id, paneCompanion(companion.id));
-        if (composed.items.length) useDrafts.getState().addContext(companion.sessionId, composed.items);
-        if (composed.text.trim()) useDrafts.getState().requestQuote(companion.sessionId, composed.text, { plain: true });
-        else useDrafts.getState().requestFocus(companion.sessionId);
+        fillBox(companion.sessionId, composed);
         return;
       }
       if (route.kind === 'clone') return composeElsewhere(route, composed);
@@ -106,16 +105,12 @@ export function CanvasView() {
       // The pane shows a companion's chat: the message goes there.
       const shownCompanion = paneCompanions.find((c) => c.id === paneCompanionId(paneFolder));
       if (shownCompanion?.sessionId) {
-        if (composed.items.length) useDrafts.getState().addContext(shownCompanion.sessionId, composed.items);
-        if (composed.text.trim()) useDrafts.getState().requestQuote(shownCompanion.sessionId, composed.text, { plain: true });
-        else useDrafts.getState().requestFocus(shownCompanion.sessionId);
+        fillBox(shownCompanion.sessionId, composed);
         return;
       }
       const shown = chatShown(picked, canvasSessions(started, (s) => sessions.get(s)));
       const key = shown === 'new' ? newDraftKey(paneFolder) : shown;
-      if (composed.items.length) useDrafts.getState().addContext(key, composed.items);
-      if (composed.text.trim()) useDrafts.getState().requestQuote(key, composed.text, { plain: true });
-      else useDrafts.getState().requestFocus(key);
+      fillBox(key, composed);
     },
     [id, paneFolder, picked, started, sessions, paneCompanions],
   );
