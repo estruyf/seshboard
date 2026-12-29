@@ -184,7 +184,7 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
   /**
    * Whether `agy` runs here and is signed in, with its plan, from a session it opens in the profile's folder and closes
    * at once (no prompt: Antigravity lists none). It also gives the models and commands before any session runs. Kept
-   * for the run once it worked; signed out, asked again after a few seconds, so signing in shows without a restart.
+   * until the environment changes once it worked; signed out, asked again after a few seconds, so signing in shows without a restart.
    */
   const probe = (): Promise<DriverStatus> => {
     if (probed && (probed.status.signedIn || now() - probed.at < SIGNED_OUT_RETRY_MS)) return Promise.resolve(probed.status);
@@ -195,7 +195,7 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
       let status: DriverStatus;
       try {
         const response = await connection.request('session/new', { cwd: geminiDir, mcpServers: [] });
-        learn(response);
+        if (environment === askedIn) learn(response);
         const id = str(obj(response).sessionId);
         if (id) await connection.request('session/close', { sessionId: id }).catch(() => {});
         const tier = agyTier(response);
@@ -365,6 +365,7 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
     sessions: () => new Set(running.keys()),
     environmentChanged() {
       environment++;
+      configOptions = null;
       probed = null;
       probing = null;
     },

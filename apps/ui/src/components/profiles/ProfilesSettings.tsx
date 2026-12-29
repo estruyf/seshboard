@@ -86,6 +86,7 @@ function ProviderAccount({ profile }: { profile: ClaudeProfile }) {
   const [status, setStatus] = useState<{ account: string | null; problem: string | null; binary: string | null; version: string | null } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [version, setVersion] = useState(0);
+  const changes = useProviders((s) => s.changes);
   useEffect(() => {
     if (!client) return;
     let current = true;
@@ -98,7 +99,7 @@ function ProviderAccount({ profile }: { profile: ClaudeProfile }) {
     return () => {
       current = false;
     };
-  }, [client, profile.id, version]);
+  }, [client, profile.id, version, changes]);
   const name = PROVIDER_NAMES[profile.provider];
   if (!status) return <p className="text-ui text-muted">Asking {name}…</p>;
   if (!canStart && status.binary) {

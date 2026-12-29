@@ -979,7 +979,7 @@ export function createEngine(options: EngineOptions): Engine {
   const markStartedIn = cache.db.prepare('UPDATE owned_sessions SET cwd = ? WHERE id = ?');
   /** Where sessions moved to: their own folder was removed, or their agent moved them (switch_folder). */
   const sessionFolders = new SessionFolders(cache.db);
-  /** What `providers.detect` found, asked once per run (it starts each provider's CLI for a moment); Check again asks again. */
+  /** What `providers.detect` found, kept (asking starts each provider's CLI for a moment) until Check again, or the login shell answers late. */
   let detected: Promise<ProviderDetection[]> | null = null;
   const detectProviders = async (refresh: boolean): Promise<ProviderDetection[]> => {
     if (refresh || !detected) {

@@ -160,7 +160,7 @@ export function createAppServer(options: AppServerOptions): AppServer {
     idleTimer = null;
   };
 
-  const scheduleIdle = () => {
+  const scheduleIdle = (staleMs = STALE_IDLE_MS) => {
     clearIdle();
     // Past setTimeout's limit (about 24 days) it would fire at once: that long means never.
     if (disposed || !latest || !idle(latest) || !(idleMs <= 0x7fffffff)) return;
@@ -168,7 +168,7 @@ export function createAppServer(options: AppServerOptions): AppServer {
     idleTimer = setTimeout(() => {
       idleTimer = null;
       if (latest === running && idle(running)) stop(running);
-    }, running.environment === environment ? idleMs : Math.min(idleMs, STALE_IDLE_MS));
+    }, running.environment === environment ? idleMs : Math.min(idleMs, staleMs));
     idleTimer.unref();
   };
 
@@ -525,7 +525,8 @@ export function createAppServer(options: AppServerOptions): AppServer {
     },
     environmentChanged() {
       environment++;
-      scheduleIdle();
+      // Nothing uses it: at once, so no session starts in it any more.
+      scheduleIdle(0);
     },
     async dispose() {
       disposed = true;

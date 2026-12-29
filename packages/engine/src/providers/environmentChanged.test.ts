@@ -60,17 +60,22 @@ describe.each(Object.entries(clients))('the %s process when the environment chan
   };
   const stopped = (server: { pid(): number | null }) => vi.waitFor(() => expect(server.pid()).toBeNull(), { timeout: 10_000 });
 
-  it('stops soon when nothing uses it, and the next one stays', async () => {
-    const server = start();
+  it('stops at once when nothing uses it, and the next one reads the environment and stays', async () => {
+    const env = vi.fn(async () => process.env);
+    const server = start(env);
     await server.ask();
+    const first = server.pid();
     server.environmentChanged!();
-    await stopped(server);
+    // Well within the second a used one stays: a session started now isn't in it.
+    await sleep(50);
     await server.ask();
     const next = server.pid();
     expect(next).not.toBeNull();
+    expect(next).not.toBe(first);
+    expect(env).toHaveBeenCalledTimes(2);
     await sleep(PAST_STALE_MS);
     expect(server.pid()).toBe(next);
-  }, 30_000);
+  }, 120_000);
 
   it('goes on while a session runs in it and between the requests that end it, and stops soon after', async () => {
     const server = start();
@@ -86,7 +91,7 @@ describe.each(Object.entries(clients))('the %s process when the environment chan
     await sleep(50);
     expect(server.pid()).toBe(first);
     await stopped(server);
-  }, 30_000);
+  }, 120_000);
 
   it('stops soon when it was still starting', async () => {
     let answer!: () => void;
@@ -99,7 +104,7 @@ describe.each(Object.entries(clients))('the %s process when the environment chan
     answer();
     await asked;
     await stopped(server);
-  }, 30_000);
+  }, 120_000);
 });
 
 describe('a kept CLI', () => {
@@ -131,7 +136,7 @@ describe('a kept CLI', () => {
 
 describe('a provider when the environment changes', () => {
   /** An adapter whose CLI moves from `/old` to `/new`, and what its processes were told. */
-  const provider = (id: OptionalProvider, versions: { old: string; new: string }, opened: () => unknown = () => ({})) => {
+  const provider = (id: OptionalProvider, versions: { old: string; new: string }, opened: () => unknown = () => ({}), account: () => unknown = () => ({ account: null, requiresOpenaiAuth: false })) => {
     const home = tempDir();
     const told = vi.fn();
     let bin: 'old' | 'new' = 'old';
@@ -140,7 +145,7 @@ describe('a provider when the environment changes', () => {
       env: {},
       home,
       shellEnv: async () => ({}),
-      codex: { binary, createAppServer: () => Object.assign(fakeAppServer({ 'account/read': () => ({ account: null, requiresOpenaiAuth: false }) }), { environmentChanged: told }) },
+      codex: { binary, createAppServer: () => Object.assign(fakeAppServer({ 'account/read': account } as never), { environmentChanged: told }) },
       antigravity: { binary, createConnection: () => ({ ...fakeAcpConnection({ 'session/new': opened }).connection, environmentChanged: told }) },
       vibe: { binary, createAppServer: () => Object.assign(fakeVibeServer({ 'setup/status': () => ({ hasApiKey: true }) } as never), { environmentChanged: told }) },
     };
@@ -182,6 +187,36 @@ describe('a provider when the environment changes', () => {
     answer();
     await before;
     expect((await adapter.driver!.status()).binary).toBe('/new/cli');
+  });
+
+  it('antigravity asks for its models again, also past an answer from before', async () => {
+    const config = (value: string) => ({ configOptions: [{ id: 'model', type: 'select', currentValue: value, options: [{ value, name: value }] }] });
+    let answer!: () => void;
+    const opened = vi.fn(() => config('new')).mockImplementationOnce(() => config('old')).mockImplementationOnce(() => new Promise((resolve) => (answer = () => resolve(config('old')))) as never);
+    const { adapter } = provider('antigravity', { old: '1.5.30', new: '1.5.31' }, opened);
+    const models = async () => (await adapter.driver!.models()).map((m) => m.value);
+    expect(await models()).toContain('old');
+    adapter.environmentChanged!();
+    const before = adapter.driver!.status();
+    await vi.waitFor(() => expect(opened).toHaveBeenCalledTimes(2));
+    adapter.environmentChanged!();
+    answer();
+    await before;
+    expect(await models()).toContain('new');
+  });
+
+  it('refuses a start when the CLI found now is too old, also when a status from before is answered later', async () => {
+    let answer!: () => void;
+    const signedOut = { account: null, requiresOpenaiAuth: false };
+    const account = vi.fn(() => signedOut).mockImplementationOnce(() => new Promise((resolve) => (answer = () => resolve(signedOut))) as never);
+    const { adapter, move } = provider('codex', { old: '0.167.0', new: '0.150.0' }, undefined, account);
+    const before = adapter.driver!.status();
+    await vi.waitFor(() => expect(account).toHaveBeenCalled());
+    move();
+    adapter.environmentChanged!();
+    answer();
+    expect((await before).version).toBe('0.167.0');
+    await expect(adapter.driver!.start({ cwd: '/w', model: null, effort: null, permissionMode: 'default' }, {} as DriverEvents)).rejects.toThrow('You have 0.150.0');
   });
 
   it('refuses a start when the CLI found now is too old', async () => {

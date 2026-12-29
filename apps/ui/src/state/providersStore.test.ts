@@ -16,4 +16,6 @@ it('asks again which agents are here when that changed, only once a window asked
   changed();
   await vi.waitFor(() => expect(useProviders.getState().detected).toBe(found));
   expect(client.call).toHaveBeenCalledExactlyOnceWith('providers.detect', { refresh: false });
+  // What shows a profile's status and models asks again on each.
+  expect(useProviders.getState().changes).toBe(2);
 });

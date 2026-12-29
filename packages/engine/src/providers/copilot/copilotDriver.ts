@@ -620,6 +620,8 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
       let error: string | undefined;
       const usage: AskUsage[] = [];
       let off = () => {};
+      /** Ends the wait for the answer: nothing listens for it any more, and the run holds the runtime until it ends. */
+      let finish = () => {};
       let sdk: CopilotSdkClient | null = null;
       let session: CopilotSdkSession | null = null;
       let cwd: string | null = null;
@@ -658,6 +660,7 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
         session = made;
         if (over) return;
         const finished = new Promise<void>((resolve) => {
+          finish = resolve;
           off = made.on((event) => {
             const data = (event.data ?? {}) as Record<string, unknown>;
             if (event.type === 'assistant.message' && typeof data.content === 'string' && data.content.trim()) answer = data.content;
@@ -691,6 +694,7 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
         clearTimeout(timer);
         over = true;
         await letGo();
+        finish();
         release();
       }
       return { answer, ...(error ? { error } : {}), usage: usage.length ? sumByModel(usage) : null };

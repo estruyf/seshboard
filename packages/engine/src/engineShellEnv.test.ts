@@ -126,10 +126,12 @@ it('goes over to the CLIs of the environment a retry read, and tells windows to 
   let answer!: () => void;
   const gate = new Promise<void>((resolve) => (answer = () => ((answered = true), resolve())));
   let reads = 0;
-  const shellEnv = async () => (reads++ === 0 ? failed : (await gate, { ...failed, resolved: true }));
+  const shellEnv = async () => (reads++ === 0 ? failed : (await gate, { ...failed, env: { ...failed.env, FROM_SHELL: 'yes' }, resolved: true }));
+  /** What a Codex process started now gets. */
+  let codexEnv!: () => Promise<Record<string, string | undefined>>;
   const codex = {
     binary: async () => ({ path: answered ? '/new/codex' : '/old/codex', version: '0.167.0' }),
-    createAppServer: () => fakeAppServer({ 'account/read': () => ({ account: null, requiresOpenaiAuth: false }) }),
+    createAppServer: (o: { env: typeof codexEnv }) => ((codexEnv = o.env), fakeAppServer({ 'account/read': () => ({ account: null, requiresOpenaiAuth: false }) })),
   };
   // A look in the old environment that ends only after the change, with nothing found.
   let changed!: () => void;
@@ -140,11 +142,13 @@ it('goes over to the CLIs of the environment a retry read, and tells windows to 
   client.on('providers.changed', () => changed());
   const { id: profileId } = await client.call('profiles.add', { name: 'Codex', color: 'purple', configDir: join(dataDir, 'codex'), provider: 'codex' });
   expect((await client.call('providers.status', { profileId })).binary).toBe('/old/codex');
+  expect(await codexEnv()).not.toHaveProperty('FROM_SHELL');
   const asked = client.call('providers.detect', {});
   await vi.waitFor(() => expect(looking).toHaveBeenCalled(), { timeout: 20_000 });
   answer();
   await change;
   expect((await client.call('providers.status', { profileId })).binary).toBe('/new/codex');
+  expect(await codexEnv()).toHaveProperty('FROM_SHELL', 'yes');
   expect((await asked).providers.find((p) => p.id === 'copilot')?.installed).toBe(true);
 }, 90_000);
 

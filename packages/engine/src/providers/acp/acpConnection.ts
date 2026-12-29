@@ -142,7 +142,7 @@ export function createAcpConnection(options: AcpConnectionOptions): AcpConnectio
     if (idleTimer) clearTimeout(idleTimer);
     idleTimer = null;
   };
-  const scheduleIdle = () => {
+  const scheduleIdle = (staleMs = STALE_IDLE_MS) => {
     for (const running of retired) if (idle(running)) {
       retired.delete(running);
       end(running);
@@ -153,7 +153,7 @@ export function createAcpConnection(options: AcpConnectionOptions): AcpConnectio
     idleTimer = setTimeout(() => {
       idleTimer = null;
       if (latest === running && idle(running)) stop(running);
-    }, running.environment === environment ? idleMs : Math.min(idleMs, STALE_IDLE_MS));
+    }, running.environment === environment ? idleMs : Math.min(idleMs, staleMs));
     idleTimer.unref();
   };
 
@@ -462,7 +462,8 @@ export function createAcpConnection(options: AcpConnectionOptions): AcpConnectio
     },
     environmentChanged() {
       environment++;
-      scheduleIdle();
+      // Nothing uses it: at once, so no session starts in it any more.
+      scheduleIdle(0);
     },
     async dispose() {
       disposed = true;

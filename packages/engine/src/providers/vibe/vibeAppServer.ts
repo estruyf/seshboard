@@ -151,7 +151,7 @@ export function createVibeAppServer(options: VibeAppServerOptions): VibeAppServe
     idleTimer = null;
   };
 
-  const scheduleIdle = () => {
+  const scheduleIdle = (staleMs = STALE_IDLE_MS) => {
     clearIdle();
     // A held process runs a session: it must not stop for being idle. Past setTimeout's limit (about 24 days) it would
     // fire at once: that long means never.
@@ -160,7 +160,7 @@ export function createVibeAppServer(options: VibeAppServerOptions): VibeAppServe
     idleTimer = setTimeout(() => {
       idleTimer = null;
       if (latest === running && running.pending.size === 0 && holds === 0) stop(running);
-    }, running.environment === environment ? idleMs : Math.min(idleMs, STALE_IDLE_MS));
+    }, running.environment === environment ? idleMs : Math.min(idleMs, staleMs));
     idleTimer.unref();
   };
 
@@ -433,7 +433,8 @@ export function createVibeAppServer(options: VibeAppServerOptions): VibeAppServe
     },
     environmentChanged() {
       environment++;
-      scheduleIdle();
+      // Nothing uses it: at once, so no session starts in it any more.
+      scheduleIdle(0);
     },
     async dispose() {
       disposed = true;
