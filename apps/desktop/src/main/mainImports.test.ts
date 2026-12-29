@@ -145,6 +145,7 @@ const PROTOCOL_FILES_MAIN_REACHES = [
   'modelMenu.ts',
   'modelName.ts',
   'modsConstants.ts',
+  'nearPlaces.ts',
   'notificationPause.ts',
   'orchestrator.ts',
   'paths.ts',

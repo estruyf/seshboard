@@ -3399,6 +3399,21 @@ describe('a session whose folder was removed', () => {
     }
   });
 
+  it('finds a file of another repository where only a subagent worked', async () => {
+    const { repo, source } = await worktreeSession();
+    const { client, dataDir } = connect({ source });
+    await indexed(client);
+    const other = join(repo, 'other-repo');
+    mkdirSync(join(other, '.git'), { recursive: true });
+    writeFileSync(join(other, 'by-agent.md'), 'x');
+    const agents = join(dataDir, 'claude', 'projects', '-work-parser', SESSION_ID, 'subagents');
+    mkdirSync(agents, { recursive: true });
+    writeFileSync(join(agents, 'agent-a1.jsonl'), `${JSON.stringify({ type: 'assistant', message: { content: [{ type: 'tool_use', id: 't', name: 'Bash', input: { command: `cd "${other}" && ls` } }] } })}\n`);
+    const find = async (sessionId?: string) => (await client.call('files.resolve', { cwd: join(repo, '.claude'), paths: ['by-agent.md'], sessionId })).paths;
+    expect(await find(SESSION_ID)).toEqual([join(other, 'by-agent.md')]);
+    expect(await find()).toEqual([null]);
+  });
+
   it('keeps the file list of @-mentions while a session writes: only a git step or a terminal that ends drops it', async () => {
     const { repo, source, remove } = await worktreeSession();
     const { client } = connect({ source, sdk: fakeSdk([]) });

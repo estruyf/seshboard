@@ -3215,7 +3215,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
           <MessageActionsContext.Provider value={messageActions}>
           <PromptExpansionContext.Provider value={promptExpansion}>
           <MessageMenuContext.Provider value={remember.openMenu}>
-          <FileLinksProvider cwd={cwd} items={items}>
+          <FileLinksProvider sessionId={sessionId} cwd={cwd} items={items}>
           <PreviewOpenerContext.Provider value={openPreviewHere}>
           <TurnMetaContext.Provider value={turnMeta}>
           <LatestReplyContext.Provider value={latestReply}>
