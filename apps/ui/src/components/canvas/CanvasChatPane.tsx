@@ -34,7 +34,7 @@ import { prBranch } from '../github/githubStart.ts';
  * The New session message box for a canvas's project (#384): no session until you send, the agent and options from
  * the canvas's settings over the project's defaults, and a first message that says which canvas is open.
  */
-function CanvasStartBox({ canvas, project, waiting, onStarted }: { canvas: MyCanvas; project: string; /** The first message of a session that started elsewhere in the pane, or before you left it, and isn't listed yet. */ waiting?: string; onStarted(sessionId: string): void }) {
+function CanvasStartBox({ canvas, project, waiting, onStarted }: { canvas: MyCanvas; project: string; /** The first message of a session that started elsewhere in the pane, or before you left it, and isn't listed yet. */ waiting?: { text: string; attachments: readonly unknown[] }; onStarted(sessionId: string): void }) {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const info = useProjects((s) => s.projects.get(project));
@@ -93,18 +93,20 @@ function CanvasStartBox({ canvas, project, waiting, onStarted }: { canvas: MyCan
    * start, until the pane shows the new session (which unmounts this box), and goes when the start fails.
    */
   const [starting, setStarting] = useState<{ text: string; images: number; started?: boolean } | null>(null);
+  const [waited, setWaited] = useState(false);
   useEffect(() => {
-    if (!starting?.started) return;
-    // Started, but the session never listed (archived at once, say): the box comes back rather than waiting for good.
-    const timer = setTimeout(() => setStarting(null), 30_000);
+    if (!starting?.started && !waiting) return;
+    // Started, but the session never listed (archived at once, or its worktree takes minutes): the box comes back rather than waiting for good.
+    const timer = setTimeout(() => (setStarting(null), setWaited(true)), 30_000);
     return () => clearTimeout(timer);
-  }, [starting]);
+  }, [starting, waiting]);
 
-  const pending = starting ?? (waiting === undefined ? null : { text: waiting, images: 0 });
+  const pending = starting ?? (waiting && !waited ? { text: waiting.text, images: waiting.attachments.length } : null);
 
   const start = async (text: string, attachments: Parameters<typeof startNewSession>[0]['attachments'] = [], typed?: string): Promise<void | false> => {
     if (!client) return false;
     setError(null);
+    setWaited(false);
     setStarting({ text: typed?.trim() ? typed : text, images: attachments.length });
     const outcome = await startWith(text, attachments);
     setStarting((current) => (outcome === false ? null : current && { ...current, started: true }));
@@ -248,11 +250,12 @@ export function CanvasChatPane({ canvas, project, choices, companions = [], onPr
   const picked = useCanvasView((s) => s.chat.get(key));
   // Only while it runs: when the engine restarted meanwhile, the box comes back.
   const runs = useHosts((s) => picked !== undefined && isActiveHost(s.hosts.get(picked)));
-  const waiting = useDrafts((s) => (picked && runs ? s.firstPrompts[picked]?.draft.text : undefined));
+  const waiting = useDrafts((s) => (picked && runs ? s.firstPrompts[picked]?.draft : undefined));
   const setPicked = (session: string) => useCanvasView.getState().setChat(key, session);
-  const remember = (sessionId: string) => {
+  /** `instead`: the session it takes the place of, which never started. */
+  const remember = (sessionId: string, instead?: string) => {
     const now = usePreferences.getState().prefs.canvasSessions;
-    update({ canvasSessions: { ...now, [key]: withCanvasSession(now[key], sessionId) } });
+    update({ canvasSessions: { ...now, [key]: withCanvasSession(now[key]?.filter((id) => id !== instead), sessionId) } });
     setPicked(sessionId);
   };
   const width = useCanvasView((s) => s.chatWidth);
@@ -332,7 +335,7 @@ export function CanvasChatPane({ canvas, project, choices, companions = [], onPr
         <CanvasStartBox key={`${canvas.id}\n${project}`} canvas={canvas} project={project} waiting={waiting} onStarted={remember} />
       ) : (
         <div className="flex min-h-0 flex-1 flex-col" data-canvas-chat-session-id={shown}>
-          <TranscriptView key={shown} sessionId={shown} embedded onRestarted={remember} />
+          <TranscriptView key={shown} sessionId={shown} embedded onRestarted={(id) => remember(id, shown)} />
         </div>
       )}
     </aside>
