@@ -6,7 +6,7 @@ import { isBrowserSession, sendKeysToWindow } from './webPreview.ts';
 import { CONSOLE_KEEP, consoleLevel, consoleText, EVALUATE_MS, evaluateSource, evaluateText, focusScript, keyEvents, locateScript, nameScript, pagedText, READ_SCRIPT, readText, SNAPSHOT_SCRIPT, snapshotText, type ConsoleEntry, type EvaluateResult } from './browserAgentScripts.ts';
 import { bodyText, NetworkLog, networkText } from './browserNetwork.ts';
 import { AgentPages } from './agentPages.ts';
-import { PageDebuggers } from './pageDebugger.ts';
+import { pageDebuggers as debuggers } from './pageDebugger.ts';
 import { PageActs } from './pageActs.ts';
 import { sendToPage } from './pageInput.ts';
 import { NOT_DRAWN, OFF, PageWatches } from './pageWatches.ts';
@@ -75,8 +75,6 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
     contents.once('destroyed', () => consoles.delete(id));
   });
 
-  // Each page's one DevTools connection, for what here uses it.
-  const debuggers = new PageDebuggers();
   // `evaluate`'s last result on each page, so a long one is read on in parts without running the script again.
   const evaluated = new Map<number, { script: string; url: string; result: EvaluateResult }>();
   // `network`: each page's requests, from the first call on it (the debugger attaches then), until the page goes.
