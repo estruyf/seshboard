@@ -185,7 +185,8 @@ describe('createPathResolver', () => {
   it('believes "no such file" only for a moment, as Claude may write the file later', async () => {
     let clock = 0;
     let exists = false;
-    const resolver = createPathResolver(async (paths) => paths.map(() => (exists ? '/repo/a.md' : null)), { batchMs: 0, missingTtlMs: 2_000, now: () => clock });
+    let calls = 0;
+    const resolver = createPathResolver(async (paths) => (calls++, paths.map(() => (exists ? '/repo/a.md' : null))), { batchMs: 0, missingTtlMs: 2_000, now: () => clock });
     expect(await resolver.resolve('a.md')).toBeNull();
     expect(resolver.peek('a.md')).toBeNull();
     exists = true;
@@ -194,5 +195,8 @@ describe('createPathResolver', () => {
     expect(await resolver.resolve('a.md')).toBe('/repo/a.md');
     clock = 60_000;
     expect(resolver.peek('a.md')).toBe('/repo/a.md');
+    // A file that is there is not asked again.
+    await resolver.resolve('a.md');
+    expect(calls).toBe(2);
   });
 });

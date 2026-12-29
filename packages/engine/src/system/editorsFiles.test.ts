@@ -201,10 +201,11 @@ describe('file search', () => {
     expect(await find(['README.md'], [], ['~/dashboard', '~/api'])).toEqual([null]);
     expect(await find(['README.md'], [readme], ['~/dashboard'])).toEqual([null]);
     expect(await find(['README.md'], [readme, join(home, 'dashboard', 'README.md')])).toEqual([null]);
-    expect(await find(['README.md'], [readme, join(home, 'gone', 'README.md')], ['~/api', '~/gone'])).toEqual([readme]);
+    expect(await find(['README.md'], [join(home, 'gone', 'README.md'), readme], ['~/gone', '~/api'])).toEqual([readme]);
     // One file written in two ways is one.
     symlinkSync(join(home, 'dashboard'), join(home, 'link'), 'junction');
     expect(await find(['design/tenants.html'], [page], ['~/dashboard', '../dashboard/', '~/link'])).toEqual([page]);
+    expect(await find(['design/tenants.html'], [], ['~/link'])).toEqual([join(home, 'link', 'design', 'tenants.html')]);
     // A dot in front says which folder it means, and a full path that is missing isn't looked for under a folder.
     expect(await find(['design/../README.md', './README.md', '/README.md', '~/README.md'], [], ['~/dashboard'])).toEqual([null, null, null, null]);
     // Several in the session's own folder: still no guess. A dot file deeper in it comes first too.
@@ -217,9 +218,11 @@ describe('file search', () => {
     execFileSync('git', ['init', '-q'], { cwd: docs });
     expect(await new FileIndex().resolve(docs, ['.env.example'], { home, near: { files: [], folders: ['~/dashboard'] } })).toEqual([env]);
     // Not in another checkout of the session's own repository, unless the session opened that file.
-    const sameRepository = (folder: string) => folder === join(home, 'dashboard');
-    expect(await index.resolve(docs, ['design/tenants.html'], { home, sameRepository, near: { files: [], folders: ['~/dashboard'] } })).toEqual([null]);
-    expect(await index.resolve(docs, ['design/tenants.html'], { home, sameRepository, near: { files: [page], folders: ['~/dashboard'] } })).toEqual([page]);
+    const asked: string[] = [];
+    const otherCheckout = (folder: string) => (asked.push(folder), folder === join(home, 'dashboard'));
+    expect(await index.resolve(docs, ['design/tenants.html'], { home, otherCheckout, near: { files: [], folders: ['~/dashboard', '~/not-made-yet'] } })).toEqual([null]);
+    expect(await index.resolve(docs, ['design/tenants.html'], { home, otherCheckout, near: { files: [page], folders: ['~/dashboard'] } })).toEqual([page]);
+    expect(new Set(asked)).toEqual(new Set([join(home, 'dashboard')]));
     // Without a folder of its own, too.
     expect(await index.resolve(null, ['design/tenants.html'], { home, near: { files: [], folders: ['~/dashboard', 'relative'] } })).toEqual([page]);
   });

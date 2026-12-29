@@ -165,13 +165,13 @@ export class FileIndex {
    * absolute, `~/…` or relative to `cwd`. Claude often names a file from deeper in the project
    * (`suggestions.ts`, `search/suggestions.ts`): a relative path that isn't under `cwd` is looked up
    * in the folder's file list, and used when exactly one file ends with it. One that isn't there either may be of
-   * another repository the session worked in: `near` says where that was. Folders of its own repository
-   * (`sameRepository`) don't count: another checkout has a copy of nearly every path, also of one deleted here.
+   * another repository the session worked in: `near` says where that was. A folder in another checkout of
+   * the session's own repository (`otherCheckout`) doesn't count: it has a copy of nearly every path, also of one deleted here.
    */
   async resolve(
     cwd: string | null,
     paths: string[],
-    { near, sameRepository = () => false, home = homedir() }: { near?: NearPlaces; sameRepository?: (folder: string) => boolean; home?: string } = {},
+    { near, otherCheckout = () => false, home = homedir() }: { near?: NearPlaces; otherCheckout?: (folder: string) => boolean; home?: string } = {},
   ): Promise<Array<string | null>> {
     // Only a local path is looked at: on Windows, looking at `\\server\share\…` (which Claude may print, or a
     // transcript may hold) connects to that server and sends it the user's Windows login.
@@ -184,7 +184,7 @@ export class FileIndex {
     };
     const fullPaths = (list: readonly string[] = []) => list.map(fullPath).filter((path) => path !== null);
     const nearFiles = fullPaths(near?.files);
-    const nearFolders = fullPaths(near?.folders).filter((folder) => !sameRepository(folder));
+    const nearFolders = fullPaths(near?.folders);
     return Promise.all(
       paths.map(async (path) => {
         const direct = fullPath(path);
@@ -199,8 +199,15 @@ export class FileIndex {
           if (matches.length) return matches.length === 1 ? join(cwd, matches[0]!) : null;
         }
         // Two files that fit: no guess. One file written in two ways (a symlink, `Repo` and `repo` on a Mac) is one.
-        const candidates = [...nearFiles.filter((file) => withSlashes(file).endsWith(`/${wanted}`)), ...nearFolders.map((folder) => join(folder, path))];
-        const real = await Promise.all(candidates.map((file) => realpath(file).catch(() => null)));
+        const opened = nearFiles.filter((file) => withSlashes(file).endsWith(`/${wanted}`));
+        const candidates = [...opened, ...nearFolders.map((folder) => join(folder, path))];
+        const real = await Promise.all(
+          candidates.map(async (file, i) => {
+            const found = await realpath(file).catch(() => null);
+            // Asked only for a folder that is there: the answer for one a command is still to make would be remembered.
+            return found && i >= opened.length && otherCheckout(nearFolders[i - opened.length]!) ? null : found;
+          }),
+        );
         const there = real.filter((file) => file !== null);
         return new Set(there).size === 1 ? candidates[real.indexOf(there[0]!)]! : null;
       }),

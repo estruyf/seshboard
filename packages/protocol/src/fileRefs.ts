@@ -142,7 +142,8 @@ export const MISSING_TTL_MS = 2_000;
  * A resolver that collects the paths asked for within `batchMs` and looks them up in one call (up to
  * `batchSize` per call). A failed lookup answers null without remembering it, so the path is asked
  * again the next time it renders. "No such file" is remembered for `missingTtlMs` only, as the file may be written later.
- * So is a file for which `isGuess` says that a better one may be written, but `peek` keeps giving it meanwhile.
+ * So is a file for which `isGuess` says that a better one may be written, but it stays the answer until another file is found:
+ * a link that was right doesn't turn into text because the session went on elsewhere.
  */
 export function createPathResolver(
   lookup: (paths: string[]) => Promise<Array<string | null>>,
@@ -170,6 +171,8 @@ export function createPathResolver(
     const found = answers.get(path)?.path;
     return Boolean(found && isGuess(path, found));
   };
+  /** The answer when a look-up found nothing, or failed: the guess it had, if any. */
+  const kept = (path: string) => (guessed(path) ? answers.get(path)!.path : null);
   const waiting = new Map<string, Array<(path: string | null) => void>>();
   let timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -182,12 +185,12 @@ export function createPathResolver(
       lookup(chunk.map(([path]) => path)).then(
         (results) =>
           chunk.forEach(([path, callbacks], j) => {
-            const result = results[j] ?? null;
+            const result = results[j] ?? kept(path);
             if (answers.size >= MAX_KNOWN) answers.clear();
             answers.set(path, { path: result, at: now() });
             callbacks.forEach((callback) => callback(result));
           }),
-        () => chunk.forEach(([, callbacks]) => callbacks.forEach((callback) => callback(null))),
+        () => chunk.forEach(([path, callbacks]) => callbacks.forEach((callback) => callback(kept(path)))),
       );
     }
   };

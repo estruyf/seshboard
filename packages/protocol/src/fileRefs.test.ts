@@ -95,4 +95,13 @@ describe('watchPath', () => {
     stop();
     stopLate();
   });
+
+  it('keeps a guess when it is no longer found, or asking again fails', async () => {
+    const answers: Array<() => Array<string | null>> = [() => ['/other/a.md'], () => [null], () => { throw new Error('busy'); }, () => ['/own/a.md']];
+    const resolver = createPathResolver(async () => answers.shift()!(), { isGuess: (path, found) => found !== `/own/${path}` });
+    const found: Array<string | null> = [];
+    watchPath(resolver, 'a.md', (answer) => void found.push(answer));
+    await vi.advanceTimersByTimeAsync(60_000);
+    expect(found).toEqual(['/other/a.md', '/other/a.md', '/other/a.md', '/own/a.md']);
+  });
 });
