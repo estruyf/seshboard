@@ -241,10 +241,35 @@ export async function runThreadsStep(win: BrowserWindow, deps: CompanionsSmoke):
     await deps.shot('detailed-thread-session.png');
     await js(win, `${pane}.querySelector('[data-thread-session-back]').click()`);
     if (!(await waitInPage(win, `!${pane}?.querySelector('[data-thread-session]') && !!${pane}.querySelector('[data-thread-root]')`, 3_000))) return '← did not go back to the thread';
-    // Full, then beside again, then closed.
-    await js(win, `${pane}.querySelector('[data-thread-full]').click()`);
-    if (!(await waitInPage(win, `${pane}?.dataset.companionThreadMode === 'full'`, 3_000))) return '⤢ did not fill the pane';
-    await js(win, `${pane}.querySelector('[data-thread-full]').click()`);
+    // Side, Half and Full, as the other panels have them. Half is as wide as Messages, with its canvas beside it too.
+    const size = (one: string) => `${pane}.querySelector('[data-panel-size="${one}"]')`;
+    const widths = `(() => { const of = (e) => Math.round(e?.getBoundingClientRect().width ?? 0); return { chat: of(${chat}?.querySelector('[data-chat-column]')), thread: of(${pane}), canvas: of(${panel}), mode: ${pane}?.dataset.companionThreadMode ?? null, picked: ${pane}?.querySelector('[data-panel-size][aria-checked="true"]')?.dataset.panelSize ?? null }; })()`;
+    const isHalf = `(({ chat, thread, mode, picked }) => mode === 'beside' && picked === 'half' && thread > 0 && Math.abs(chat - thread) <= 2)(${widths})`;
+    const read = () => js(win, `JSON.stringify(${widths})`) as Promise<string>;
+    await js(win, `${size('full')}.click()`);
+    if (!(await waitInPage(win, `${pane}?.dataset.companionThreadMode === 'full'`, 3_000))) return 'Full did not fill the pane';
+    await js(win, `${size('half')}.click()`);
+    if (!(await waitInPage(win, isHalf, 3_000))) return `at Half, the thread is not as wide as Messages: ${await read()}`;
+    await deps.shotBoth('detailed-thread-half');
+    const [halfWide, halfHigh] = win.getContentSize() as [number, number];
+    win.setContentSize(1900, halfHigh);
+    await js(win, `${chat}.querySelector('[data-its-canvas-button="reading-list"]')?.click()`);
+    if (!(await waitInPage(win, `${isHalf} && ${widths}.canvas > 0`, 10_000))) return `at Half beside its canvas, the thread is not as wide as Messages: ${await read()}`;
+    await deps.shotBoth('detailed-thread-half-canvas');
+    await js(win, `${panel}.querySelector('[data-canvas-close]').click()`);
+    win.setContentSize(halfWide, halfHigh);
+    // The next thread opens at the size you left this one at.
+    await js(win, `${pane}.querySelector('[data-companion-thread-close]').click()`);
+    if (!(await waitInPage(win, `!${pane}`, 3_000))) return '✕ did not close the thread at Half';
+    await deps.home();
+    await js(win, `${row}.click()`);
+    if (!(await waitInPage(win, `!!${foot}?.querySelector('[data-thread-replies]')`, 5_000))) return 'its chat did not open again';
+    await js(win, `${foot}.querySelector('[data-thread-replies]').click()`);
+    if (!(await waitInPage(win, isHalf, 5_000))) return `a thread did not open at Half again: ${await read()}`;
+    // Its edge makes it Side again, at the width you give it.
+    const before = (JSON.parse(await read()) as { thread: number }).thread;
+    await press(`${pane}.querySelector('[data-panel-resize]')`, 'ArrowRight');
+    if (!(await waitInPage(win, `(({ thread, picked }) => picked === 'side' && thread < ${before})(${widths})`, 3_000))) return `← → on its edge did not make it Side at a width of its own: ${await read()}, from ${before}`;
     await js(win, `${pane}.querySelector('[data-companion-thread-close]').click()`);
     if (!(await waitInPage(win, `!${pane}`, 3_000))) return '✕ did not close the thread';
     if (!(await waitInPage(win, `/^\\d+ repl/.test(${foot}?.querySelector('[data-thread-replies]')?.innerText ?? '')`, 3_000))) return `the replies button reads ${await text(`${foot}?.querySelector('[data-thread-replies]')`)}`;
@@ -324,6 +349,7 @@ export async function runThreadsStep(win: BrowserWindow, deps: CompanionsSmoke):
     if (!(await waitInPage(win, has('[data-its-canvas-button="reading-list"]'), 5_000))) return 'with no room, the header has no button for its canvas';
     await js(win, `${foot}.querySelector('[data-thread-replies]').click()`);
     if (!(await waitInPage(win, `${pane}?.dataset.companionThreadMode === 'replace' && !!${pane}.querySelector('[data-companion-thread-back]')`, 5_000))) return 'in a narrow window the thread did not take the place of Messages';
+    if (await js(win, `!!${pane}.querySelector('[data-panel-size], [data-panel-size-menu]')`)) return 'in a narrow window the thread has sizes it can’t take';
     await deps.shotBoth('detailed-narrow');
     await js(win, `${pane}.querySelector('[data-companion-thread-back]').click()`);
     if (!(await waitInPage(win, `!${pane} && ${frame(request.uuid)}?.offsetWidth > 0`, 3_000))) return '← did not go back to Messages';
@@ -338,7 +364,7 @@ export async function runThreadsStep(win: BrowserWindow, deps: CompanionsSmoke):
     if (!(await waitInPage(win, `(${scrollExpr(chat, 'top')}, (([request, job]) => request >= 0 && job > request)(${order}))`, 5_000))) return `in Simple chat, your request and its first job come at ${JSON.stringify(await js(win, order))}`;
     if (await js(win, has('[data-companion-tab], [data-thread-foot], [data-companion-thread]'))) return 'Simple chat still shows tabs or threads';
     await deps.shot('detailed-as-simple.png');
-    return 'ok: messages are rows with who wrote them; one request with two sessions is one thread under its message, opened by a click on a session’s name while the button after it opens the session, with its first answer in it and nothing else of it in Messages; a plain question is answered in Messages; a reply, a canvas change with Undo and a session’s next step stay in it; a question answered under Waiting on you folds in Messages, Later hides one until its time, Overview lists its sessions and canvas, and Simple chat shows the same as one stream';
+    return 'ok: messages are rows with who wrote them; one request with two sessions is one thread under its message, opened by a click on a session’s name while the button after it opens the session, with its first answer in it and nothing else of it in Messages; a plain question is answered in Messages; a reply, a canvas change with Undo and a session’s next step stay in it; the thread has Side, Half and Full, and the next one opens at the size you left; a question answered under Waiting on you folds in Messages, Later hides one until its time, Overview lists its sessions and canvas, and Simple chat shows the same as one stream';
   } finally {
     win.setContentSize(width, height);
     await js(win, 'window.__smoke.summaries.clear()');

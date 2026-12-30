@@ -855,10 +855,11 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   // header, and pressing it brings the canvas back: in the thread's place, or over the chat in a narrow pane.
   const chatThread = useCompanionThread((s) => (chatCompanion && !simple ? (s.open[sessionId] ?? null) : null));
   const threadWidth = usePreferences((s) => s.prefs.companionThreadWidth);
+  const threadHalf = usePreferences((s) => s.prefs.companionThreadSizing === 'half');
   const [wantsCanvas, setWantsCanvas] = useState(false);
   useEffect(() => setWantsCanvas(false), [chatThread, sessionId]);
   const [otherPanels, setOtherPanels] = useState(0);
-  const room = chatRoom({ room: threadRoomOf(bodyWidth, otherPanels), thread: chatThread === null ? null : threadWidth, canvas: itsCanvas ? panelWidth : null, wantsCanvas: wantsCanvas && openCanvas?.id === itsCanvas?.id });
+  const room = chatRoom({ room: threadRoomOf(bodyWidth, otherPanels), thread: chatThread === null ? null : threadWidth, half: threadHalf, canvas: itsCanvas ? panelWidth : null, wantsCanvas: wantsCanvas && openCanvas?.id === itsCanvas?.id });
   const itsCanvasOpen = itsCanvas !== null && openCanvas?.id === itsCanvas.id;
   /** Too narrow for the chat and its canvas side by side: the header has a button for it, and nothing opens by itself. */
   const noCanvasRoom = itsCanvas !== null && (!room.canvas || wantsCanvas);
@@ -2936,7 +2937,6 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
       root={threadRoot}
       beside={room.beside}
       width={room.thread}
-      onWidth={(width) => usePreferences.getState().update({ companionThreadWidth: width })}
       full={detailed.full}
       onFull={room.beside ? (full) => useCompanionThread.getState().setFull(sessionId, full) : null}
       onClose={closeThread}
