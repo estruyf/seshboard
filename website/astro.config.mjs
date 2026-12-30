@@ -3,19 +3,19 @@ import { satteri } from '@astrojs/markdown-satteri';
 import starlight from '@astrojs/starlight';
 import { defineConfig } from 'astro/config';
 import starlightLinksValidator from 'starlight-links-validator';
+import { buildTarget, indexing } from './src/plugins/indexing.mjs';
 import { tableLabels } from './src/plugins/tableLabels.mjs';
 import { withBase } from './src/plugins/withBase.mjs';
 import { sidebar } from './src/sidebar.mjs';
 
 /*
- * The site lives at the root of its own domain on GitHub Pages (the domain is in public/CNAME). Pages link to each
+ * The site lives at the root of its own domain, seshboard.app, on Cloudflare Pages: `main` is the site, `dev` and
+ * pull requests are previews (`buildTarget`; docs/releasing.md, Where the website is hosted). Pages link to each
  * other as `/sessions/sidebar/`, and `withBase` puts the base in front at build time, so moving the site under a
- * path only needs `site` and `base` changed here.
+ * path only needs the address in `buildTarget` and `base` changed.
  */
-const production = 'https://seshboard.app';
-/** Cloudflare Pages builds the preview of `dev` and of pull requests (beta.seshboard.app) and sets CF_PAGES. */
-const preview = Boolean(process.env.CF_PAGES);
-const site = preview ? (process.env.CF_PAGES_URL ?? production) : production;
+const target = buildTarget(process.env);
+const { site, preview } = target;
 const base = '/';
 const prefix = base.replace(/\/$/, '');
 /** Pages built from the app's code (src/pages), which the links validator can't see into. */
@@ -60,5 +60,7 @@ export default defineConfig({
       sidebar,
       plugins: [starlightLinksValidator({ exclude: ({ link }) => generatedPages.test(link) })],
     }),
+    // Last: it checks the pages and the sitemap the others made.
+    indexing(target),
   ],
 });

@@ -6,7 +6,7 @@ import { openSidePanelOnStart } from '../../state/sidePanelOnStart.ts';
 import { minimalAlert } from '../composer/minimalComposer.ts';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ArrowDown, ChevronDown, CircleAlert, Coffee, GitBranch, ListTodo, LoaderCircle, NotebookPen, PictureInPicture2, SquareArrowDownLeft, X } from 'lucide-react';
-import { lazy, memo, Suspense, useCallback, useContext, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { lazy, memo, Suspense, useCallback, useContext, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react';
 import { apiRetryLine, canvasSessionKey, isAbsolutePath, joinPath, otherProviderOf, pathInside, projectPrBase, PROVIDER_NAMES, bubbleQuote, replyPrompt, replyWords, simpleQuestions, type CanvasChangeCall, type CanvasChangeStep, type ChangesBase, type GitChanges, type ImageAttachment, type PermissionRequest, type ProviderFeature, type ReplyTarget, type RewindResult, type SendMode, type SlashCommand, type WorkflowRun } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { countRender, RENDER_COUNTS } from '../../lib/renderCounts.ts';
@@ -189,6 +189,8 @@ import { CompanionHeader, COMPANION_HEADER } from '../companions/CompanionHeader
 import { useStatusOf } from '../companions/useCompanionFace.ts';
 import { JobQuestionCard, useJobAsks } from '../companions/JobQuestionCard.tsx';
 import { ownRequests } from '../companions/waiting.ts';
+import { PendingCard } from '../companions/CompanionQuestionCard.tsx';
+import { ChatAsks } from '../detailed/asks.tsx';
 import { ToolPlacePicker, ToolPlaceSwitch, useCompanionToolPlace } from '../companions/CompanionToolPlace.tsx';
 import { useReachCanvases } from '../canvas/useReachCanvases.ts';
 import { replyImageGalleries, ReplyImagesContext } from './replyImages.ts';
@@ -449,7 +451,7 @@ function finishedDetails(live: LiveTurnInfo | null): string {
  * The transcript itself is not a live region: streamed text and rows the list mounts while you
  * scroll would be read out non-stop.
  */
-function Announcer({ sessionId, working, failed, permissions, cwd, turn }: { sessionId: string; working: boolean; failed: boolean; permissions: PermissionRequest[]; cwd: string | null; turn: RefObject<LiveTurnInfo | null> }) {
+function Announcer({ sessionId, working, failed, permissions, placeOf, cwd, turn }: { /** Where its card is: one in a thread has another in the chat, but is said once. */ placeOf(requestId: string): string; sessionId: string; working: boolean; failed: boolean; permissions: PermissionRequest[]; cwd: string | null; turn: RefObject<LiveTurnInfo | null> }) {
   const [message, setMessage] = useState('');
   // A trailing no-break space makes a repeated message a change, so it's read out again.
   const say = (text: string) => setMessage((current) => (current.replace(/\u00a0$/, '') === text ? `${text}\u00a0` : text));
@@ -458,7 +460,7 @@ function Announcer({ sessionId, working, failed, permissions, cwd, turn }: { ses
   useEffect(() => {
     const fresh = permissions.filter((p) => !announced.current.has(p.requestId));
     fresh.forEach((p) => announced.current.add(p.requestId));
-    if (fresh.length > 0) say(`${permissionTitle(fresh[0]!, cwd, agent)}. Answer it above the message box.`);
+    if (fresh.length > 0) say(`${permissionTitle(fresh[0]!, cwd, agent)}. Answer it ${placeOf(fresh[0]!.requestId)}.`);
   }, [permissions, cwd, agent]);
   // Switching to another session isn't Claude finishing: only a change within one session counts.
   const previous = useRef({ sessionId, working });
@@ -595,8 +597,11 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
 
   // Setup and project actions open their own terminal tab: show it as soon as one starts.
   const actionTerminals = useTerminals((s) => [...s.terminals.values()].filter((t) => t.sessionId === sessionId && t.kind === 'action').map((t) => t.id).join(','));
+  const terminalsLoaded = useTerminals((s) => s.loaded);
   const seenActionTerminals = useRef<Set<string> | null>(null);
   useEffect(() => {
+    // A window that just opened (a pop-out) has no list yet: the terminals in its first one aren't new.
+    if (!terminalsLoaded) return;
     const ids = actionTerminals ? actionTerminals.split(',') : [];
     if (seenActionTerminals.current === null) {
       seenActionTerminals.current = new Set(ids);
@@ -608,7 +613,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
       useTerminals.getState().togglePanel(sessionId, true);
       useTerminals.getState().setActive(sessionId, fresh.at(-1)!);
     }
-  }, [actionTerminals, sessionId]);
+  }, [actionTerminals, terminalsLoaded, sessionId]);
   const items = useMemo(() => buildDisplayItems(messages), [messages]);
   /** What Seshboard stopped in this session, one card per reason. */
   const blocked = useMemo(() => blockedNotices(messages), [messages]);
@@ -855,10 +860,11 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   // header, and pressing it brings the canvas back: in the thread's place, or over the chat in a narrow pane.
   const chatThread = useCompanionThread((s) => (chatCompanion && !simple ? (s.open[sessionId] ?? null) : null));
   const threadWidth = usePreferences((s) => s.prefs.companionThreadWidth);
+  const threadHalf = usePreferences((s) => s.prefs.companionThreadSizing === 'half');
   const [wantsCanvas, setWantsCanvas] = useState(false);
   useEffect(() => setWantsCanvas(false), [chatThread, sessionId]);
   const [otherPanels, setOtherPanels] = useState(0);
-  const room = chatRoom({ room: threadRoomOf(bodyWidth, otherPanels), thread: chatThread === null ? null : threadWidth, canvas: itsCanvas ? panelWidth : null, wantsCanvas: wantsCanvas && openCanvas?.id === itsCanvas?.id });
+  const room = chatRoom({ room: threadRoomOf(bodyWidth, otherPanels), thread: chatThread === null ? null : threadWidth, half: threadHalf, canvas: itsCanvas ? panelWidth : null, wantsCanvas: wantsCanvas && openCanvas?.id === itsCanvas?.id });
   const itsCanvasOpen = itsCanvas !== null && openCanvas?.id === itsCanvas.id;
   /** Too narrow for the chat and its canvas side by side: the header has a button for it, and nothing opens by itself. */
   const noCanvasRoom = itsCanvas !== null && (!room.canvas || wantsCanvas);
@@ -1517,7 +1523,13 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const detailedCompanion = useMemo(() => (chatCompanion ? { id: chatCompanion.id, name: chatCompanion.name, color: chatCompanion.color, body: chatCompanion.body, appearance: chatCompanion.appearance, computerId: null } : null), [chatCompanion]);
   const newSuggestions = useMemo(() => (chatCompanion?.suggestions ?? []).filter((s) => s.state === 'new'), [chatCompanion?.suggestions]);
   const drawMessage = useStableCallback((item: RenderItem) => renderItem(item));
+  const threadCard = useStableCallback((id: string) => {
+    const request = permissions.find((one) => one.requestId === id);
+    return request ? <PendingCard key={id} request={request} cwd={cwd} inThread /> : null;
+  });
   // Detailed: the tabs, the open thread and what waits. Simple chat has the same conversation, with none of it.
+  // A web link in the conversation, or in a view beside it (a thread, Waiting on you), opens in this session's browser.
+  const openLink = (event: ReactMouseEvent<HTMLElement>) => void (browserPreview && openLinkInBrowser(event, sessionId));
   const detailed = useDetailedChat(
     {
       chat: sessionId,
@@ -1546,11 +1558,16 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
       summaryOf: summaryOfJob,
       review: jobReview,
       message: drawMessage,
+      threadCard,
+      links: { onClick: openLink, onContextMenu: (event) => remember.handlers.onContextMenu(event) },
       ...localCompanion,
     },
     scrollRef,
   );
   const inDetailed = detailed.value !== null;
+  // A question from a thread that shows at the end of the chat too: the end stays in view.
+  const chatAsks = detailed.value?.threadQuestions.length ?? 0;
+  useLayoutEffect(() => followTheEnd(), [chatAsks, followTheEnd]);
   const showMessages = !inDetailed || detailed.tab === 'messages';
   const threadRoot = showMessages ? detailed.root : null;
   /** Something else shows where the conversation does: a panel that fills the view, another tab, or a thread without room beside it. */
@@ -1810,7 +1827,10 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
       return item && (item.kind === 'user' || item.kind === 'text') ? (item.kind === 'user' ? replyWords(item.text) : item.text) : null;
     },
     onRemember: (text, from) => usePaletteBus.getState().showDialog({ kind: 'remember', text, from, sessionId, root: projectRoot }),
-    onQuote: (text, part) => {
+    onQuote: (text, part, from) => {
+      // A message in a thread goes to the thread's box; one under Waiting on you to the chat's, in Messages.
+      if (detailed.root !== null && from.closest('[data-companion-thread]')) return useDrafts.getState().requestQuote(threadDraftKey(sessionId, detailed.root), text);
+      if (from.closest('[data-companion-view]')) detailed.setTab('messages');
       const to = simple && !(otherProvider && readOnly) ? bubblePart(part, text) : null;
       if (!to) return useDrafts.getState().requestQuote(sessionId, text);
       useCompanionReplies.getState().setReplyTo(sessionId, to);
@@ -2936,7 +2956,6 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
       root={threadRoot}
       beside={room.beside}
       width={room.thread}
-      onWidth={(width) => usePreferences.getState().update({ companionThreadWidth: width })}
       full={detailed.full}
       onFull={room.beside ? (full) => useCompanionThread.getState().setFull(sessionId, full) : null}
       onClose={closeThread}
@@ -3285,7 +3304,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                 if (inDetailed) threadStepKey(event, detailed.roots, threadRoot, detailed.openThread);
                 if (!event.defaultPrevented) onScrollKey(event);
               }}
-              onClick={(event) => browserPreview && openLinkInBrowser(event, sessionId)}
+              onClick={openLink}
               role="region"
               aria-label="Conversation"
               className={`min-h-0 flex-1 overflow-y-auto ${chatCompanion ? COMPANION_SCROLL : ''} ${terminalMaximized ? 'hidden' : ''}`}
@@ -3362,6 +3381,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                 </div>
               )}
               {simple && chatCompanion && <CompanionSuggestions companion={chatCompanion} className={`${CHAT_COLUMN} pt-3`} />}
+              {inDetailed && status === 'ready' && showMessages && <ChatAsks className={CHAT_COLUMN} />}
               <div ref={tailRef}>
                 {(!inDetailed || model?.live === null) && <StreamingBlock sessionId={sessionId} since={turnStart} showIndicator={activeGroupKey === null} live={liveTurnInfo} onGrow={followTheEnd} simple={simple} />}
               </div>
@@ -3387,7 +3407,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
             </div>
             {readReplyNow && createPortal(<ReadMode sessionId={sessionId} title={title} live={live} cwd={cwd} reply={readReplyNow} />, document.body)}
           {remember.overlay}
-          <Announcer sessionId={sessionId} working={working} failed={host?.state === 'error'} permissions={permissions} cwd={cwd} turn={lastTurnRef} />
+          <Announcer sessionId={sessionId} working={working} failed={host?.state === 'error'} permissions={permissions} placeOf={(id) => (detailed.value?.ownPlaces.has(id) ? 'in its thread' : 'above the message box')} cwd={cwd} turn={lastTurnRef} />
 
           {toolsOpen && cwd && <CapabilitiesDialog sessionId={sessionId} cwd={cwd} profileId={profileId} agent={PROVIDER_NAMES[otherProvider ?? 'claude']} onClose={() => useOverlay.getState().close()} />}
       {rewinding && (

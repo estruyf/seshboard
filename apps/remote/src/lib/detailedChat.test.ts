@@ -43,6 +43,13 @@ describe('Detailed on the phone', () => {
     expect(chat.live).toBe('q2');
   });
 
+  it('places a prompt in the thread whose message the turn answers, and one of the chat nowhere', () => {
+    const chat = chatOf(conversation());
+    expect(chat.placePrompt({ toolUseId: 't1', createdAt: 99_000 })).toBe('q2');
+    expect(chat.placePrompt({ createdAt: 99_000 })).toBe('q2');
+    expect(chat.placePrompt({ createdAt: 2_500 })).toBeNull();
+  });
+
   it('times each step from its result, which a steered message came after', () => {
     const [run] = rowsOf(conversation()).flatMap((row) => (row.item.kind === 'run' ? [row.item] : []));
     const came = conversation().find((m) => m.uuid === 'r2')!.timestamp;

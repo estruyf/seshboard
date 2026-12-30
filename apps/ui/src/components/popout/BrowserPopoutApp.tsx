@@ -2,12 +2,9 @@ import { SquareArrowDownLeft, X } from 'lucide-react';
 import { useEffect, useMemo } from 'react';
 import { useReadyReport } from '../../engine/useReadyReport.ts';
 import { currentPlatform } from '../../lib/platform.ts';
-import { useBrowserBookmarksSync } from '../../state/browserBookmarksStore.ts';
-import { useBrowserFavoritesSync } from '../../state/browserFavoritesStore.ts';
-import { useBrowserHistorySync } from '../../state/browserHistory.ts';
 import { browserKey } from '../../state/browserKeys.ts';
-import { useBrowserProfilesSync } from '../../state/browserProfilesStore.ts';
 import { useBrowserTabsSync } from '../../state/browserTabsSync.ts';
+import { useBrowserPanelSync } from '../../state/useBrowserPanelSync.ts';
 import { moveBrowserBack, useBrowserWindowTabs } from '../../state/browserWindow.ts';
 import { usePreferencesSync } from '../../state/preferencesStore.ts';
 import { useProjectsSync } from '../../state/projectsStore.ts';
@@ -18,6 +15,7 @@ import { useThemesSync } from '../../state/themeStore.ts';
 import { useRemoteSync } from '../../state/useRemoteSync.ts';
 import { useSessionsSync } from '../../state/useSessionsSync.ts';
 import { browserOn, useSessionWeb, useWebPreview } from '../../state/webPreviewStore.ts';
+import { PaletteDialogs } from '../palette/PaletteDialogs.tsx';
 import { Button } from '../ui/Button.tsx';
 import { ToastLayer } from '../ui/Toast.tsx';
 import { TooltipLayer } from '../ui/Tooltip.tsx';
@@ -42,10 +40,7 @@ export function BrowserPopoutApp({ sessionId: opened }: { sessionId: string }) {
   usePreferencesSync();
   useThemesSync();
   useBrowserTabsSync();
-  useBrowserFavoritesSync();
-  useBrowserHistorySync();
-  useBrowserBookmarksSync();
-  useBrowserProfilesSync();
+  useBrowserPanelSync();
   // Who on another computer watches or uses the page.
   useRemoteSync();
   useReadyReport();
@@ -112,6 +107,8 @@ export function BrowserPopoutApp({ sessionId: opened }: { sessionId: string }) {
         )}
       </div>
       <WebPreviewHost />
+      {/* What the toolbar's and tabs' menus ask in a dialog: Reset profile…, a bookmark, Rename tab, Clear data. */}
+      <PaletteDialogs />
       <ToastLayer />
       <TooltipLayer />
     </div>
