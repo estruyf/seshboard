@@ -52,6 +52,11 @@ import { UnreadError, type DriverSession, type DriverSessionConfig, type McpStdi
 import { mcpAppToolPolicy } from './mcpApps.ts';
 import { NO_SCOPE, type RunScope } from '../companions/lookGuard.ts';
 
+const CLOSED = 'This session was closed';
+
+/** Stop pressed before the first turn began: whoever waits for the turn hears it was stopped, as with Claude Code. */
+const STOPPED_START: TurnOutcome = { ok: true, error: null, stopped: true };
+
 /** How long a failed start waits for the provider to say whether it is signed in. */
 const STATUS_WAIT_MS = 5_000;
 
@@ -187,13 +192,18 @@ export class ProviderHosts {
   private readonly undelivered = new Map<string, { text: string; attachments: ImageAttachment[] }>();
   /** Sessions being started (a resume, or a move's restart): everything that needs the session waits for the same start. */
   private readonly starting = new Map<string, Promise<Host>>();
+  /** Sessions closed while they were still being started: they open again only once that start is over and the provider let go. */
+  private readonly closing = new Map<string, Promise<void>>();
+  /** How often Stop was pressed on a session that was still starting: a message sent before it waits in Up next instead. */
+  private readonly startStops = new Map<string, number>();
   /** The folder the last move asked for while the session was starting. */
   private readonly wantedCwd = new Map<string, string>();
 
   constructor(private readonly deps: ProviderHostsDeps) {}
 
+  /** Running here, or about to (a start isn't reported yet while it waits for a close or asks who has the session open). */
   has(sessionId: string): boolean {
-    return this.hosts.has(sessionId);
+    return this.hosts.has(sessionId) || this.starting.has(sessionId);
   }
 
   /** The provider profile running a session here (it may not be indexed yet). */
@@ -245,8 +255,14 @@ export class ProviderHosts {
     // Once the session is known: a card for it never comes before it.
     for (const handle of host.early.splice(0)) handle();
     // A new worktree's setup actions (installing its dependencies) run before the first message, as for Claude Code.
+    const stops = this.stopsWhileStarting(session.sessionId);
     await params.beforeFirstMessage?.(session.sessionId).catch((error: Error) => this.deps.log('warn', `Worktree setup for ${session.sessionId}: ${error.message}`));
-    await this.deliver(host, params.prompt, params.attachments);
+    const message: StoredUpNext = { id: randomUUID(), text: params.prompt, attachments: params.attachments, createdAt: Date.now() };
+    if (this.current(host) && this.stopsWhileStarting(session.sessionId) !== stops) {
+      if (!host.inTurn) this.update(host, { state: 'idle' });
+      this.holdUnsent(host, message);
+      this.deps.onTurnEnd?.(session.sessionId, STOPPED_START);
+    } else host.handed.set(await this.deliver(host, params.prompt, params.attachments), message);
     return session.sessionId;
   }
 
@@ -260,23 +276,29 @@ export class ProviderHosts {
     // The provider reads its instructions only when the session starts: when they are out of date (a companion's projects
     // changed), an idle session closes here and resumes below with the text as it is now.
     const running = this.hosts.get(params.sessionId);
+    const stopsBefore = this.stopsWhileStarting(params.sessionId);
     const unsent = this.undelivered.get(params.sessionId);
-    if (!running?.inTurn) this.undelivered.set(params.sessionId, { text: params.text, attachments: params.attachments });
-    if (running && !running.inTurn && !running.adapter.driver?.keepsSystemText && this.deps.systemOutdated?.(params.sessionId, running.appendSystem)) await this.close(params.sessionId);
+    const coming = { text: params.text, attachments: params.attachments };
+    if (!running?.inTurn) this.undelivered.set(params.sessionId, coming);
+    if (running?.session && !running.inTurn && !running.adapter.driver?.keepsSystemText && this.deps.systemOutdated?.(params.sessionId, running.appendSystem)) await this.close(params.sessionId);
     const [found] = await Promise.all([this.hostFor(params.sessionId), this.warm(params.text)]);
     // It moved to another folder or was opened again meanwhile: the message goes to the session that runs now.
     const host = this.current(found) ? found : ((await this.starting.get(params.sessionId)) ?? this.hosts.get(params.sessionId) ?? found);
     const mode = params.mode ?? 'queue';
-    if (mode === 'now' && host.info.queueHold) this.update(host, { queueHold: null });
+    const stopped = this.stopsWhileStarting(params.sessionId) !== stopsBefore;
+    if (mode === 'now' && !stopped && host.info.queueHold) this.update(host, { queueHold: null });
     const agentSteer = params.agent === true && mode === 'steer';
     const message: StoredUpNext = { id: randomUUID(), text: params.text, attachments: params.attachments, createdAt: Date.now() };
-    const waits = agentSteer && (host.stopping !== false || !!this.deps.limits?.of(host.info.profileId));
+    const waits = stopped || (agentSteer && (host.stopping !== false || !!this.deps.limits?.of(host.info.profileId)));
     if (waits || (host.inTurn && (mode !== 'steer' || host.session?.canSteer?.() === false))) {
       // Up next has this one now. What Try again would send stays what it was: a message of yours that never arrived.
-      if (unsent) this.undelivered.set(params.sessionId, unsent);
-      else this.undelivered.delete(params.sessionId);
+      if (this.undelivered.get(params.sessionId) === coming) {
+        if (unsent) this.undelivered.set(params.sessionId, unsent);
+        else this.undelivered.delete(params.sessionId);
+      }
       // Closed meanwhile: there is no turn to stop, and Up next can hold more by now than this host knows.
       if (!this.current(host)) this.keep(params.sessionId, [message], mode === 'now');
+      else if (stopped) this.holdUnsent(host, message, mode === 'now');
       else if (mode === 'now') {
         host.queue.unshift(message);
         this.queueChanged(host);
@@ -290,7 +312,7 @@ export class ProviderHosts {
     const steers = host.inTurn;
     const { stops } = host;
     try {
-      const messageUuid = await this.deliver(host, params.text, params.attachments, steers);
+      const messageUuid = await this.deliver(host, params.text, params.attachments, steers, !agentSteer);
       host.handed.set(messageUuid, message);
       return { sessionId: params.sessionId, messageUuid, queued: false };
     } catch (error) {
@@ -312,10 +334,26 @@ export class ProviderHosts {
     }
   }
 
-  /** Stops the turn. `continue`: Up next goes on after it; `hold` (Stop): Up next waits until resumed. */
+  /**
+   * Stops the turn. `continue`: Up next goes on after it; `hold` (Stop): Up next waits until resumed. While the session
+   * still starts there is no turn yet: the messages on their way wait in Up next for you, whichever Stop it was.
+   */
   async interrupt(sessionId: string, upNext: 'hold' | 'continue' = 'hold'): Promise<void> {
     const host = this.hosts.get(sessionId);
     if (host?.session && host.inTurn) await this.stop(host, upNext);
+    else if (this.starting.has(sessionId) || host?.info.state === 'starting') this.startStops.set(sessionId, this.stopsWhileStarting(sessionId) + 1);
+  }
+
+  private stopsWhileStarting(sessionId: string): number {
+    return this.startStops.get(sessionId) ?? 0;
+  }
+
+  /** Puts a message that Stop kept from starting a turn in Up next, on hold: the first ahead of what waited, one sent after it (or while a turn ran) behind. */
+  private holdUnsent(host: Host, message: StoredUpNext, first = false): void {
+    if (first || host.info.queueHold !== 'stopped') host.queue.unshift(message);
+    else host.queue.push(message);
+    this.queueChanged(host);
+    this.update(host, { queueHold: 'stopped' });
   }
 
   async setModel(sessionId: string, model: string | null): Promise<void> {
@@ -415,9 +453,11 @@ export class ProviderHosts {
     this.moveWhenIdle.delete(id);
     this.deps.log('info', `Restarting ${id} in ${cwd}: its folder moved`);
     try {
-      const moved = await this.start(id, async () => {
+      const moved = await this.start(id, async (live) => {
         await this.close(id);
-        return this.resume(id, cwd ?? undefined);
+        // Closed by you meanwhile: that close waits for this start, so `resume` can't wait for it.
+        if (!live()) throw new RpcError('NOT_RUNNING', CLOSED);
+        return this.resume(id, live, cwd ?? undefined);
       });
       // A failed send keeps its Try again.
       if (state === 'error' && unsent) this.update(moved, { state: 'error', error, unsent });
@@ -758,20 +798,36 @@ export class ProviderHosts {
   respond(requestId: string, decision: PermissionDecision): boolean {
     const sessionId = this.requests.get(requestId);
     const host = sessionId ? this.hosts.get(sessionId) : undefined;
-    const own = this.ownPrompts.get(requestId);
-    if (own && host && sessionId) {
-      this.ownPrompts.delete(requestId);
-      host.permissions.delete(requestId);
-      this.requests.delete(requestId);
-      this.deps.onPermissionResolved(requestId, sessionId);
-      if (host.info.state === 'needs-you' && host.permissions.size === 0) this.update(host, { state: host.inTurn ? 'running' : 'idle' });
-      own.resolve(decision);
+    if (host && this.settleOwn(host, requestId, decision)) {
+      // No driver hears of this card, so the turn is stopped here.
+      if (decision.behavior === 'deny' && decision.interrupt && host.inTurn) void this.stop(host, 'hold').catch((error: Error) => this.deps.log('warn', `Stopping ${sessionId}: ${error.message}`));
       return true;
     }
     if (!host?.session) return false;
     const request = host.permissions.get(requestId);
-    host.session.respond(requestId, request ? this.planDecision(request, decision) : decision);
+    const answer = request ? this.planDecision(request, decision) : decision;
+    // The driver stops the turn with this answer: it counts as your Stop, marked first as its end can come at once.
+    if (answer.behavior === 'deny' && answer.interrupt && host.inTurn) this.stopping(host, 'hold');
+    host.session.respond(requestId, answer);
     return true;
+  }
+
+  /** Answers a card of Seshboard's own and takes it away; false when it isn't one. */
+  private settleOwn(host: Host, requestId: string, decision: PermissionDecision): boolean {
+    const own = this.ownPrompts.get(requestId);
+    if (!own) return false;
+    this.ownPrompts.delete(requestId);
+    host.permissions.delete(requestId);
+    this.requests.delete(requestId);
+    this.deps.onPermissionResolved(requestId, host.info.sessionId);
+    if (host.info.state === 'needs-you' && host.permissions.size === 0 && this.current(host)) this.update(host, { state: host.inTurn ? 'running' : 'idle' });
+    own.resolve(decision);
+    return true;
+  }
+
+  /** Denies the session's open cards of Seshboard's own (its turn is stopped, it closes): the tool that asked waits for an answer. The driver drops the provider's. */
+  private denyOwn(host: Host, message: string): void {
+    for (const requestId of [...host.permissions.keys()]) this.settleOwn(host, requestId, { behavior: 'deny', message });
   }
 
   /** A pipeline's plan step keeps an approved plan and isn't built here: its agent is told so, as Claude Code's is. */
@@ -813,8 +869,10 @@ export class ProviderHosts {
 
   /** Up next goes on after Stop, a failed turn, or a restart. */
   async resumeQueue(sessionId: string): Promise<void> {
-    const host = this.starting.has(sessionId) || this.hosts.has(sessionId) || this.deps.upNext?.list(sessionId).length ? await this.hostFor(sessionId) : undefined;
-    if (!host) return;
+    const stops = this.stopsWhileStarting(sessionId);
+    const host = this.has(sessionId) || this.deps.upNext?.list(sessionId).length ? await this.hostFor(sessionId) : undefined;
+    // Stop pressed while it started: Up next stays on hold.
+    if (!host || this.stopsWhileStarting(sessionId) !== stops) return;
     this.update(host, { queueHold: null });
     if (!host.inTurn) await this.next(host);
   }
@@ -822,18 +880,31 @@ export class ProviderHosts {
   /** Lets go of a session (it stays on disk, and so does its Up next; sending resumes it). */
   async close(sessionId: string): Promise<void> {
     const host = this.hosts.get(sessionId);
-    if (!host) return;
+    const opening = host?.session ? undefined : this.starting.get(sessionId);
+    if (!host && !opening) return;
     this.hosts.delete(sessionId);
     this.reloadFailed.delete(sessionId);
     this.moveWhenIdle.delete(sessionId);
     // Once the runner records the step it says whether it is read-only (`deps.readOnly`); the mark is only for the first resume.
     this.readOnlyForks.delete(sessionId);
+    if (host) this.denyOwn(host, 'Session closed.');
+    if (opening) {
+      // Still opening: `resume` lets go of it once the provider has it open, and the next message opens it again after that.
+      this.starting.delete(sessionId);
+      const closed = opening.then(() => {}, () => {});
+      this.closing.set(sessionId, closed);
+      if (host) this.update(host, { state: 'closed' });
+      await closed;
+      if (this.closing.get(sessionId) === closed) this.closing.delete(sessionId);
+      return;
+    }
+    if (!host) return;
     await host.session?.close().catch((error: Error) => this.deps.log('warn', `Closing ${sessionId}: ${error.message}`));
     this.update(host, { state: 'closed' });
   }
 
   async closeAll(): Promise<void> {
-    await Promise.all([...this.hosts.keys()].map((id) => this.close(id)));
+    await Promise.all([...new Set([...this.hosts.keys(), ...this.starting.keys()])].map((id) => this.close(id)));
   }
 
   /**
@@ -854,26 +925,34 @@ export class ProviderHosts {
   private hostFor(sessionId: string): Promise<Host> {
     const host = this.hosts.get(sessionId);
     if (host?.session) return Promise.resolve(host);
-    return this.start(sessionId, () => this.resume(sessionId));
+    return this.start(sessionId, (live) => this.resume(sessionId, live));
   }
 
-  /** One start per session at a time: a second caller gets the first one's host. */
-  private start(sessionId: string, run: () => Promise<Host>): Promise<Host> {
+  /** One start per session at a time: a second caller gets the first one's host. `live`: false once the session was closed meanwhile. */
+  private start(sessionId: string, run: (live: () => boolean) => Promise<Host>): Promise<Host> {
     const current = this.starting.get(sessionId);
     if (current) return current;
-    const promise: Promise<Host> = run().finally(() => {
-      if (this.starting.get(sessionId) === promise) this.starting.delete(sessionId);
-    });
+    const stops = this.stopsWhileStarting(sessionId);
+    const promise: Promise<Host> = run(() => this.starting.get(sessionId) === promise)
+      .then((host) => {
+        if (this.stopsWhileStarting(sessionId) !== stops) this.deps.onTurnEnd?.(sessionId, STOPPED_START);
+        return host;
+      })
+      .finally(() => {
+        if (this.starting.get(sessionId) === promise) this.starting.delete(sessionId);
+      });
     this.starting.set(sessionId, promise);
     return promise;
   }
 
-  private async resume(sessionId: string, folder?: string): Promise<Host> {
+  private async resume(sessionId: string, live: () => boolean, folder?: string): Promise<Host> {
+    await this.closing.get(sessionId);
     const adapter = this.adapterOf(this.deps.profileOf(sessionId));
     if (!adapter?.driver) throw new RpcError('READ_ONLY_SESSION', 'Sending is only available for Claude Code sessions');
     if (await this.deps.openElsewhere?.(adapter, sessionId)) {
       throw new RpcError('SESSION_BUSY_ELSEWHERE', 'This session is open in its own app right now. Close it there first.');
     }
+    if (!live()) throw new RpcError('NOT_RUNNING', CLOSED);
     const cwd = folder ?? this.deps.sessionCwd(sessionId);
     if (!cwd) throw new RpcError('NOT_FOUND', 'Unknown session, or its folder is not recorded');
     const saved = this.deps.settings?.get(sessionId);
@@ -885,14 +964,21 @@ export class ProviderHosts {
     host.readOnly = (this.deps.readOnly?.(sessionId) ?? false) || this.readOnlyForks.has(sessionId);
     host.orchestrator = this.deps.isOrchestrator?.(sessionId) ?? false;
     host.appendSystem = this.deps.appendSystemFor?.(sessionId) ?? null;
+    let session: DriverSession;
     try {
-      host.session = await adapter.driver.start({ cwd, model, effort, permissionMode, resume: sessionId, readOnly: host.readOnly, ...(this.unattended.has(sessionId) ? { unattended: true } : {}), ...(await this.ownServers(host)), ...this.appended(host), ...this.noteFor(host), ...this.memoryFor(adapter) }, this.eventsFor(host));
+      session = await adapter.driver.start({ cwd, model, effort, permissionMode, resume: sessionId, readOnly: host.readOnly, ...(this.unattended.has(sessionId) ? { unattended: true } : {}), ...(await this.ownServers(host)), ...this.appended(host), ...this.noteFor(host), ...this.memoryFor(adapter) }, this.eventsFor(host));
     } catch (error) {
+      if (!live()) throw new RpcError('NOT_RUNNING', CLOSED);
       this.hosts.delete(sessionId);
       this.reloadFailed.delete(sessionId);
       this.update(host, { state: 'closed' });
       throw await this.failed(adapter, error);
     }
+    if (!live()) {
+      await session.close().catch((error: Error) => this.deps.log('warn', `Closing ${sessionId}: ${error.message}`));
+      throw new RpcError('NOT_RUNNING', CLOSED);
+    }
+    host.session = session;
     // What waited in Up next when it stopped (or the app quit) comes back, held until you go on.
     const kept = this.deps.upNext?.list(sessionId) ?? [];
     host.queue = [...kept];
@@ -904,25 +990,36 @@ export class ProviderHosts {
     return host;
   }
 
-  /** Hands a message to the provider (`steer`: into the turn under way). */
-  private async deliver(host: Host, text: string, attachments: readonly ImageAttachment[], steer = false): Promise<string> {
+  /**
+   * Hands a message to the provider (`steer`: into the turn under way). `lifts`: a message that isn't an agent's steer
+   * ends the hold on Up next, as with Claude Code, unless it fails.
+   */
+  private async deliver(host: Host, text: string, attachments: readonly ImageAttachment[], steer = false, lifts = false): Promise<string> {
     // Closed while the message was made ready: it must not show as running again.
-    if (!this.current(host)) throw new RpcError('NOT_RUNNING', 'This session was closed');
+    if (!this.current(host)) throw new RpcError('NOT_RUNNING', CLOSED);
+    const id = host.info.sessionId;
+    const coming = { text, attachments: [...attachments] };
+    // Only this message's own: the session can be closed and opened again meanwhile, with another one on its way.
+    const arrived = () => {
+      if (this.undelivered.get(id) === coming) this.undelivered.delete(id);
+    };
+    const held = lifts ? host.info.queueHold : null;
     if (!steer) {
       host.inTurn = true;
       host.stopping = false;
-      this.undelivered.set(host.info.sessionId, { text, attachments: [...attachments] });
+      this.undelivered.set(id, coming);
     }
-    this.update(host, { state: host.permissions.size ? 'needs-you' : 'running', promptedAt: Date.now(), error: null, unsent: undefined, suggestion: undefined });
+    this.update(host, { state: host.permissions.size ? 'needs-you' : 'running', promptedAt: Date.now(), error: null, unsent: undefined, suggestion: undefined, ...(held ? { queueHold: null } : {}) });
     try {
-      const sent = await host.session!.send(this.expand(host.info.sessionId, text), attachments, steer);
-      if (!steer) this.undelivered.delete(host.info.sessionId);
+      const sent = await host.session!.send(this.expand(id, text), attachments, steer);
+      arrived();
       return sent;
     } catch (error) {
+      if (held && this.current(host) && host.queue.length) this.update(host, { queueHold: held });
       // It joined a turn that is over: that turn's end has said how the session is, and another can run by now. The
       // sender still has the message, so there is nothing to try again.
       if (!steer && error instanceof UnreadError) {
-        if (!host.inTurn) this.undelivered.delete(host.info.sessionId);
+        if (!host.inTurn) arrived();
         throw error;
       }
       // A steer that failed says nothing about the turn under way: it goes on, and the sender hears why.
@@ -937,9 +1034,15 @@ export class ProviderHosts {
   }
 
   private async stop(host: Host, upNext: 'hold' | 'continue' | 'now'): Promise<void> {
+    this.stopping(host, upNext);
+    await host.session!.interrupt();
+  }
+
+  /** The turn under way is about to be stopped. */
+  private stopping(host: Host, upNext: 'hold' | 'continue' | 'now'): void {
     host.stopping = upNext;
     if (upNext !== 'now') host.stops++;
-    await host.session!.interrupt();
+    this.denyOwn(host, 'Interrupted by the user.');
   }
 
   /** Loads what a message's links need; a brief that can't be read is no reason not to send it. */
