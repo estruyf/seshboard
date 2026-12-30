@@ -505,7 +505,11 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     setText(next.text);
     // Without scrolling: the caret is still where it was before a drop, which can be far from the pointer.
     el.focus({ preventScroll: true });
-    requestAnimationFrame(() => el.setSelectionRange(next.caret, next.caret));
+    requestAnimationFrame(() => {
+      el.setSelectionRange(next.caret, next.caret);
+      // The tag can wrap onto a row below the view, or stand where the box was scrolled away from.
+      revealCaret(el);
+    });
     addContext?.([long.item]);
     return true;
   };
@@ -592,10 +596,8 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     setFill(null);
     if (props.preset!.attachments) setAttachments(props.preset!.attachments);
     // A box with a draft keeps its chips in the drafts store (New session's link to a session); a queued item's live here.
-    if (props.preset!.context) {
-      if (draftKey !== undefined) useDrafts.getState().addContext(draftKey, props.preset!.context);
-      else setLocalChips(addChips([], props.preset!.context));
-    }
+    if (draftKey !== undefined) useDrafts.getState().replaceContext(draftKey, props.preset!.text, props.preset!.context ?? [], props.cwd ?? null);
+    else if (props.preset!.context) setLocalChips(addChips([], props.preset!.context));
     history.current!.reset();
     closePalette();
     requestAnimationFrame(() => {

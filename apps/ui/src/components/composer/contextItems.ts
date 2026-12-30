@@ -1,4 +1,4 @@
-import { isAbsolutePath, joinPath, MAX_CONTEXT_ITEMS, MAX_PROMPT_LENGTH, parseBriefs, parseGithubBlocks, pathInside, separatorOf, writeGithubStub, writeStub, type ContextItem } from '@seshboard/protocol/client';
+import { isAbsolutePath, joinPath, MAX_CONTEXT_ITEMS, MAX_PROMPT_LENGTH, parseBriefs, parseGithubBlocks, pathInside, separatorOf, uniqueLabel, writeGithubStub, writeStub, type ContextItem } from '@seshboard/protocol/client';
 import { basename } from '../../lib/format.ts';
 import { isSpace, padTag, splitTags, stripTagPads, tagIndex } from './tags.ts';
 
@@ -27,6 +27,27 @@ export function addChips(current: readonly ContextChip[], items: readonly Contex
     next.push({ ...item, id: newId() } as ContextChip);
   }
   return next;
+}
+
+/**
+ * A box's chips once its text `old` makes way for `next`, which brings `items`. A chip whose tag was in the old text goes
+ * with it, unless the new one still has that tag; one from the tray stays. When an item has its name, it gets another:
+ * one tag would stand for both, and the text you don't see would go out too.
+ */
+export function chipsForText(current: readonly ContextChip[], old: string, next: string, items: readonly ContextItem[], cwd: string | null): ContextChip[] {
+  const tagged = (text: string, chip: ContextItem) => {
+    const token = chipToken(chip, cwd);
+    return token !== null && tagIndex(text, padTag(token)) >= 0;
+  };
+  const named = new Set(items.map((item) => chipToken(item, cwd)));
+  let kept = current.filter((chip) => !items.some((item) => sameItem(item, chip)) && (!tagged(old, chip) || (tagged(next, chip) && !named.has(chipToken(chip, cwd)))));
+  for (const chip of kept) {
+    if (!named.has(chipToken(chip, cwd))) continue;
+    const others = [...items, ...kept];
+    if (chip.kind === 'text') kept = kept.map((c) => (c === chip ? { ...chip, label: pastedItem(chip.text, others).label } : c));
+    else if (chip.kind === 'session') kept = kept.map((c) => (c === chip ? { ...chip, label: uniqueLabel(chip.label, others.flatMap((o) => (o.kind === 'session' || o.kind === 'text' ? [o.label] : []))) } : c));
+  }
+  return addChips(kept, items);
 }
 
 /**
