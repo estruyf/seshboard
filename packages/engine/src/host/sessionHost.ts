@@ -1,4 +1,5 @@
 import { randomUUID, type UUID } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
 import type { CanUseTool, HookCallback, ModelInfo, OnElicitation, Options, PermissionUpdate, Query, SDKMessage, SDKUserMessage } from '@anthropic-ai/claude-agent-sdk';
 import { BROWSER_SERVER, BROWSER_TOOL_NAMES, cacheTtlOf, liveStepOf, ORCHESTRATOR_SERVER, ORCHESTRATOR_TOOL_NAMES, SESHBOARD_TOOL_NAMES, SESSIONS_SERVER, SKIM_MARKS_PROMPT, withoutContext, type CacheTtl } from '@seshboard/protocol';
 import type {
@@ -43,6 +44,9 @@ const BACKGROUNDABLE_TOOLS: ReadonlySet<string> = new Set(['Bash', 'Task', 'Agen
 /** Starts the Claude Code process for a host. Real hosts use the SDK's `query()` (or a pre-warmed one). */
 export type StartQuery = (args: { prompt: AsyncIterable<SDKUserMessage>; options: Options }) => Query | Promise<Query>;
 
+/** A Claude Code that hangs doesn't keep the Access panel waiting for its answer. */
+const FOLDERS_TIMEOUT_MS = 10_000;
+
 export interface HostEvents {
   info(info: SessionHostInfo): void;
   stream(delta: StreamDelta): void;
@@ -61,6 +65,8 @@ export interface HostEvents {
   log(level: LogLevel, message: string): void;
   /** Plan usage probably changed (a turn finished, or Claude Code reported a rate-limit update). */
   usageHint?(): void;
+  /** Claude Code is up: from now on it can say what its permission rules are. */
+  started?(): void;
   /** Claude Code's rate-limit update during a turn of this session (`rate_limit_event`), for the plan % history. */
   rateLimit?(sessionId: string, info: { rateLimitType?: string; utilization?: number; resetsAt?: number }): void;
   /** Commands already listed for this folder, for a message sent before this session has listed its own. */
@@ -165,8 +171,8 @@ export interface HostConfig {
   title?: string | null;
   /** The project's own workflow text for plan mode (the SDK's `planModeInstructions`); Claude Code keeps its read-only rules. Absent or empty: its default. */
   planModeInstructions?: string | null;
-  /** Folders you added in the Access panel, for the session or its project; `setFolders` changes them. */
-  folders?: readonly string[];
+  /** Folders you added in the Access panel, for the session or its project, as they are when it is called (`sendFolders`). */
+  folders?: () => readonly string[];
 }
 
 /**
@@ -449,8 +455,10 @@ export class SessionHost {
   lastActivity = Date.now();
   /** What you allowed on this session's cards for the session only: it goes with the process (the Access panel). */
   readonly granted: PermissionUpdate[] = [];
-  /** The folders added in the Access panel, as Claude Code has them or gets them when it starts. */
-  private folders: readonly string[];
+  /** The added folders Claude Code was last given. Null after one it didn't take: what it has is unknown then. */
+  private givenFolders: readonly string[] | null = [];
+  /** Claude Code, once it can take them. */
+  private folderQuery: Query | null = null;
   /**
    * Tool calls Claude has made that haven't returned yet, subagents' too. Claude Code may have checked their
    * permission already (Auto mode does as they arrive), so a mode change can come too late for them.
@@ -498,7 +506,6 @@ export class SessionHost {
       profileId: config.profileId,
       backgroundTasks: [],
     };
-    this.folders = config.folders ?? [];
     this.wantsReplies = config.midTurnReplies === true;
     this.mods = new ModsSurface(() => this.info.sessionId, events.mods ?? NO_MODS, events.mods !== undefined && config.showMods !== false);
     this.initialized = new Promise((resolve, reject) => {
@@ -551,7 +558,8 @@ export class SessionHost {
         void this.readInitCapabilities(query);
         // Not in the options: a directory Claude Code started with can't be taken away again while it runs (checked live).
         // As with Show thinking below, this reaches it right behind the first prompt, before its first tool call.
-        if (this.folders.length > 0) this.sendFolders(query).catch((error: unknown) => this.events.log('warn', `The folders added to ${this.sessionId} were not set (${(error as Error).message})`));
+        this.folderQuery = query;
+        this.keepFolders();
         // Show thinking: only how thinking is sent, never whether it happens (`thinking` in the options would turn it on for
         // a user who set it off). The SDK doc says null lifts a limit, but checked live (Haiku 4.5, Sonnet 4.6, Opus 4.6) a
         // session with thinking off (MAX_THINKING_TOKENS=0, or alwaysThinkingEnabled false) stayed off, and one that thinks
@@ -968,22 +976,25 @@ export class SessionHost {
     this.update({ fastMode: on ? 'on' : 'off', fastModeBlocked: null });
   }
 
-  /** The only permissions Seshboard puts in the flag settings: each call replaces the whole `permissions` there. */
-  private async sendFolders(query: Query): Promise<void> {
-    await query.applyFlagSettings({ permissions: { additionalDirectories: [...this.folders] } });
-  }
-
-  /** The folders added in the Access panel changed: a running Claude Code takes them at once, and drops the ones that are gone. */
-  async setFolders(folders: readonly string[]): Promise<void> {
-    if (folders.length === this.folders.length && folders.every((folder, i) => folder === this.folders[i])) return;
-    const before = this.folders;
-    this.folders = folders;
+  /**
+   * Gives a running Claude Code the folders added in the Access panel as they are now: it takes them at once, and drops
+   * the ones that are gone. One that hasn't started gets them when it does. They are the only permissions Seshboard puts
+   * in the flag settings: each call replaces the whole `permissions` there.
+   */
+  async sendFolders(): Promise<void> {
+    const query = this.folderQuery;
+    const folders = [...(this.config.folders?.() ?? [])];
+    if (!query || (this.givenFolders && isDeepStrictEqual(folders, this.givenFolders))) return;
+    this.givenFolders = folders;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<never>((_, reject) => (timer = setTimeout(() => reject(new Error('Claude Code did not answer')), FOLDERS_TIMEOUT_MS)));
     try {
-      const query = await this.query;
-      if (query) await this.sendFolders(query);
+      await Promise.race([query.applyFlagSettings({ permissions: { additionalDirectories: folders } }), late]);
     } catch (error) {
-      this.folders = before;
+      this.givenFolders = null;
       throw error;
+    } finally {
+      clearTimeout(timer);
     }
   }
 
@@ -994,6 +1005,11 @@ export class SessionHost {
   async permissionRules(): Promise<unknown> {
     const query = (await this.query) as (Query & { listPermissionRules?(): Promise<unknown> }) | undefined;
     return (await query?.listPermissionRules?.()) ?? null;
+  }
+
+  /** At the start and at each turn, for a list it didn't take or a folder it moved to: nothing goes out when it has them. */
+  private keepFolders(): void {
+    this.sendFolders().catch((error: unknown) => this.events.log('warn', `The folders added to ${this.sessionId} were not set (${(error as Error).message})`));
   }
 
   async contextUsage(): Promise<ContextUsage> {
@@ -1040,6 +1056,7 @@ export class SessionHost {
     this.mods.close();
     this.input.end();
     this.query = Promise.resolve(undefined);
+    this.folderQuery = null;
   }
 
   /** Capabilities from the initialize result, which comes before any turn's init message. */
@@ -1407,7 +1424,9 @@ export class SessionHost {
       this.initResolve(init.session_id);
       this.early = null;
       this.claudeStarted = true;
+      this.keepFolders();
       if (first) {
+        this.events.started?.();
         void this.loadCatalogs();
         void this.refreshContext();
       }

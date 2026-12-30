@@ -109,7 +109,7 @@ export function siteDetail({ from, entries }: SiteRow): string {
   return `${has('scripts') ? (has('site') ? 'Scripts too · ' : 'Scripts only · ') : ''}${from === 'session' ? 'This session only' : 'Always in this project'}`;
 }
 
-export const folderText = (folder: AccessFolder): string => (folder.path === ANY_FOLDER ? 'Any folder' : folder.path);
+export const folderText = (folder: AccessFolder): string => (folder.path === ANY_FOLDER ? 'Any folder' : visible(folder.path));
 
 const FROM: Record<Exclude<AccessFolder['from'] | AccessRule['from'], 'added'>, string> = {
   session: 'This session only',
@@ -120,17 +120,20 @@ const FROM: Record<Exclude<AccessFolder['from'] | AccessRule['from'], 'added'>, 
   seshboard: 'Seshboard, for its own tools',
   claude: 'Claude Code',
 };
-const CAN: Record<AccessFolder['can'], string> = { folder: 'Like its own folder', read: 'Reads without asking', edit: 'Edits without asking', blocked: 'A rule blocks it' };
+const CAN: Record<AccessFolder['can'], string> = { folder: 'Like its own folder', read: 'Reads without asking', edit: 'Edits without asking', asks: 'A rule makes it ask first', blocked: 'A rule blocks it' };
 export const folderDetail = (folder: AccessFolder): string => `${CAN[folder.can]} · ${folder.from === 'added' ? (folder.added === 'project' ? 'Added here for this project' : 'Added here for this session') : FROM[folder.from]}`;
 
-/** Characters that don't show, or that turn the text around, as their code: a rule can't look like another one. */
-const visible = (text: string): string => text.replace(/[\p{Cc}\p{Cf}\u2028\u2029]/gu, (c) => `\\u{${c.codePointAt(0)!.toString(16)}}`);
+/** Characters that don't show, that turn the text around, or that look like a space, as their code: a rule or a folder can't look like another one. */
+export const visible = (text: string): string => text.replace(/(?! )[\p{Cc}\p{Cf}\p{Z}\u034f\u115f\u1160\u2800\u3164\uffa0]/gu, (c) => `\\u{${c.codePointAt(0)!.toString(16)}}`);
 
 /** The folder or file of a rule: `//` is the disk's root, and `/**` at the end is everything in it. */
-const rulePath = (content: string): string => content.replace(/^\/\//, '/').replace(/(?!^)(?:\/\*{1,2})+\/?$/, '');
+const rulePath = (content: string): string => (/^\*{1,2}$/.test(content) ? 'any file in its folder' : content.replace(/^\/\//, '/').replace(/(?!^)(?:\/\*{1,2})+\/?$/, ''));
+
+/** Whose rules on a path with a single slash start at the session's folder. The others start where their settings file is. */
+const FROM_ITS_FOLDER: ReadonlySet<AccessRule['from']> = new Set(['project', 'local', 'session']);
 
 /** A rule in words, and what kind of thing it is about. One Seshboard doesn't know shows as it is written. */
-export function ruleText(rule: string): { kind: UsingKind; text: string } {
+export function ruleText(rule: string, from: AccessRule['from']): { kind: UsingKind; text: string } {
   const match = /^([^()]+)\(([\s\S]*)\)$/.exec(rule.trim());
   const tool = match ? match[1]! : rule.trim();
   const content = visible(match?.[2]?.trim() ?? '');
@@ -142,9 +145,10 @@ export function ruleText(rule: string): { kind: UsingKind; text: string } {
     return said(start ? `Commands that start with ${start}` : `${content.includes('*') ? 'Commands like' : 'The command'} ${content}`);
   }
   // Claude Code never matches a file against another file tool's rule, such as Write(path): that one shows as written.
-  if (tool === 'Read' || tool === 'Edit' || (!content && FILE_TOOLS.has(tool))) {
+  const single = /^\/(?!\/)/.test(content);
+  if (((tool === 'Read' || tool === 'Edit') && (!single || FROM_ITS_FOLDER.has(from))) || (!content && FILE_TOOLS.has(tool))) {
     const verb = tool === 'Read' || tool === 'Grep' || tool === 'Glob' || tool === 'LS' ? 'Reading' : 'Changing';
-    return said(`${verb} ${content && content !== '//**' ? rulePath(content) : 'any file'}`);
+    return said(`${verb} ${content && content !== '//**' ? rulePath(single ? content.slice(1) : content) : 'any file'}`);
   }
   if (tool === 'WebFetch' && (!content || content.startsWith('domain:'))) return said(content ? `Fetching from ${content.slice('domain:'.length)}` : 'Fetching any site');
   if (tool === 'WebSearch' && !content) return said('Searching the web');
@@ -178,7 +182,7 @@ export function ruleGroups(rules: readonly AccessRule[]): RuleGroup[] {
     const rows = new Map<string, RuleRow>();
     const servers = new Map<string, number>();
     for (const { rule, from, ignored } of rules.filter((r) => r.behavior === behavior)) {
-      const { kind, text } = ruleText(rule);
+      const { kind, text } = ruleText(rule, from);
       const server = from === 'seshboard' ? /^mcp__(.+?)__/.exec(rule)?.[1] : undefined;
       const key = server ? `server:${server}` : `${from}:${rule}`;
       const count = (servers.get(key) ?? 0) + 1;

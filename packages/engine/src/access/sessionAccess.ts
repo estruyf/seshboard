@@ -90,6 +90,8 @@ export interface LiveAccess {
   managedDirectories: string[];
   /** Your organisation allows only its own rules: the settings files' and the cards' do nothing. */
   managedOnly: boolean;
+  /** Settings files it couldn't read, and so left out whole. */
+  skipped: string[];
 }
 
 /** Claude Code's answer to `list_permission_rules`, which the SDK leaves out of its types: null when it isn't one. */
@@ -102,7 +104,12 @@ export function parseLiveAccess(answer: unknown): LiveAccess | null {
     return typeof rule === 'string' && known ? [{ rule, behavior: known, from: LIVE_FROM.get(String(source)) ?? 'claude', ignored: notInEffect === true }] : [];
   });
   const directories = Array.isArray(state.workspaceDirectories) ? state.workspaceDirectories.map(record) : [];
-  return { rules, managedDirectories: strings(directories.filter((d) => d?.source === 'policySettings').map((d) => d?.path)), managedOnly: state.managedOnly === true };
+  return {
+    rules,
+    managedDirectories: strings(directories.filter((d) => d?.source === 'policySettings').map((d) => d?.path)),
+    managedOnly: state.managedOnly === true,
+    skipped: Array.isArray(state.errors) ? strings(state.errors.map((e) => record(e)?.file)) : [],
+  };
 }
 
 /** The folders some rules on reading and editing are about. */
@@ -136,13 +143,13 @@ function afterBlocks(folder: AccessFolder, denied: readonly AccessFolder[], asks
   const covered = (can: AccessFolder['can'], rules: readonly AccessFolder[]) => rules.some((r) => r.can === can && (r.path === ANY_FOLDER || (folder.path !== ANY_FOLDER && isSameOrInside(folder.path, r.path))));
   const noEdits = covered('edit', denied) || covered('edit', asks);
   // One you added keeps its row, so you see why the agent still can't use it, and can remove it.
-  const gone: AccessFolder[] = folder.added ? [{ ...folder, can: 'blocked' }] : [];
+  const gone: AccessFolder[] = folder.added ? [{ ...folder, can: covered('read', denied) ? 'blocked' : 'asks' }] : [];
   if (covered('read', denied) || (folder.can === 'read' && covered('read', asks)) || (folder.can === 'edit' && noEdits)) return gone;
   if (folder.can !== 'folder' || !noEdits) return [folder];
   return covered('read', asks) ? gone : [{ ...folder, can: 'read' }];
 }
 
-const MOST: Record<AccessFolder['can'], number> = { blocked: -1, read: 0, folder: 1, edit: 2 };
+const MOST: Record<AccessFolder['can'], number> = { blocked: -2, asks: -1, read: 0, folder: 1, edit: 2 };
 
 /** Each folder once, with the most it allows, without the ones the session's own folder already covers. Any folder comes first. */
 function distinct(folders: readonly AccessFolder[], cwd: string): AccessFolder[] {
@@ -185,11 +192,12 @@ export function readFolderAccess({ configDir, cwd, granted, added: own, live, ho
   // too, before the main checkout's.
   const main = platform === 'win32' ? cwd : repositoryOf(cwd, home);
   const locals = main === home || main === resolve(cwd) ? [cwd] : [cwd, main];
+  const settingsIn = (path: string) => (live?.skipped.includes(path) ? null : readSettings(path));
   const sources = [
-    { from: 'user' as const, source: configDir, settings: readSettings(join(configDir, 'settings.json')) },
-    { from: 'project' as const, source: cwd, settings: readSettings(join(cwd, '.claude', 'settings.json')) },
+    { from: 'user' as const, source: configDir, settings: settingsIn(join(configDir, 'settings.json')) },
+    { from: 'project' as const, source: cwd, settings: settingsIn(join(cwd, '.claude', 'settings.json')) },
     // A rule with a single slash starts at the session's folder in both.
-    ...locals.map((dir) => ({ from: 'local' as const, source: cwd, settings: readSettings(join(dir, '.claude', 'settings.local.json')) })),
+    ...locals.map((dir) => ({ from: 'local' as const, source: cwd, settings: settingsIn(join(dir, '.claude', 'settings.local.json')) })),
   ];
   let sandbox = false;
   // Yours first: with as much from two sources, the row is the one you can remove.

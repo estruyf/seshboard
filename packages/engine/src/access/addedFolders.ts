@@ -5,7 +5,7 @@ export type FolderScope = 'session' | 'project';
 /**
  * The folders you added in the Access panel (`access_folders`): for one session, by its id, or for every session of a
  * project, by its root. Kept here and not in Claude Code's settings files, which are yours; each process gets them from
- * its host (`SessionHost.setFolders`).
+ * its host (`SessionHost.sendFolders`).
  */
 export class AddedFolders {
   private readonly statements;

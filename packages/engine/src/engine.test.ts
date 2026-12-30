@@ -1421,6 +1421,53 @@ describe('engine over a MessagePort', () => {
     await client.call('projects.remove', { root: cwd });
     await client.call('projects.add', { path: cwd });
     expect(await read()).toEqual([]);
+    // In a terminal it never got them, so the panel doesn't say it has them.
+    await client.call('session.access.addFolder', { ...at, path: docs, scope: 'session' });
+    const registry = join(dataDir, 'claude', 'sessions');
+    mkdirSync(registry, { recursive: true });
+    writeFileSync(join(registry, `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: SESSION_ID, cwd, status: 'idle' }));
+    await client.call('sessions.refresh', {});
+    expect(await read()).toEqual([]);
+  });
+
+  it('gives a running session the folders of the project it is in, also when that changes', async () => {
+    const sent: string[][] = [];
+    const base = fakeSdk([]);
+    let refuse = false;
+    const sdk: SdkRuntime = {
+      ...base,
+      query: (args) =>
+        Object.assign(base.query(args), {
+          applyFlagSettings: async (settings: { permissions?: { additionalDirectories: string[] } }) => {
+            if (refuse) throw new Error('bad settings');
+            if (settings.permissions) sent.push(settings.permissions.additionalDirectories);
+          },
+        }) as never,
+    };
+    const { client, dataDir } = connect({ sdk });
+    const [repo, cwd, a, b, c] = [join(dataDir, 'repo'), join(dataDir, 'repo', 'app'), join(dataDir, 'a'), join(dataDir, 'b'), join(dataDir, 'c')];
+    for (const dir of [repo, cwd, a, b, c]) mkdirSync(dir);
+    execFileSync('git', ['init', '-q'], { cwd: repo });
+    for (const path of [repo, cwd]) await client.call('projects.add', { path });
+    // The deepest project counts, before the session is in any list as after.
+    await client.call('session.access.addFolder', { sessionId: 'none', cwd: repo, path: a, scope: 'project' });
+    await client.call('session.access.addFolder', { sessionId: 'none', cwd, path: b, scope: 'project' });
+    const { sessionId } = await client.call('session.create', { cwd, prompt: 'Hello' });
+    const at = { sessionId, cwd };
+    const paths = async () => (await client.call('session.access', at)).folders?.map((f) => f.path);
+    await until(async () => sent.length === 1);
+    expect([sent, await paths()]).toEqual([[[b]], [b]]);
+    // Its project goes: it is in the one above now, with that one's folders.
+    await client.call('projects.remove', { root: cwd });
+    await until(async () => sent.length === 2);
+    expect([sent[1], await paths()]).toEqual([[a], [a]]);
+    // Refused by the session: an add isn't kept, and what you removed is back.
+    await client.call('session.access.addFolder', { ...at, path: b, scope: 'session' });
+    refuse = true;
+    await expect(client.call('session.access.addFolder', { ...at, path: c, scope: 'project' })).rejects.toThrow('bad settings');
+    expect((await client.call('session.access', at)).folders).toMatchObject([{ path: a, added: 'project' }, { path: b, added: 'session' }]);
+    await expect(client.call('session.access.removeFolder', { ...at, path: a, scope: 'project' })).rejects.toThrow('bad settings');
+    expect(await paths()).toEqual([a, b]);
   });
 
   it('starts every Claude Code session with the fallback model of its project, else its profile, else the global one', async () => {

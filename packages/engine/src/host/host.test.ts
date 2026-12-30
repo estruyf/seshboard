@@ -366,6 +366,7 @@ function setup(
     fallbackModel?: HostManagerDeps['fallbackModel'];
     planModeInstructionsFor?: HostManagerDeps['planModeInstructionsFor'];
     foldersFor?: HostManagerDeps['foldersFor'];
+    onAccess?: HostManagerDeps['onAccess'];
     claudeProblem?: HostManagerDeps['claudeProblem'];
     onIdChanged?: HostManagerDeps['onIdChanged'];
     midTurn?: HostManagerDeps['midTurn'];
@@ -458,6 +459,7 @@ function setup(
     fallbackModel: opts.fallbackModel,
     planModeInstructionsFor: opts.planModeInstructionsFor,
     foldersFor: opts.foldersFor,
+    onAccess: opts.onAccess,
     claudeProblem: opts.claudeProblem,
     onIdChanged: opts.onIdChanged,
     midTurn: opts.midTurn,
@@ -779,7 +781,50 @@ describe('HostManager', () => {
     folders = ['/docs'];
     await expect(t.manager.refreshFolders(id)).rejects.toThrow('bad settings');
     await t.manager.refreshFolders('another');
-    expect(t.logs.filter((l) => l.includes('bad settings'))).toHaveLength(1);
+    await until(() => t.logs.filter((l) => l.includes('bad settings')).length === 1);
+    // What it has is unknown now, so even the list it had before goes out again.
+    const sent: unknown[] = [];
+    t.queries[0]!.applyFlagSettings = async (settings) => void sent.push(settings);
+    folders = [];
+    await t.manager.refreshFolders(id);
+    expect(sent).toEqual([{ permissions: { additionalDirectories: [] } }]);
+    // One it didn't take goes out again with its next turn.
+    t.queries[0]!.applyFlagSettings = async () => Promise.reject(new Error('busy'));
+    folders = ['/later'];
+    await t.manager.refreshFolders('another');
+    t.queries[0]!.applyFlagSettings = async (settings) => void sent.push(settings);
+    await t.manager.send({ sessionId: id, text: 'go on', attachments: [], fork: false });
+    await until(() => sent.length === 2);
+    expect(sent[1]).toEqual({ permissions: { additionalDirectories: ['/later'] } });
+    // One that ends while it is asked gets them when it starts again: nothing to undo.
+    folders = ['/docs'];
+    t.queries[0]!.applyFlagSettings = async () => {
+      t.manager.closeAll();
+      throw new Error('closed');
+    };
+    await t.manager.refreshFolders(id);
+  });
+
+  it('changes the folders of one session without waiting for another that hangs or is still getting its worktree', async () => {
+    let folders: string[] = [];
+    let accessed = 0;
+    const t = setup({ foldersFor: (_id, cwd) => [...folders, `for ${cwd}`], onAccess: () => accessed++ });
+    const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'hello' });
+    const hung = await t.manager.create({ ...base, cwd: '/w', prompt: 'hello' });
+    await until(() => lastState(t.infos, id) === 'idle' && lastState(t.infos, hung) === 'idle');
+    // Each told the panel once that its rules can be read.
+    expect(accessed).toBe(2);
+    t.queries[1]!.applyFlagSettings = () => new Promise(() => {});
+    let ready!: (value: { cwd: string }) => void;
+    const preparing = await t.manager.create({ ...base, cwd: '/w', prompt: 'hello', prepare: new Promise((resolve) => (ready = resolve)) });
+    folders = ['/docs'];
+    await t.manager.refreshFolders(id);
+    await t.manager.refreshFolders(preparing);
+    expect(t.queries).toHaveLength(2);
+    ready({ cwd: '/w/tree' });
+    await until(() => t.queries[2]?.flagSettings.length === 1);
+    // The list as it is when it starts, for the folder it works in.
+    expect(t.queries[2]!.flagSettings).toEqual([{ permissions: { additionalDirectories: ['/docs', 'for /w/tree'] } }]);
     t.manager.closeAll();
   });
 

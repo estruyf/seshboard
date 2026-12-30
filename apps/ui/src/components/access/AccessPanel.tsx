@@ -243,7 +243,7 @@ export function AccessPanel({ sessionId, cwd, items, working, permissions, agent
       current = false;
       off();
     };
-  }, [client, sessionId, cwd, working, runsHere]);
+  }, [client, sessionId, cwd, working, runsHere, elsewhere]);
   // Only from the running session: asking for a folder's would start Claude Code just to look.
   useEffect(() => {
     if (!client || !cwd || !runsHere) {
@@ -334,7 +334,7 @@ export function AccessPanel({ sessionId, cwd, items, working, permissions, agent
                   action={
                     added &&
                     client &&
-                    cwd && <TakeBack label="Remove" busyLabel="Removing…" name={path(folder.path)} scope={added === 'project' ? 'for every session in this project' : undefined} run={() => client.call('session.access.removeFolder', { sessionId, cwd, path: folder.path, scope: added })} />
+                    cwd && <TakeBack label="Remove" busyLabel="Removing…" name={path(folderText(folder))} scope={added === 'project' ? 'for every session in this project' : undefined} run={() => client.call('session.access.removeFolder', { sessionId, cwd, path: folder.path, scope: added })} />
                   }
                   data-access-folder={folder.path}
                 />

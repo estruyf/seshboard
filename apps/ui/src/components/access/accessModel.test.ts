@@ -108,7 +108,7 @@ describe('sites and folders', () => {
 
 describe('ruleText', () => {
   it('says each rule in words, for what it is about', () => {
-    const said = (rule: string) => Object.values(ruleText(rule));
+    const said = (rule: string) => Object.values(ruleText(rule, 'user'));
     expect(said('Bash(npm test:*)')).toEqual(['command', 'Commands that start with npm test']);
     expect(said('Bash(git push *)')).toEqual(['command', 'Commands that start with git push']);
     expect(said('Bash(git * main)')).toEqual(['command', 'Commands like git * main']);
@@ -127,8 +127,13 @@ describe('ruleText', () => {
   });
 
   it('shows a rule it has no words for as it is written, and characters that hide as their code', () => {
-    for (const rule of ['Write(/tmp/x)', 'Skill(review)']) expect(ruleText(rule).text).toBe(rule);
-    expect(ruleText('Bash(rm \u202e x)').text).toBe('The command rm \\u{202e} x');
+    for (const rule of ['Write(/tmp/x)', 'Skill(review)']) expect(ruleText(rule, 'user').text).toBe(rule);
+    // A single slash starts at the session's folder or at the settings file's, never at the disk's root.
+    expect(['/etc/**', '/**', '**', '//etc/**'].map((path) => ruleText(`Edit(${path})`, 'project').text)).toEqual(['Changing etc', 'Changing any file in its folder', 'Changing any file in its folder', 'Changing /etc']);
+    expect(ruleText('Edit(/etc/**)', 'user').text).toBe('Edit(/etc/**)');
+    expect(ruleText('Bash(rm \u202e x)', 'user').text).toBe('The command rm \\u{202e} x');
+    expect(ruleText('Bash(ls\u3164\u00a0x)', 'user').text).toBe('The command ls\\u{3164}\\u{a0}x');
+    expect(folderText({ path: '/a\u202e', can: 'folder', from: 'project' })).toBe('/a\\u{202e}');
   });
 });
 

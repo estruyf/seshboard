@@ -828,19 +828,25 @@ export class HostManager {
   }
 
   /**
-   * The folders added in the Access panel changed: every running session gets its own again. Throws when `sessionId`,
-   * the one you changed it in, didn't take them; another one that fails is only logged.
+   * The folders added in the Access panel changed: every running session gets its own again. Waits only for `sessionId`,
+   * the one you changed it in, and throws when it didn't take them. Another one that fails is only logged, as is one
+   * that ended meanwhile: it gets them when it starts again.
    */
-  async refreshFolders(sessionId: string): Promise<void> {
+  async refreshFolders(sessionId: string | null): Promise<void> {
     const apply = async (host: SessionHost) => {
       try {
-        await host.setFolders(this.deps.foldersFor?.(host.sessionId, host.info.cwd) ?? []);
+        await host.sendFolders();
       } catch (error) {
-        if (host.sessionId === sessionId) throw error;
+        if (host.sessionId === sessionId && host.active) throw error;
         this.deps.log('warn', `The added folders of ${host.sessionId} were not set: ${(error as Error).message}`);
       }
     };
-    await Promise.all([...this.hosts.values()].filter((host) => host.active).map(apply));
+    let own: Promise<void> | undefined;
+    for (const host of [...this.hosts.values()].filter((h) => h.active)) {
+      const applied = apply(host);
+      if (host.sessionId === sessionId) own = applied;
+    }
+    await own;
   }
 
   /** What Auto picked for a session (null: it didn't), also when it isn't running. */
@@ -1678,7 +1684,7 @@ export class HostManager {
         showThinking: this.showThinking,
         midTurnReplies: this.midTurnReplies,
         planModeInstructions: this.deps.planModeInstructionsFor?.(config.cwd) ?? null,
-        folders: this.deps.foldersFor?.(config.sessionId, config.cwd) ?? [],
+        folders: () => (hostRef ? (this.deps.foldersFor?.(hostRef.sessionId, hostRef.info.cwd) ?? []) : []),
         ...this.scopeGuardOf(config.cwd),
       },
       {
@@ -1689,6 +1695,7 @@ export class HostManager {
         retract: (id, uuids) => this.deps.onRetract?.(id, uuids),
         log: this.deps.log,
         usageHint: () => this.deps.onUsageHint?.(config.profileId),
+        started: () => this.deps.onAccess?.(host.sessionId),
         rateLimit: (sessionId, info) => this.deps.onRateLimit?.(config.profileId, sessionId, info),
         knownCommands: () => this.commandsByCwd.get(keyOf({ profileId: config.profileId, cwd: config.cwd })) ?? [],
         // onInfo stores this session's new list right after.

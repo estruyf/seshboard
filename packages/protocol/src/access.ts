@@ -6,9 +6,10 @@ export const AccessFolder = z.object({
   path: z.string(),
   /**
    * `folder`: treated as the session's own folder (an added directory). `read` and `edit`: a rule lets it read, or
-   * change, files there without asking. `blocked`: you added it in the panel, but a rule keeps the agent out.
+   * change, files there without asking. `asks` and `blocked`: you added it in the panel, but a rule makes the agent ask
+   * first, or keeps it out.
    */
-  can: z.enum(['folder', 'read', 'edit', 'blocked']),
+  can: z.enum(['folder', 'read', 'edit', 'asks', 'blocked']),
   /** Who gave it: you on a card in this session, your own settings, the project's (shared, or just yours), your organisation, or you in the panel. */
   from: z.enum(['session', 'user', 'project', 'local', 'managed', 'added']),
   /** You added it in the panel, for this session or its whole project, so it can be removed there (also when another source gives more). */

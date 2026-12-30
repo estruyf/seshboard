@@ -1881,24 +1881,25 @@ export function createEngine(options: EngineOptions): Engine {
     return cwd ? addedProjectOfCwd(cwd) : null;
   };
   /**
-   * The added project whose folders a session gets (the Access panel). As `addedProjectOf`, with the folder it starts in:
-   * a new session is in no list yet, and a worktree can be outside its repository.
+   * The added project whose folders a session in `cwd` gets (the Access panel). By its folder alone, as a new session is
+   * in no list yet, and it must get the same ones then as later. A worktree can be outside its repository.
    */
-  const folderProjectOf = (sessionId: string, cwd: string): string | null => {
-    const known = addedProjectOf(sessionId) ?? addedProjectOfCwd(cwd);
-    if (known) return known;
+  const folderProjectOf = (cwd: string): string | null => {
+    const above = addedProjectOfCwd(cwd);
+    if (above) return above;
     const { root } = resolver.resolve(cwd);
     return projects.addedEntries().some((p) => p.root === root) ? root : null;
   };
   /** What you added in the Access panel for a session and for its project. */
   const addedFoldersOf = (sessionId: string, cwd: string) => {
-    const root = folderProjectOf(sessionId, cwd);
+    const root = folderProjectOf(cwd);
     return { session: addedFolders.list('session', sessionId), project: root ? addedFolders.list('project', root) : [] };
   };
   /** Whose list a change in the Access panel is for. Only Claude Code's sessions have one. */
   const folderOwner = (sessionId: string, cwd: string, scope: FolderScope): string => {
     if (!isClaudeProfile(sessionProfile(sessionId))) throw new RpcError('UNSUPPORTED', 'Folders can only be added to Claude Code sessions');
-    const owner = scope === 'session' ? sessionId : folderProjectOf(sessionId, cwd);
+    if (companions.ofSession(sessionId)) throw new RpcError('UNSUPPORTED', 'A companion has its own reach, in Settings › Companions');
+    const owner = scope === 'session' ? sessionId : folderProjectOf(cwd);
     if (!owner) throw new RpcError('INVALID', 'This session is not in a project');
     return owner;
   };
@@ -1913,6 +1914,12 @@ export function createEngine(options: EngineOptions): Engine {
     } finally {
       broadcast('session.accessChanged', { sessionId: scope === 'session' ? sessionId : null });
     }
+  };
+  // Which project a session is in changes with the list of projects, whoever changes it.
+  projects.onAdded = (root, added) => {
+    if (!added) addedFolders.forget('project', root);
+    void hosts.refreshFolders(null);
+    broadcast('session.accessChanged', { sessionId: null });
   };
   /** The sites a session's added project allows the browser tools, and their scripts (none outside an added project). */
   const browserSitesOf = (sessionId: string) => {
@@ -6110,7 +6117,6 @@ export function createEngine(options: EngineOptions): Engine {
       pauseSchedulesIn(root, 'Project removed');
       pauseTriggersIn(root, 'Project removed');
       automation.forgetProject(root);
-      addedFolders.forget('project', root);
       // Always allow for agents' starts on other computers in it goes too (kept even while Remote is off).
       if (computers) computers.forgetProject(root);
       else for (const table of ['remote_start_allows', 'remote_relay_allows'] as const) new StartAllows(cache.db, Date.now, table).forgetRoot(root);
@@ -6628,12 +6634,14 @@ export function createEngine(options: EngineOptions): Engine {
       // Only Claude Code keeps its folders and its sandbox where Seshboard can read them.
       const claudes = isClaudeProfile(profileId);
       const live = claudes ? parseLiveAccess(await hosts.permissionRules(sessionId)) : null;
-      const files = claudes ? readFolderAccess({ configDir: profiles.runtime(profileId).configDir, cwd, granted: hosts.grantedTo(sessionId), added: addedFoldersOf(sessionId, cwd), live }) : null;
+      // One that runs in a terminal never got them.
+      const elsewhere = !hosts.list().hosts.some((h) => h.sessionId === sessionId && h.state !== 'closed' && h.state !== 'error') && liveList().some((l) => l.sessionId === sessionId);
+      const files = claudes ? readFolderAccess({ configDir: profiles.runtime(profileId).configDir, cwd, granted: hosts.grantedTo(sessionId), added: elsewhere ? undefined : addedFoldersOf(sessionId, cwd), live }) : null;
       return {
         folders: files?.folders ?? null,
         rules: files?.rules ?? null,
         live: live !== null,
-        inProject: folderProjectOf(sessionId, cwd) !== null,
+        inProject: folderProjectOf(cwd) !== null,
         sites: [...project.sites.map(site('site', 'project')), ...project.scriptSites.map(site('scripts', 'project')), ...own.sites.map(site('site', 'session')), ...own.scriptSites.map(site('scripts', 'session'))],
         browser: browserBase !== null,
         sandbox: files?.sandbox ?? null,
@@ -6644,7 +6652,9 @@ export function createEngine(options: EngineOptions): Engine {
       else dropBrowserSite(sessionId, kind, site);
       return {};
     },
-    'session.access.addFolder': async ({ sessionId, cwd, path, scope }) => {
+    'session.access.addFolder': async ({ sessionId: asked, cwd, path, scope }) => {
+      // A /clear while you picked the folder.
+      const sessionId = continuedAs.resolve(asked);
       const owner = folderOwner(sessionId, cwd, scope);
       const folder = trimTrailingSeparators(normalize(path));
       if (!statSafe(folder)?.isDirectory()) throw new RpcError('NOT_FOUND', 'That folder does not exist');
@@ -6660,7 +6670,8 @@ export function createEngine(options: EngineOptions): Engine {
       });
       return {};
     },
-    'session.access.removeFolder': async ({ sessionId, cwd, path, scope }) => {
+    'session.access.removeFolder': async ({ sessionId: asked, cwd, path, scope }) => {
+      const sessionId = continuedAs.resolve(asked);
       const owner = folderOwner(sessionId, cwd, scope);
       if (addedFolders.remove(scope, owner, path)) await applyFolders(sessionId, scope, () => addedFolders.add(scope, owner, path));
       return {};

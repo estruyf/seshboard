@@ -152,10 +152,11 @@ describe('readFolderAccess', () => {
   });
 
   it('lists what you added in the panel with where, and keeps the row when a rule blocks it', () => {
-    const { root, ...at } = setup({ user: { permissions: { additionalDirectories: ['~/both'], allow: ['Edit(~/more/**)'], deny: ['Read(~/no/**)'], ask: ['Edit(~/look)'] } } });
+    const { root, ...at } = setup({ user: { permissions: { additionalDirectories: ['~/both'], allow: ['Edit(~/more/**)'], deny: ['Read(~/no/**)'], ask: ['Edit(~/look)', 'Read(~/ask)', 'Edit(~/ask)'] } } });
     const home = (name: string) => join(root, 'home', name);
-    const { folders } = readFolderAccess({ ...at, granted: [], added: { session: [home('both'), home('no'), home('look')], project: [home('more'), at.cwd] } });
+    const { folders } = readFolderAccess({ ...at, granted: [], added: { session: [home('both'), home('no'), home('look'), home('ask')], project: [home('more'), at.cwd] } });
     expect(folders).toEqual([
+      { path: home('ask'), can: 'asks', from: 'added', added: 'session' },
       { path: home('both'), can: 'folder', from: 'added', added: 'session' },
       { path: home('look'), can: 'read', from: 'added', added: 'session' },
       // A rule gives more than you added: the row says so, and what you added can still go.
@@ -200,6 +201,9 @@ describe('readFolderAccess', () => {
     // Only its own rules count: yours opens nothing.
     expect(read(true).folders).toEqual([{ path: home('org'), can: 'folder', from: 'managed' }]);
     expect(read(true).rules[0]).toMatchObject({ ignored: true });
+    // A settings file it couldn't read counts for nothing.
+    const skipped = parseLiveAccess({ state: { rules: [], errors: [{ file: join(at.configDir, 'settings.json'), path: 'x', message: 'no' }] } });
+    expect(readFolderAccess({ ...at, granted: [], live: skipped }).folders).toEqual([]);
     for (const odd of [null, undefined, {}, { state: { rules: 'no' } }]) expect(parseLiveAccess(odd)).toBeNull();
   });
 
