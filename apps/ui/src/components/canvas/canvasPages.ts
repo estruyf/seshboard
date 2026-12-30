@@ -6,7 +6,7 @@
  * canvas is still there when you come back to it.
  */
 
-/** The slice of Electron's `<webview>` the pages use. */
+/** The slice of Electron's `<webview>` the pages use. Until its page is attached, each of these throws at once, also the ones with a promise. */
 export interface CanvasWebview extends HTMLElement {
   reload(): void;
   insertCSS(css: string): Promise<string>;
@@ -46,8 +46,9 @@ function applyTheme(page: CanvasPage): void {
   if (old) void element.removeInsertedCSS(old).catch(() => {});
   if (!themeCss) return;
   const css = themeCss;
-  element
-    .insertCSS(css)
+  // Called inside the promise, so a throw is a rejection too: this runs in an effect, where one takes down the window.
+  Promise.resolve()
+    .then(() => element.insertCSS(css))
     .then((key) => {
       if (css === themeCss && pages.get(element.dataset.canvasKey ?? '') === page) page.themeKey = key;
       else void element.removeInsertedCSS(key).catch(() => {});
@@ -137,6 +138,15 @@ export function showCanvasPage(key: string, canvasId: string, url: string, parti
 }
 
 export const canvasPageElement = (key: string): CanvasWebview | null => pages.get(key)?.element ?? null;
+
+/** Loads a page again. One that isn't attached yet has its first load still to come, so there is nothing to do. */
+export function reloadCanvasPage(key: string): void {
+  try {
+    pages.get(key)?.element.reload();
+  } catch {
+    // Not attached yet. A throw here would take down the window from an effect.
+  }
+}
 
 /** Removes a page: its canvas closed, stopped or changed. */
 export function dropCanvasPage(key: string): void {
