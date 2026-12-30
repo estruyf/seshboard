@@ -66,7 +66,7 @@ export function DutiesSection({ companion }: { companion: NamedCompanion }) {
       {duties.length > 0 && (
         <ul role="list" className="flex flex-col gap-2">
           {duties.map((duty) => (
-            <li key={duty.id}>{open?.id === duty.id ? <DutyForm companion={companion} mode="edit" initial={dutyToDraft(duty)} runs={duty.runs} focus={open.field} swapSource={open.swap} onDone={() => setOpen(null)} /> : <DutyCard companion={companion} duty={duty} onOpen={(field, swap) => setOpen({ id: duty.id, field, swap })} />}</li>
+            <li key={duty.id}>{open?.id === duty.id ? <DutyForm companion={companion} mode="edit" initial={dutyToDraft(duty)} runs={duty.runs} focus={open.field} swapSource={open.swap} onDone={() => setOpen((now) => (now?.id === duty.id ? null : now))} /> : <DutyCard companion={companion} duty={duty} onOpen={(field, swap) => setOpen({ id: duty.id, field, swap })} />}</li>
           ))}
         </ul>
       )}

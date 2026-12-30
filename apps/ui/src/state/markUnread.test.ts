@@ -1,11 +1,14 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import type { SessionSummary } from '@seshboard/protocol/client';
+import { createRpcClient, type Contract, type SessionSummary } from '@seshboard/protocol/client';
 import { useSessions } from './sessionsStore.ts';
 
 const summary = (unread: boolean, title = 'a') => ({ id: 'a', title, unread }) as SessionSummary;
 const now = () => useSessions.getState().sessions.get('a')!;
 /** `sessions.changed`, as the engine sends it. */
 const hear = (s: SessionSummary) => useSessions.getState().applyChanged([{ upserted: [s], removed: [], complete: true }]);
+
+/** The list a new connection starts from. */
+const list = (s: SessionSummary) => useSessions.getState().applySnapshot({ sessions: [s], live: [], complete: true });
 
 /** An engine that answers when told to. */
 function engine() {
@@ -43,5 +46,24 @@ describe('markUnread', () => {
     await answer();
     hear(summary(true));
     expect(now().unread).toBe(true);
+  });
+
+  it('stays through a list the engine read before it took the mark', async () => {
+    const { client, answer } = engine();
+    useSessions.getState().markUnread(client, 'a', true);
+    list(summary(false, 'renamed'));
+    expect(now()).toMatchObject({ unread: true, title: 'renamed' });
+    await answer();
+    list(summary(false));
+    expect(now().unread).toBe(false);
+  });
+
+  it('ends when its call dies with the engine: the next one never heard of it', async () => {
+    const client = createRpcClient<Contract>({ send: () => {}, onMessage: () => () => {} });
+    useSessions.getState().markUnread(client, 'a', true);
+    client.dispose();
+    await Promise.resolve();
+    list(summary(false));
+    expect(now().unread).toBe(false);
   });
 });

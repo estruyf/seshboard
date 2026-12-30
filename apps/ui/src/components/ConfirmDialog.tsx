@@ -1,7 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { Button } from './ui/Button.tsx';
 import { Dialog } from './ui/Dialog.tsx';
-import { runConfirm } from './runConfirm.ts';
+import { createConfirm } from './runConfirm.ts';
 
 export interface ConfirmDialogProps {
   title: string;
@@ -35,17 +35,14 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
-  const closed = useRef(false);
-  const close = () => {
-    closed.current = true;
-    props.onClose();
-  };
+  const [work] = useState(createConfirm);
+  const close = () => work.close(props.onClose);
 
   const confirm = async () => {
     setBusy(true);
     setError(null);
     try {
-      await runConfirm(props.onConfirm, props.onClose, closed);
+      await work.run(props.onConfirm, props.onClose);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
     }

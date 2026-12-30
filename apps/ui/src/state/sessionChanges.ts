@@ -1,23 +1,31 @@
 import type { SessionsChanged, SessionSummary } from '@seshboard/protocol/client';
 
+/** The sessions you marked read or unread whose mark the engine hasn't taken yet. */
+export type Marks = ReadonlyMap<string, { unread: boolean }>;
+
+/** A summary as the engine sent it, with your mark on it while the engine hasn't taken that. */
+export function withMark(sent: SessionSummary, marks: Marks): SessionSummary {
+  const mark = marks.get(sent.id);
+  return mark && mark.unread !== sent.unread ? { ...sent, unread: mark.unread } : sent;
+}
+
 /**
  * Applies `sessions.changed` events, oldest first, to a copy of the sessions map: one copy however many events
  * there are, so a burst of hundreds of new sessions costs one pass instead of one copy per event. With no events
  * it returns what it was given (the same map), so the store doesn't tell anyone something changed.
- * `marks` are the sessions you marked read or unread whose mark the engine hasn't taken yet: they keep it.
+ * A session in `marks` keeps its mark.
  */
 export function mergeSessionChanges(
   current: { sessions: Map<string, SessionSummary>; complete: boolean },
   changes: readonly SessionsChanged[],
-  marks: ReadonlyMap<string, { unread: boolean }> = new Map(),
+  marks: Marks = new Map(),
 ): { sessions: Map<string, SessionSummary>; complete: boolean } {
   if (changes.length === 0) return current;
   const sessions = new Map(current.sessions);
   let changed = false;
   for (const change of changes) {
     for (const sent of change.upserted) {
-      const mark = marks.get(sent.id);
-      const s = mark && mark.unread !== sent.unread ? { ...sent, unread: mark.unread } : sent;
+      const s = withMark(sent, marks);
       // The engine sends a summary again whenever its file was written: one that came out the same keeps the object
       // it had, so the rows built from it (and the sidebar's memoised rows) stay as they were.
       const had = sessions.get(s.id);

@@ -184,6 +184,8 @@ function FixIndexDialog({ root, indexPath, onClose }: { root: string | null; ind
  */
 export function HealthPanel({ root, findings, onClose }: { root: string; findings: readonly HealthFinding[]; onClose(): void }) {
   const [dialog, setDialog] = useState<{ kind: 'compare'; left: string; right: string } | { kind: 'fix'; indexPath: string } | null>(null);
+  // Only the one shown now: a slow Keep, Merge or Fix can end after you closed its dialog and opened another.
+  const close = () => setDialog((now) => (now === dialog ? null : now));
   const action = (f: HealthFinding) => {
     switch (f.kind) {
       case 'staleReference':
@@ -241,8 +243,8 @@ export function HealthPanel({ root, findings, onClose }: { root: string; finding
           </li>
         ))}
       </ul>
-      {dialog?.kind === 'compare' && <CompareDialog root={root} left={dialog.left} right={dialog.right} onClose={() => setDialog(null)} />}
-      {dialog?.kind === 'fix' && <FixIndexDialog root={root} indexPath={dialog.indexPath} onClose={() => setDialog(null)} />}
+      {dialog?.kind === 'compare' && <CompareDialog root={root} left={dialog.left} right={dialog.right} onClose={close} />}
+      {dialog?.kind === 'fix' && <FixIndexDialog root={root} indexPath={dialog.indexPath} onClose={close} />}
     </section>
   );
 }

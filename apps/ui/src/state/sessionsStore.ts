@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import type { Contract, LiveSession, SessionHostInfo, SessionsChanged, SessionsSnapshot, SessionSummary, RpcClient } from '@seshboard/protocol/client';
 import { hostAsLive, isActiveHost } from './hostsStore.ts';
-import { mergeSessionChanges, patchedSessions } from './sessionChanges.ts';
+import { mergeSessionChanges, patchedSessions, withMark } from './sessionChanges.ts';
 import * as panes from './paneState.ts';
 import { shownElsewhere, showInMain } from './popoutsStore.ts';
 import { leafIds, type Tile } from './tiling.ts';
@@ -146,7 +146,7 @@ export const useSessions = create<SessionsState>()((set, get) => ({
 
   applySnapshot: (snapshot) =>
     set({
-      sessions: new Map(snapshot.sessions.map((s) => [s.id, s])),
+      sessions: new Map(snapshot.sessions.map((s) => [s.id, withMark(s, marks)])),
       live: new Map(snapshot.live.map((l) => [l.sessionId, l])),
       complete: snapshot.complete,
       loaded: true,

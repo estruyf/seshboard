@@ -91,7 +91,8 @@ interface PaletteBusState {
   handOff(handoff: Omit<NewSessionHandoff, 'nonce'>): void;
   /** New session takes the hand-off once. */
   takeHandoff(): NewSessionHandoff | null;
-  showDialog(dialog: PaletteDialog | null): void;
+  /** Never null: only `closeDialog` closes one. */
+  showDialog(dialog: PaletteDialog): void;
   /** Closes this dialog, not the one shown since: a slow save can end after you closed its dialog and opened another. */
   closeDialog(dialog: PaletteDialog): void;
 }
