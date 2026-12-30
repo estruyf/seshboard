@@ -3,7 +3,7 @@ import { attachmentsAfterSend, textAfterSend } from '@seshboard/protocol/client'
 import type { ContextItem, ImageAttachment, SavedPrompt } from '@seshboard/protocol/client';
 import { addChips, chipsForText, contextFromPrompt } from '../components/composer/contextItems.ts';
 import type { FillState } from '../components/savedPrompts/fillModel.ts';
-import { DRAFT_SETTLE_MS, isCountingDraft, nextDraft, ownDraft, settleFirstPrompts, type Draft, type DraftForm, type FirstPrompt, type SessionsSeen } from './drafts.ts';
+import { DRAFT_SETTLE_MS, isCountingDraft, nextDraft, ownDraft, relayedDraft, settleFirstPrompts, type Draft, type DraftForm, type FirstPrompt, type SessionsSeen } from './drafts.ts';
 
 export type ComposerDraft = Draft<ImageAttachment>;
 
@@ -66,7 +66,7 @@ interface DraftsState {
   settleFirstPrompts(seen: SessionsSeen): void;
   /** Drafts read back after a restart; anything typed meanwhile wins. */
   load(drafts: Record<string, ComposerDraft>, firstPrompts?: Record<string, FirstPrompt<ImageAttachment>>): void;
-  /** Drafts that changed in another window, by key (`null`: gone). That window settles them; this one takes them as they are. */
+  /** Drafts that changed in another window, by key (`null`: gone). That window settles them; this one takes them as they are, but for an earlier message ↑ shows here (`relayedDraft`). */
   applyRelayed(change: Record<string, ComposerDraft | null>): void;
   /** `soft`: only when no dialog, menu or permission card needs the focus (`focusHeld`); the caret still goes to the end. */
   requestFocus(key: string, options?: { soft?: boolean }): void;
@@ -237,7 +237,7 @@ export const useDrafts = create<DraftsState>()((set, get) => {
         const drafts = without(s.drafts, keys);
         for (const key of keys) {
           const draft = change[key];
-          if (draft) drafts[key] = draft;
+          if (draft) drafts[key] = relayedDraft(s.drafts[key], draft);
         }
         return { drafts };
       });

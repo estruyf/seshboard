@@ -9,7 +9,7 @@ import { addChips, chipToken, longText, promptWithContext, tooLongReason, withPa
 import { ContextTray } from './ContextTray.tsx';
 import { PastedTextDialog } from './PastedTextDialog.tsx';
 import { useComposerTargets } from '../../state/composerTargets.ts';
-import { hasContent } from '../../state/drafts.ts';
+import { hasContent, ownDraft } from '../../state/drafts.ts';
 import { ComposerTray, type TrayUsage } from './ComposerTray.tsx';
 import { paletteRoom, type PaletteRoom } from './paletteRoom.ts';
 import { filled, registerModComposer } from '../mods/modComposer.ts';
@@ -303,7 +303,11 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   }, [minimal]);
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
-  const [saved] = useState(() => (props.draftKey === undefined ? undefined : useDrafts.getState().drafts[props.draftKey]));
+  const [saved] = useState(() => {
+    const draft = props.draftKey === undefined ? undefined : useDrafts.getState().drafts[props.draftKey];
+    // A box that goes as this one comes (a session beside a canvas, opened in the main view) hasn't left its earlier message yet.
+    return draft && (ownDraft(draft) ?? undefined);
+  });
   // A draft kept with the side question token comes back as the token and its question.
   const [initial] = useState(() => (props.ask ? splitSideToken(saved?.text ?? '') : { token: false, question: saved?.text ?? '' }));
   const [text, setText] = useState(initial.question);

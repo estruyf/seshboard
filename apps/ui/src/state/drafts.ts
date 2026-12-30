@@ -1,7 +1,7 @@
 import { isAbsolutePath, isWorktreeBase, toPlainText, type ContextItem, type HostState, type PromptScope } from '@seshboard/protocol/client';
 import { fillMessage, type FillState } from '../components/savedPrompts/fillModel.ts';
 import type { Choices } from '../components/newSession/choices.ts';
-import { addChips, chipsSummary, type ContextChip } from '../components/composer/contextItems.ts';
+import { addChips, chipsSummary, sameItem, type ContextChip } from '../components/composer/contextItems.ts';
 import { stripTagPads, trimText } from '../components/composer/tags.ts';
 import { spokenAge } from '../components/sidebar/rowLabel.ts';
 
@@ -66,6 +66,18 @@ export function ownDraft<A>(draft: Draft<A>): Draft<A> | null {
   const context = addChips(tray ?? [], behind.context);
   const own = { ...rest, text: behind.text, ...(context.length ? { context } : {}) };
   return hasContent(own) ? own : null;
+}
+
+/**
+ * A draft from another window over the one here. That window knows only your own text (`ownDraft`), so an earlier message
+ * ↑ shows here stays, and of the chips only those that don't go with your own text are for the tray.
+ */
+export function relayedDraft<A>(here: Draft<A> | undefined, relayed: Draft<A>): Draft<A> {
+  const behind = here?.behind;
+  if (!behind) return relayed;
+  const { context, ...rest } = relayed;
+  const tray = context?.filter((chip) => !behind.context.some((item) => sameItem(item, chip)));
+  return { ...rest, text: here.text, behind, ...(tray?.length ? { context: tray } : {}) };
 }
 
 /** What a draft would send: with a saved prompt, the prompt filled in so far and the text after it. */

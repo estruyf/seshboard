@@ -286,6 +286,11 @@ describe('a draft behind an earlier message', () => {
     expect(next?.behind).toBe(browsing.behind);
     expect(nextDraft(browsing, { text: 'an earlier message', attachments: browsing.attachments, behind: { ...browsing.behind! } }, 2_000)).toBe(browsing);
     expect(nextDraft(browsing, { text: 'edited', attachments: [], behind: null }, 2_000)?.behind).toBeUndefined();
+    // Only what is behind it changed: your own text is the same as the earlier message, or its chips are others.
+    const same = { text: 'an earlier message', attachments: browsing.attachments };
+    expect(nextDraft(browsing, { ...same, behind: null }, 2_000)?.behind).toBeUndefined();
+    expect(nextDraft(browsing, { ...same, behind: { ...browsing.behind!, text: 'other' } }, 2_000)?.behind?.text).toBe('other');
+    expect(nextDraft(browsing, { ...same, behind: { ...browsing.behind!, context: [] } }, 2_000)?.behind?.context).toEqual([]);
   });
 });
 

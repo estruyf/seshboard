@@ -14443,6 +14443,12 @@ async function runTextKeepsChipsStep(win: BrowserWindow): Promise<string> {
     pressKey(win, 'Up');
     if (!(await waitInPage(win, `!${pill}`, 3_000))) return '↑ did not bring back an earlier message a second time';
     await settle(win);
+    // Another window repeats your draft with a file added there: only the file comes in next to the earlier message.
+    const pasted = Array.from({ length: 40 }, (_, i) => `kept line ${i + 1}`).join('\n');
+    win.webContents.send(IpcChannel.draftsRelayed, { [key]: { text: 'see \u2005@\u2005Pasted text\u2004 ', attachments: [], updatedAt: Date.now(), counted: true, lostImages: 0, context: [{ id: 'smoke-paste', kind: 'text', source: 'paste', label: 'Pasted text', text: pasted }, { id: 'smoke-file', kind: 'file', path: join(folder, 'added.ts'), directory: false }] } });
+    const inTray = async () => (await js(`[...document.querySelectorAll('${view} [data-context-tray] [data-context-chip]')].map((chip) => chip.innerText.trim())`)) as string[];
+    if (!(await waitInPage(win, `[...document.querySelectorAll('${view} [data-context-tray] [data-context-chip]')].some((chip) => chip.innerText.includes('added.ts'))`, 3_000))) wrong.push('a file added in another window did not come in after ↑');
+    if ((await inTray()).length !== 1) wrong.push(`a draft from another window after ↑ put "${(await inTray()).join(', ')}" in the tray`);
     await js(`document.querySelector('[data-go-home]')?.click()`);
     if (!(await waitInPage(win, `!document.querySelector('${view}')`, 3_000))) return 'New session did not close after ↑';
     if (!(await open())) return 'New session did not open again after ↑';
@@ -14559,6 +14565,8 @@ async function runRestartSendsAllStep(win: BrowserWindow): Promise<string> {
     const ids = started();
     for (const sessionId of ids) engine.send({ type: 'smokeQueueHost', sessionId, cwd: folder, state: 'closed' });
     for (const id of ids) await waitInPage(win, `!document.querySelector('[data-session-list] [data-session-id="${id}"]')`, 5_000);
+    // Starting there added the folder as a project: later steps count on none of their own.
+    if (ids.length) await removeProjectInProjects(win, folder);
     if (smokeSessionId) await js(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
     win.webContents.send(IpcChannel.draftsRelayed, Object.fromEntries([...ids, `new:${folder}`].map((key) => [key, null])));
   }
@@ -22896,6 +22904,21 @@ async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
     const backChips = `document.querySelectorAll('${pane} [data-context-chip-remove]')`;
     if (!(await waitInPage(win, `(${back}?.value ?? '').includes('Once it is there') && ${backChips}.length === 2`, 5_000))) return `failed: the message did not come back whole from the session's own window (${JSON.stringify(await js(`({ text: ${back}?.value ?? null, chips: ${backChips}.length })`))})`;
     await js(`(() => { ${backChips}.forEach((b) => b.click()); const t = ${back}; Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, ''); t.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    // Opened in the main view with ↑'s earlier message in the pane's box, which goes as the new box comes: your own text is there.
+    await settle(win);
+    await setFieldValue(win, `${pane} textarea[data-composer]`, 'mine beside the canvas');
+    await settle(win);
+    await js(`(() => { const box = ${back}; box.focus(); box.setSelectionRange(0, 0); })()`);
+    pressKey(win, 'Up');
+    if (!(await waitInPage(win, `!!${back}.value && ${back}.value !== 'mine beside the canvas'`, 3_000))) return "failed: ↑ in the pane's session did not bring back an earlier message";
+    await settle(win);
+    openSession(smokeSessionId);
+    const mainBox = '[data-pane-slot] textarea[data-composer]';
+    if (!(await waitInPage(win, `!document.querySelector('${pane}') && !!document.querySelector('${mainBox}')`, 5_000))) return "failed: the pane's session did not open in the main view";
+    await settle(win);
+    const own = (await js(`document.querySelector('${mainBox}').value`)) as string;
+    await setFieldValue(win, mainBox, '');
+    if (own !== 'mine beside the canvas') return `failed: after ↑ beside the canvas, the session's own box shows "${own.slice(0, 40)}"`;
     return 'ok: no Canvases item and Settings\' empty line without canvases; icon.svg drawn in Settings, the list and the bar, the letter for one that failed the check; the item listed them (a shield on the untrusted one), Show on activity bar put a button below it, a row opened it across the main area and it stayed alive behind Home, Remove from activity bar kept it in the list; one mark on the bar (its button while pinned, the Canvases item after); pinned from a session\'s rail, with a project picker; the message box beside it hid and came back, offered Show in the file manager, opened on the canvas\'s own folder for Change this canvas, ran again after Restart, said when newer code arrived and asked for trust before it ran it, took what the canvas composed (and offered a clone for a repository you do not have), and showed the session the canvas started; one with no project picks its project in the message box';
   } finally {
     await closeMenu().catch(() => {});
