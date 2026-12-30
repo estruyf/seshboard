@@ -21981,6 +21981,20 @@ async function runModsStep(win: BrowserWindow): Promise<string> {
   if (!(await waitInPage(win, `${pane}.includes('Saved: Smoke submitted')`, 5_000))) return 'failed: Enter in the pane did not reach the mod';
   await settle(win);
   if (!(await closeAndOpen()) || !(await holds(''))) return 'failed: submitted text came back in the field';
+  // Save pressed before the typing settled has what you typed.
+  await setFieldValue(win, field, 'Smoke quick');
+  await js(`document.querySelector('[data-mod-pane="smoke-pane"] [data-mod-button="save"]').click()`);
+  if (!(await waitInPage(win, `${pane}.includes('Saved: Smoke quick')`, 5_000))) return 'failed: a Save pressed at once did not have the typed text';
+  // The pane closed with its X, and opened again by the mod.
+  await setFieldValue(win, field, 'Smoke closed');
+  if (!(await waitInPage(win, `${pane}.includes(': Smoke closed.')`, 5_000))) return 'failed: the mod did not hear the text before the pane closed';
+  await js(`document.querySelector('[data-mod-pane="smoke-pane"] [data-mod-pane-close]').click()`);
+  if (!(await waitInPage(win, `!document.querySelector('${field}')`, 5_000))) return 'failed: the pane did not close';
+  await js(`document.querySelector('${band} [data-mod-button="press"]').click()`);
+  if (!(await waitInPage(win, `!!document.querySelector('${field}')`, 10_000))) return 'failed: the mod did not open its pane again';
+  if (!(await holds('Smoke closed'))) return 'failed: the text typed in a pane closed with its X was gone';
+  const heard = async () => Number(/Heard (\d+)/.exec((await js(pane)) as string)?.[1]);
+  const before = await heard();
   // Show mods off: everything goes, without a restart.
   const toggle = async () => {
     await js("document.querySelector('[data-open-settings]').click()");
@@ -21999,6 +22013,11 @@ async function runModsStep(win: BrowserWindow): Promise<string> {
     await toggle();
   }
   if (!(await waitInPage(win, `${text(band)}.includes('Smoke band')`, 15_000))) return 'failed: the band did not come back with Show mods on';
+  // Attached anew, the mod hears the kept text once: after a new process it has nothing else.
+  if (!(await waitInPage(win, `!!document.querySelector('${field}')`, 10_000)) || !(await holds('Smoke closed'))) return 'failed: the kept text was gone after Show mods off and on';
+  if (!(await waitInPage(win, `${pane}.includes('Heard ${before + 1}:')`, 5_000))) return `failed: the mod did not hear the kept text after it was attached again (${await heard()}, ${before} before)`;
+  await new Promise((resolve) => setTimeout(resolve, 1_500));
+  if ((await heard()) !== before + 1) return 'failed: the mod heard the kept text more than once after it was attached again';
   return 'ok: band, pane, status, toast and header chip from the test mod; a press reached it; Show mods off removed all of it and on brought it back';
 }
 

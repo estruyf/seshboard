@@ -36,6 +36,8 @@ export const register: Register = on => {
             await update($, presses, () => next)
             $.ui.status(`pressed ${next}`)
             $.ui.toast('Smoke toast')
+            // Brings the pane back after its X.
+            void $.ui.open({ id: PANE, title: 'Smoke pane' })
           }}
         />
       </Box>

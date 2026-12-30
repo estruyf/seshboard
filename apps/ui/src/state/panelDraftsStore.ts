@@ -13,6 +13,8 @@ interface PanelDraft {
   base: string | null;
   /** The lines a new review comment is on. */
   at?: CommentTarget;
+  /** A mod's field: its mods started over since you typed, so they haven't heard it. */
+  unheard?: boolean;
 }
 
 /**
@@ -30,6 +32,12 @@ interface PanelDraftsState {
   clear(sessionId: string, field: PanelField, text: string): void;
   /** A session's note was saved, here or from its row: a change to another note goes. */
   noteSaved(sessionId: string, note: string | null): void;
+  /** A session's mods are attached anew, maybe in a new process: they are to hear their fields' drafts again. */
+  modsAttached(sessionId: string): void;
+  /** Whether a field's draft is still to be heard; true once, unless it is put back. */
+  takeUnheard(sessionId: string, field: PanelField): boolean;
+  /** The mod didn't take it: still to be heard. */
+  putUnheard(sessionId: string, field: PanelField): void;
   /** A session went on under another id (/clear): its drafts go along, but not a change to its note, which stays behind. */
   moveSession(from: string, to: string): void;
 }
@@ -57,6 +65,22 @@ export const usePanelDrafts = create<PanelDraftsState>()((set) => {
     clear: (sessionId, field, text) => {
       const key = keyOf(sessionId, field);
       if (usePanelDrafts.getState().drafts.get(key)?.text === text) put(key, null);
+    },
+    modsAttached: (sessionId) => {
+      const prefix = keyOf(sessionId, 'mod\n' as PanelField);
+      for (const [key, draft] of usePanelDrafts.getState().drafts) if (key.startsWith(prefix)) put(key, { ...draft, unheard: true });
+    },
+    takeUnheard: (sessionId, field) => {
+      const key = keyOf(sessionId, field);
+      const draft = usePanelDrafts.getState().drafts.get(key);
+      if (!draft?.unheard) return false;
+      put(key, { ...draft, unheard: false });
+      return true;
+    },
+    putUnheard: (sessionId, field) => {
+      const key = keyOf(sessionId, field);
+      const draft = usePanelDrafts.getState().drafts.get(key);
+      if (draft) put(key, { ...draft, unheard: true });
     },
     noteSaved: (sessionId, note) => {
       const key = keyOf(sessionId, 'note');
@@ -86,10 +110,10 @@ export const editDraftField = (commentId: string): PanelField => `edit\n${commen
 export const modDraftField = (component: string, instanceId: string, plugin: string, key: string, label: string | null, placeholder: string | null): PanelField =>
   `mod\n${JSON.stringify([component, instanceId, plugin, key, label, placeholder])}`;
 
-/** What one drawing of a mod has kept, as [field, text]. */
-export function drawingDrafts(drafts: PanelDraftsState['drafts'], sessionId: string, component: string, instanceId: string): [PanelField, string][] {
+/** What one mod's fields in a drawing have kept, as [field, text]. All bands share a drawing, so the mod counts. */
+export function drawingDrafts(drafts: PanelDraftsState['drafts'], sessionId: string, component: string, instanceId: string, plugin: string): [PanelField, string][] {
   const mine = keyOf(sessionId, '' as PanelField);
-  const prefix = keyOf(sessionId, `mod\n${JSON.stringify([component, instanceId]).slice(0, -1)},`);
+  const prefix = keyOf(sessionId, `mod\n${JSON.stringify([component, instanceId, plugin]).slice(0, -1)},`);
   return [...drafts].filter(([key]) => key.startsWith(prefix)).map(([key, draft]) => [key.slice(mine.length) as PanelField, draft.text]);
 }
 

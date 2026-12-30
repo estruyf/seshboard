@@ -111,16 +111,35 @@ describe('a review comment or a mod field you are typing', () => {
     expect(store().drafts.size).toBe(0);
   });
 
-  it("goes with a mod's pane that closed", () => {
+  const pane = (id: string) => ({ id, plugin: 'mod', title: id });
+  const roster = (...ids: string[]) => ({ ...EMPTY_ROSTER, panes: ids.map(pane) }) as typeof EMPTY_ROSTER;
+
+  it("stays when a mod's pane leaves the roster", () => {
     const inPane = modDraftField('Pane', 'notes', 'mod', 'note', null, null);
-    const other = modDraftField('Pane', 'notes-2', 'mod', 'note', null, null);
     store().write('a', inPane, 'half', '');
-    store().write('a', other, 'kept', '');
-    expect(drawingDrafts(store().drafts, 'a', 'Pane', 'notes')).toEqual([[inPane, 'half']]);
-    const pane = (id: string) => ({ id, plugin: 'mod', title: id });
-    const roster = (...ids: string[]) => ({ ...EMPTY_ROSTER, panes: ids.map(pane) }) as typeof EMPTY_ROSTER;
-    useMods.getState().setPanes('a', roster('notes', 'notes-2'));
-    useMods.getState().setPanes('a', roster('notes-2'));
-    expect([shown('a', inPane, ''), shown('a', other, '')]).toEqual(['', 'kept']);
+    useMods.getState().setPanes('a', roster('notes'));
+    useMods.getState().setPanes('a', roster());
+    expect(shown('a', inPane, '')).toBe('half');
+  });
+
+  it("is one mod's own, where mods share a drawing", () => {
+    const mine = modDraftField('AbovePrompt', 'band', 'mod-a', 'note', null, null);
+    store().write('a', mine, 'half', '');
+    store().write('a', modDraftField('AbovePrompt', 'band', 'mod-b', 'note', null, null), 'theirs', '');
+    expect(drawingDrafts(store().drafts, 'a', 'AbovePrompt', 'band', 'mod-a')).toEqual([[mine, 'half']]);
+  });
+
+  it('is to be heard once more after the mods attach again', () => {
+    const inPane = modDraftField('Pane', 'notes', 'mod', 'note', null, null);
+    store().write('a', inPane, 'half', '');
+    const state = (attached: boolean) => ({ sessionId: 'a', supported: true, attached, hooked: [], promptsScreened: false, plugins: [] });
+    useMods.getState().setState(state(true));
+    expect(store().takeUnheard('a', inPane)).toBe(true);
+    useMods.getState().setState(state(true));
+    expect(store().takeUnheard('a', inPane)).toBe(false);
+    useMods.getState().setState(state(false));
+    useMods.getState().setState(state(true));
+    expect([store().takeUnheard('a', inPane), store().takeUnheard('a', inPane)]).toEqual([true, false]);
+    expect(shown('a', inPane, '')).toBe('half');
   });
 });
