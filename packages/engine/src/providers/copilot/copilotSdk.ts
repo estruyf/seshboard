@@ -70,6 +70,7 @@ function wrapSession(s: CopilotSession): CopilotSdkSession {
       },
       plugins: { list: () => s.rpc.plugins.list() },
       options: { update: (params) => s.rpc.options.update(params) },
+      queue: { withdrawMessage: (params) => s.rpc.queue.withdrawMessage(params) },
       tasks: {
         list: () => s.rpc.tasks.list() as Promise<Awaited<ReturnType<CopilotSdkSession['rpc']['tasks']['list']>>>,
         cancel: (params) => s.rpc.tasks.cancel(params),

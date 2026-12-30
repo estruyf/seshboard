@@ -8,7 +8,7 @@ import { vi } from 'vitest';
 import type { RawSessionMessage } from '../../claude/transcript.ts';
 import type { DriverEvents } from '../provider.ts';
 import { copilotCandidates, npmCopilot, parseCopilotVersion } from './copilotBinary.ts';
-import { copilotDriver, MCP_TOOLS_TIMEOUT_MS, premiumQuota, SESHBOARD_CLIENT, startProblem, type CopilotDriver, type CopilotSdkClient, type CopilotSdkSession, type CopilotSessionOptions, type CreateCopilotClient } from './copilotDriver.ts';
+import { copilotDriver, MCP_TOOLS_TIMEOUT_MS, premiumQuota, SESHBOARD_CLIENT, startProblem, TAKE_BACK_MS, type CopilotDriver, type CopilotSdkClient, type CopilotSdkSession, type CopilotSessionOptions, type CreateCopilotClient } from './copilotDriver.ts';
 import type { CopilotTask } from './copilotActions.ts';
 import type { CopilotEvent } from './copilotEvents.ts';
 import type { CopilotAutoTier } from './copilotFusion.ts';
@@ -68,6 +68,7 @@ function fakeSdk(auth: { isAuthenticated: boolean; statusMessage?: string; login
       plugins: { list: async () => ({ plugins: [{ name: 'docs-helper', marketplace: 'acme', version: '1.2.0', enabled: true, rootPath: '/p/docs-helper' }, { name: 'off', marketplace: 'acme', enabled: false }, { name: 'core', source: 'builtin', enabled: true }] }) },
       options: { update: async (params) => void calls.push(`options:${JSON.stringify(params)}`) },
       name: { set: async ({ name }) => void calls.push(`name:${name}`) },
+      queue: { withdrawMessage: async ({ messageId, expectedPrompt }) => (calls.push(`withdraw:${messageId}:${expectedPrompt}`), { removed: true }) },
       history: {
         listRewindPoints: async () => rewind.points,
         previewRewind: async ({ eventId }) => (calls.push(`preview:${eventId}`), { available: true, files: [{ path: '/work/demo/a.ts', linesAdded: 2, linesRemoved: 5 }] }),
@@ -115,7 +116,7 @@ function fakeSdk(auth: { isAuthenticated: boolean; statusMessage?: string; login
   const noListTools = () => (session.rpc.mcp.listTools = async () => Promise.reject(new Error('Unhandled method session.mcp.listTools')));
   /** A runtime that has no such method at all. */
   const missingListTools = () => void delete session.rpc.mcp.listTools;
-  return { calls, created, createClient, emit: (event: CopilotEvent) => handler?.(event), mcpServers, hang, missingListTools, options: () => options!, rewind, tasks, extraCommands, pages, reads, auto, permission, failing, noListTools };
+  return { session, calls, created, createClient, emit: (event: CopilotEvent) => handler?.(event), mcpServers, hang, missingListTools, options: () => options!, rewind, tasks, extraCommands, pages, reads, auto, permission, failing, noListTools };
 }
 
 function recorder() {
@@ -449,6 +450,115 @@ describe('copilotDriver', () => {
     session.respond('q4', { behavior: 'deny', interrupt: true });
     await expect(stopped).resolves.toEqual({ answer: 'The user did not answer.', wasFreeform: true });
     expect(sdk.calls).toContain('abort');
+  });
+
+  describe('a message steered into a turn that is stopped before Copilot reads it', () => {
+    /** A turn under way, on a Copilot that keeps steered messages until its next step (`read`) and throws them away on an abort, as its runtime does. */
+    const running = async () => {
+      const sdk = fakeSdk();
+      const lane = new Map<string, string>();
+      let sent = 0;
+      sdk.session.send = async ({ prompt, mode }) => {
+        const id = `m${++sent}`;
+        if (mode === 'immediate') lane.set(id, prompt);
+        return id;
+      };
+      sdk.session.abort = async () => {
+        lane.clear();
+        sdk.calls.push('abort');
+        sdk.emit({ type: 'session.idle', data: { aborted: true } });
+      };
+      sdk.session.rpc.queue.withdrawMessage = async ({ messageId, expectedPrompt }) => ({ removed: lane.get(messageId) === expectedPrompt && lane.delete(messageId) });
+      const { log, events } = recorder();
+      events.dropped = (ids) => void log.states.push(`dropped ${ids.join(',')}`);
+      const session = await copilotDriver({ binary, env, createClient: sdk.createClient }).start({ cwd: '/work/demo', model: null, permissionMode: 'default' }, events);
+      await session.send('Go', []);
+      sdk.emit({ type: 'assistant.turn_start', data: {} });
+      const read = (id: string) => {
+        lane.delete(id);
+        sdk.emit({ type: 'user.message', id: `e-${id}`, data: { messageId: id, content: 'read' } });
+      };
+      return { sdk, session, log, read };
+    };
+
+    it('says so before the turn ends, in the order they were sent, and leaves out one it read', async () => {
+      const { session, log, read } = await running();
+      const ids = [await session.send('one', [], true), await session.send('two', [], true), await session.send('three', [], true)];
+      read(ids[0]!);
+      await session.interrupt();
+      expect(log.states).toEqual(['running', `dropped ${ids[1]},${ids[2]}`, 'idle']);
+    });
+
+    it('also for one that was still on its way, for a Stop on a card and for a close', async () => {
+      const onItsWay = await running();
+      const sent = onItsWay.session.send('one', [], true);
+      await onItsWay.session.interrupt();
+      expect(onItsWay.log.states).toEqual(['running', `dropped ${await sent}`, 'idle']);
+
+      const card = await running();
+      const id = await card.session.send('one', [], true);
+      void card.sdk.options().onPermissionRequest({ requestId: 'p1', kind: 'shell', fullCommandText: 'ls' }, { sessionId: 's' });
+      card.session.respond('p1', { behavior: 'deny', interrupt: true });
+      await vi.waitFor(() => expect(card.log.states).toEqual(['running', `dropped ${id}`, 'idle']));
+
+      const closed = await running();
+      const last = await closed.session.send('one', [], true);
+      const withdraw = closed.sdk.session.rpc.queue.withdrawMessage;
+      closed.sdk.session.rpc.queue.withdrawMessage = (params) => (closed.sdk.calls.push('withdraw'), withdraw(params));
+      await closed.session.close();
+      expect(closed.log.states).toEqual(['running', `dropped ${last}`]);
+      expect(closed.sdk.calls.slice(-2)).toEqual(['withdraw', 'disconnect']);
+    });
+
+    it('says nothing when Copilot gives none back: it read it a moment ago, or is too old to', async () => {
+      const { sdk, session, log } = await running();
+      await session.send('one', [], true);
+      sdk.session.rpc.queue.withdrawMessage = async () => ({ removed: false });
+      await session.interrupt();
+      sdk.emit({ type: 'assistant.turn_start', data: {} });
+      await session.send('two', [], true);
+      sdk.session.rpc.queue.withdrawMessage = async () => Promise.reject(new Error('Unhandled method session.queue.withdrawMessage'));
+      await session.interrupt();
+      expect(log.states).toEqual(['running', 'idle', 'running', 'idle']);
+    });
+
+    it('asks nothing for a message of a turn that ended by itself, or for one Copilot refused', async () => {
+      const { sdk, session } = await running();
+      const asked: string[] = [];
+      sdk.session.rpc.queue.withdrawMessage = async ({ messageId }) => (asked.push(messageId), { removed: true });
+      await session.send('one', [], true);
+      sdk.emit({ type: 'session.idle', data: {} });
+      sdk.session.send = async () => Promise.reject(new Error('Not now'));
+      await expect(session.send('two', [], true)).rejects.toThrow('Not now');
+      await session.interrupt();
+      expect(asked).toEqual([]);
+    });
+
+    it('refuses one sent while the turn is being stopped, and takes messages again after', async () => {
+      const { sdk, session } = await running();
+      let stopped = () => {};
+      sdk.session.abort = () => new Promise((resolve) => (stopped = resolve));
+      const stop = session.interrupt();
+      await expect(session.send('one', [], true)).rejects.toThrow('was stopped before');
+      stopped();
+      await stop;
+      await expect(session.send('two', [], true)).resolves.toBe('m2');
+    });
+
+    it('stops all the same when Copilot does not answer', async () => {
+      const { sdk, session } = await running();
+      await session.send('one', [], true);
+      sdk.session.rpc.queue.withdrawMessage = () => new Promise(() => {});
+      vi.useFakeTimers();
+      try {
+        const stop = session.interrupt();
+        await vi.advanceTimersByTimeAsync(TAKE_BACK_MS);
+        await stop;
+      } finally {
+        vi.useRealTimers();
+      }
+      expect(sdk.calls).toContain('abort');
+    });
   });
 
   it("shows an MCP server's form on the elicitation card, in any mode, and takes it away when Copilot says it is done", async () => {

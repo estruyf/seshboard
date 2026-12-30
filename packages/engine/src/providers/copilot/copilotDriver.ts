@@ -58,6 +58,8 @@ export interface CopilotSdkSession {
     plugins?: { list(): Promise<{ plugins: CopilotPlugin[] }> };
     /** Session options that can change while it runs: Next Action Prediction (the suggested reply) is turned on here. */
     options?: { update(params: { execution?: { nextActionPrediction?: { enabled: boolean } } }): Promise<unknown> };
+    /** The messages waiting for it. `withdrawMessage` takes one back that it hasn't read yet (`removed`), by the id `send` returned and its text. */
+    queue: { withdrawMessage(params: { messageId: string; expectedPrompt: string }): Promise<{ removed: boolean }> };
     /** Its shell commands and agents, the ones running in the background among them. */
     tasks: { list(): Promise<{ tasks: CopilotTask[] }>; cancel(params: { id: string }): Promise<{ cancelled: boolean }> };
   };
@@ -69,6 +71,12 @@ export interface CopilotSdkSession {
 
 /** How long Tools waits for one server's tools: a server that hangs shows without them and doesn't hold the list. */
 export const MCP_TOOLS_TIMEOUT_MS = 5_000;
+
+/** How long a Stop waits for Copilot to give back the messages it hasn't read. */
+export const TAKE_BACK_MS = 2_000;
+
+/** What a steer says when it is sent while the turn it is for is being stopped. */
+const STOPPED = 'Copilot was stopped before it got this message. Send it again.';
 
 /** The promise's value, or null when it took longer than `ms` (or there was no promise). */
 function withinTime<T>(promise: Promise<T> | undefined, ms: number): Promise<T | null> {
@@ -824,8 +832,43 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
           () => {},
         );
       };
+      /** Messages steered into the turn under way that Copilot hasn't read yet, with the id it gave each once it answered (`id` null: it refused the message). */
+      const unread = new Map<{ text: string; id: Promise<string | null> }, string | null>();
+      /** Takes back what Copilot hasn't read, as stopping its turn would throw that away: it goes to Up next. */
+      const takeBack = async () => {
+        const waiting = [...unread];
+        unread.clear();
+        const back = waiting.map(async ([{ text, id }, known]) => {
+          // Asked at once when its id is known: a close goes out right after this.
+          const messageId = known ?? (await id);
+          // A Copilot that is too old to give one back refuses this: the message is lost, as it was before.
+          const removed = messageId !== null && (await session.rpc.queue.withdrawMessage({ messageId, expectedPrompt: text }).then((r) => r.removed, () => false));
+          return removed ? [messageId] : [];
+        });
+        await withinTime(
+          Promise.all(back).then((ids) => {
+            if (ids.flat().length) events.dropped?.(ids.flat());
+          }),
+          TAKE_BACK_MS,
+        );
+      };
+      /** Stops under way: a steer sent meanwhile would be thrown away with the turn. */
+      let stopping = 0;
+      /** Stops the turn, without what waits in it. */
+      const stopTurn = async () => {
+        stopping++;
+        try {
+          if (unread.size) await takeBack();
+          await session.abort();
+        } finally {
+          stopping--;
+        }
+      };
       const off = session.on((event) => {
         live.handle(event);
+        if (event.type === 'user.message') for (const [message, id] of unread) if (id !== null && id === event.data?.messageId) unread.delete(message);
+        // Its turn is over: what was steered into it was read, or starts the next one.
+        if (event.type === 'session.idle' || event.type === 'session.error') unread.clear();
         // A command, or Auto picking one: the model shown is the one an effort applies to.
         if (event.type === 'session.model_change') model = modelOfChange(event.data) ?? model;
         // Copilot left Plan mode by itself (an approved plan) or a command changed it: the mode chip follows.
@@ -915,7 +958,16 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
           // The files and lines the message box (or the VS Code companion) mentions: Copilot reads them as attachments.
           const files = mentionAttachments(text, config.cwd);
           const all = [...blobs, ...files];
-          return session.send({ prompt: text, ...(all.length ? { attachments: all } : {}), ...(steer ? { mode: 'immediate' as const } : {}) });
+          const options = { prompt: text, ...(all.length ? { attachments: all } : {}) };
+          if (!steer) return session.send(options);
+          if (stopping) throw new Error(STOPPED);
+          const sent = session.send({ ...options, mode: 'immediate' });
+          const message = { text, id: sent.catch(() => null) };
+          unread.set(message, null);
+          const id = await sent;
+          // Not when a Stop took it meanwhile.
+          if (unread.has(message)) unread.set(message, id);
+          return id;
         },
         async setMode(next: PermissionMode) {
           // The new mode first: Copilot's `mode_changed` can come before its answer, and must not show the old one.
@@ -938,7 +990,7 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
         },
         async interrupt() {
           dropAll();
-          await session.abort();
+          await stopTurn();
         },
         async setModel(next: string | null) {
           // Copilot's own default is `auto`. The effort goes back to the model's default.
@@ -976,7 +1028,7 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
             asks.delete(requestId);
             asked(decision);
             events.permissionDone(requestId);
-            if (decision.behavior === 'deny' && decision.interrupt) void session.abort().catch(() => {});
+            if (decision.behavior === 'deny' && decision.interrupt) void stopTurn().catch(() => {});
             return;
           }
           const open = pending.get(requestId);
@@ -984,13 +1036,14 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
           pending.delete(requestId);
           open.resolve(toCopilotDecision(decision));
           events.permissionDone(requestId);
-          if (decision.behavior === 'deny' && decision.interrupt) void session.abort().catch(() => {});
+          if (decision.behavior === 'deny' && decision.interrupt) void stopTurn().catch(() => {});
         },
         async close() {
           dropAll();
           off();
           if (running.get(session.sessionId) === session) running.delete(session.sessionId);
-          await session.disconnect().finally(release);
+          // Not one after the other: a disconnect that waits could end the same session once it is open here again.
+          await Promise.all([takeBack(), session.disconnect()]).finally(release);
         },
       };
     }),
