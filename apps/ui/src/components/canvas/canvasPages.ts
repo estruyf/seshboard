@@ -43,10 +43,11 @@ function applyTheme(page: CanvasPage): void {
   const old = page.themeKey;
   page.themeKey = null;
   const element = page.element;
-  if (old) void element.removeInsertedCSS(old).catch(() => {});
+  // Both called inside a promise, so a throw is a rejection too: this runs in an effect, where one takes down the window.
+  // A page that had the colours can be without its contents again.
+  if (old) void Promise.resolve().then(() => element.removeInsertedCSS(old)).catch(() => {});
   if (!themeCss) return;
   const css = themeCss;
-  // Called inside the promise, so a throw is a rejection too: this runs in an effect, where one takes down the window.
   Promise.resolve()
     .then(() => element.insertCSS(css))
     .then((key) => {

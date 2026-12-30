@@ -40,6 +40,11 @@ describe('a page that is not attached yet', () => {
     await vi.waitFor(() => expect(element.insertCSS).toHaveLastReturnedWith(expect.any(Promise)));
     reloadCanvasPage('s1\nboard');
     expect(element.reload).toHaveBeenCalledTimes(2);
+    // Without its contents again (they crashed, or it is on its way out): the next theme does not throw either.
+    await new Promise((resolve) => setTimeout(resolve));
+    attached = false;
+    expect(() => setCanvasPagesTheme(':root { color: red }')).not.toThrow();
+    await vi.waitFor(() => expect(element.removeInsertedCSS).toHaveBeenCalledWith('k'));
   });
 });
 
