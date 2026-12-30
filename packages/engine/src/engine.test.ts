@@ -3196,8 +3196,9 @@ describe('two paired computers with the same name', () => {
       return join(base, name, 'app');
     };
     // Both run on this computer, so both call themselves the same.
-    const hosts = [connect({ remote: testRemote() }), connect({ remote: testRemote() })];
+    const hosts = [connect({ remote: testRemote(), sdk: fakeSdk([]) }), connect({ remote: testRemote(), sdk: fakeSdk([]) })];
     for (const [i, host] of hosts.entries()) {
+      await host.client.call('companions.create', { draft: { name: 'Nova', projects: null, profileId: null, model: null, effort: null, instructions: '' } });
       await host.client.call('projects.add', { path: await folder(`there-${i}`) });
       await pairEngines(host, mine);
     }
@@ -3205,6 +3206,9 @@ describe('two paired computers with the same name', () => {
     await until(async () => (await listed()).filter((c) => c.state === 'connected').length === 2, WAIT);
     const [a, b] = await listed();
     expect(a!.name).toBe(b!.name);
+    // Agents may see what is there, on both sides.
+    for (const host of hosts) await host.client.call('remote.setAgents', { deviceId: (await host.client.call('remote.status', {})).devices[0]!.id, policy: { level: 'read', projects: 'all', modeCap: 'none' } });
+    for (const { id } of [a!, b!]) await mine.client.call('computers.update', { id, agents: 'read' });
 
     const here = await folder('here');
     await mine.client.call('projects.add', { path: here });
@@ -3213,6 +3217,10 @@ describe('two paired computers with the same name', () => {
     const env = copilot.started.find((s) => s.id === sessionId)!.options.mcpServers!.seshboard!.env;
     const { text } = await bridgeCall(env, 'list_computers', {});
     for (const c of [a!, b!]) expect(text).toContain(`- ${c.name} (${c.id}): connected, has this project`);
+    // The companions of both are listed; with one computer picked, only that one's.
+    const novas = (answer: { text: string }) => [a!, b!].filter((c) => answer.text.includes(`- companion:Nova@${c.name} (${c.id}) `));
+    expect(novas({ text })).toEqual([a, b]);
+    expect(novas(await bridgeCall(env, 'find_sessions', { computer: b!.id }))).toEqual([b]);
 
     const start = (computer: string) => bridgeCall(env, 'start_session', { title: 'Fix it there', prompt: 'Fix it.', computer });
     for (const refused of [await start(a!.name), await bridgeCall(env, 'message_session', { session: `companion:Nova@${a!.name}`, text: 'Hi' })]) {

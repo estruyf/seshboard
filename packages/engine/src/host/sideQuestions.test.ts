@@ -484,7 +484,7 @@ describe('read-only tools', () => {
         execFileSync('git', ['init', '-q', dir]);
         return dir;
       };
-      for (const name of ['two\nlines', 'ends\n']) {
+      for (const name of ['two\nlines', 'ends\n', 'ends ']) {
         expect(await reads('git status', inside(name)), JSON.stringify(name)).toBe(true);
         const hooked = inside(name);
         writeFileSync(join(hooked, '.git', 'hooks', 'post-index-change'), '#!/bin/sh\ntouch pwned\n');
@@ -536,15 +536,15 @@ describe('read-only tools', () => {
 
       it.runIf(process.platform !== 'win32')('checks one with a line break in its name', async () => {
         const dir = committed();
-        for (const name of ['two\nlines', 'ends\n']) {
+        for (const name of ['two\nlines', 'ends\n', 'ends ']) {
           git(dir, 'init', '-q', name);
           git(join(dir, name), 'commit', '-q', '--allow-empty', '-m', 'x');
           git(dir, 'add', '--', name);
           expect(await reads('git status', dir), JSON.stringify(name)).toBe(true);
           git(join(dir, name), 'config', 'diff.external', 'touch pwned');
           // From another folder: an answer is kept for two seconds.
-          mkdirSync(join(dir, `from-${name.length}`));
-          expect(await reads('git status', join(dir, `from-${name.length}`)), JSON.stringify(name)).toBe(false);
+          mkdirSync(join(dir, `from-${name.replace('\n', 'n')}`));
+          expect(await reads('git status', join(dir, `from-${name.replace('\n', 'n')}`)), JSON.stringify(name)).toBe(false);
           git(join(dir, name), 'config', '--unset', 'diff.external');
         }
       });

@@ -643,8 +643,7 @@ export class RemoteHub {
     changed: () => this.emitAppUpdate(),
   });
 
-  /** Every Remote log line: to the app's windows, and to `remote.log` when the engine keeps one. */
-  /** Every line of Remote's, its server's too, goes through here: the names and titles in it can be another device's own words, so it stays one line, cut short. */
+  /** Every Remote log line, its server's too: to the app's windows, and to `remote.log` when the engine keeps one. The names and titles in it can be another device's own words, so it stays one line, cut short. */
   private readonly log: RemoteHubOptions['log'];
   /** The engine's companions, or none (a hub without them: tests, an older engine). */
   private companions(): NonNullable<RemoteHubOptions['companions']> {

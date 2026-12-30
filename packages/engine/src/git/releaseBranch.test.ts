@@ -38,10 +38,12 @@ describe('letting a worktree\'s branch go', () => {
   });
 
   // Windows has no folder with a line break in its name.
-  it.runIf(process.platform !== 'win32')('lets go of the branch of a worktree with a line break in its name, never of the folder its first line names', async () => {
-    const odd = `${tree}\nagain`;
-    await git(repo, ['worktree', 'add', '-q', '-b', 'feat/odd', odd]);
-    expect(await releaseBranch(odd, [])).toEqual({ released: 'feat/odd' });
+  it.runIf(process.platform !== 'win32')('lets go of the branch of a worktree with a line break or a last space in its name, never of the folder with the shorter name', async () => {
+    for (const [i, end] of ['\nagain', '\n', ' '].entries()) {
+      const odd = `${tree}${end}`;
+      await git(repo, ['worktree', 'add', '-q', '-b', `feat/odd-${i}`, odd]);
+      expect(await releaseBranch(odd, []), JSON.stringify(end)).toEqual({ released: `feat/odd-${i}` });
+    }
     expect((await git(tree, ['branch', '--show-current'])).trim()).toBe('feat/review');
   });
 

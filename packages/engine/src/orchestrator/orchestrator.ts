@@ -1167,7 +1167,7 @@ export class Orchestrator {
     const allows = how.allows === true && match !== null && this.deps.startAllows !== undefined;
     const always = allows && this.deps.startAllows!.has(computer.id, projectRoot, match!.project.id);
     let asked = false;
-    if (!asOrchestrator && how.ask !== false && always) this.deps.log('info', `Orchestrator: "${args.title}" starts on ${computer.name} without a card: Always allow for ${local.name}`);
+    if (!asOrchestrator && how.ask !== false && always) this.deps.log('info', peerLine(`Orchestrator: "${args.title}" starts on ${computer.name} without a card: Always allow for ${local.name}`, 600));
     else if (!asOrchestrator && how.ask !== false) {
       const project = match ? match.project.name : `${clone!.name}, cloned there first${clone!.where ? ` into ${clone!.where}` : ''}`;
       const allowed = await this.deps.askStart(parentId, { title: args.title, prompt: args.prompt, agent: profile?.name ?? null, workspace: args.workspace, computer: computer.name, project, ...(args.reportBack ? { reportBack: true } : {}), ...(allows ? { offerAlways: true } : {}) });
@@ -1203,7 +1203,7 @@ export class Orchestrator {
     } catch (error) {
       return fail(`${asOrchestrator ? '' : allowedText.startsWith('The user picked') ? 'No card asked (Always allow), but ' : 'The user allowed it, but '}"${args.title}" could not start on ${computer.name}: ${(error as Error).message}`, await this.blockedThere(computer.id, 'start', projectId ? { projectId } : {}, error));
     }
-    this.deps.log('info', `Orchestrator: ${parentId} started "${args.title}" on ${computer.name} as ${sessionId}`);
+    this.deps.log('info', peerLine(`Orchestrator: ${parentId} started "${args.title}" on ${computer.name} as ${sessionId}`, 600));
     const key = remoteSessionKey(computer.id, sessionId);
     const byName = match?.by === 'name' ? ', found by its name' : '';
     if (asOrchestrator) {

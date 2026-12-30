@@ -528,6 +528,13 @@ describe('Remote hub', () => {
     expect(log).toMatch(/info Remote: turned off\n$/);
   });
 
+  it('calls a device whose name has only characters nobody sees "A device"', async () => {
+    const { hub, port, on } = await setup();
+    await on();
+    await pair(hub, port, APP_ORIGIN, generateKeyPair(), '\u200b\u202e');
+    expect(hub.devices.list().map((d) => d.name)).toEqual(['A device']);
+  });
+
   it('keeps a line of the log one short line, whatever a device or a session there is called', async () => {
     const logged: string[] = [];
     const { hub, port, on, db, dir } = await setup({ logged });
