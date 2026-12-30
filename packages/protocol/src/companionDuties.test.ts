@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dutyPrompt, dutyStatusLine, MAX_DUTY_RUNS, nextDutyRun, readDutyWhen, whenLine, withRun, type CompanionDuty, type DutyRun } from './companionDuties.ts';
+import { dutyPrompt, dutyStatusLine, MAX_DUTY_RUNS, nextDutyRun, ownTime, readDutyWhen, waitsForBrief, whenLine, withRun, type CompanionDuty, type DutyRun } from './companionDuties.ts';
 
 const at = (d: number, h: number, m = 0) => new Date(2026, 11, d, h, m).getTime(); // the 7th is a Monday
 const duty = (patch: Partial<CompanionDuty> = {}): CompanionDuty => ({ id: 'd1', name: 'Overdue Productive tasks', sentence: 'check my Productive tasks every morning', when: { kind: 'brief' }, sources: ['s1'], outcome: 'tell', on: true, runs: [], ...patch });
@@ -29,6 +29,19 @@ describe('when a duty runs', () => {
     expect(nextDutyRun(duty({ when: { kind: 'every', hours: 4 }, paused: { sourceId: 's1', reason: 'Gmail is signed out', at: 1 } }), 0)).toBeNull();
     // A skipped time: the one after it.
     expect(nextDutyRun(duty({ when: { kind: 'at', rule: { kind: 'daily', time: '09:00' } }, since: at(9, 10), skip: { at: at(10, 9), reason: 'Do not disturb is on.' } }), 0)).toBe(at(11, 9));
+    // Switched on again long after its last run: from then on, never at once for a time that passed while it was off.
+    expect(nextDutyRun(duty({ when: { kind: 'at', rule: { kind: 'daily', time: '09:00' } }, since: at(10, 10), runs: [run({ at: at(2, 9) })] }), 0)).toBe(at(11, 9));
+    expect(nextDutyRun(duty({ when: { kind: 'every', hours: 4 }, since: at(10, 10), runs: [run({ at: at(2, 9) })] }), 0)).toBe(at(10, 14));
+  });
+  it('waits in the brief On demand, where there is none, and gets the brief’s time as its own', () => {
+    expect(waitsForBrief(duty(), 'on-demand')).toBe(true);
+    expect(waitsForBrief(duty({ on: false }), 'on-demand')).toBe(false);
+    expect(waitsForBrief(duty(), 'check-in')).toBe(false);
+    expect(waitsForBrief(duty({ when: { kind: 'every', hours: 4 } }), 'on-demand')).toBe(false);
+    const brief = { kind: 'weekdays', time: '08:30' } as const;
+    expect(ownTime({ kind: 'brief' }, brief)).toEqual({ kind: 'at', rule: brief });
+    expect(ownTime({ kind: 'brief', days: [1] }, brief)).toEqual({ kind: 'at', rule: { kind: 'weekly', days: [1], time: '08:30' } });
+    expect(ownTime({ kind: 'every', hours: 4 }, brief)).toEqual({ kind: 'every', hours: 4 });
   });
 });
 

@@ -2439,7 +2439,7 @@ describe('Companions: proposing and changing duties', () => {
   it('proposes from one sentence through a short turn, only with sources that are on, and saves nothing', async () => {
     const prompts: string[] = [];
     const { companions } = setup({ sources: sourcesDeps, propose: async (_c, prompt) => (prompts.push(prompt), { answer: '{"name":"Overdue Productive tasks","when":{"kind":"brief"},"sources":["/productive-api"],"outcome":"tell","reasons":{"when":"from “every morning”"}}', tokens: 300 }) });
-    const { id } = await companions.create(DRAFT);
+    const { id } = await companions.create({ ...DRAFT, work: newCompanionWork('check-in') });
     const sourceId = await companions.addSource(id, { kind: 'skill', ref: 'productive-api', level: 'read' });
     const { proposal, duplicate } = await companions.proposeDuty(id, 'check my Productive tasks every morning');
     expect(prompts[0]).toContain('/productive-api');
@@ -2450,7 +2450,7 @@ describe('Companions: proposing and changing duties', () => {
 
   it('propose_duty puts a Save as duty? card in its chat, and Just this once sends the sentence as your words', async () => {
     const { companions, sent, store } = setup({ sources: sourcesDeps });
-    const { id } = await companions.create(DRAFT);
+    const { id } = await companions.create({ ...DRAFT, work: newCompanionWork('check-in') });
     await companions.addSource(id, { kind: 'skill', ref: 'productive-api', level: 'read' });
     const result = await companions.run(id, 'own-1', 'propose_duty', { sentence: 'every morning check my /productive-api tasks and tell me', sources: ['/productive-api'], when: { kind: 'brief' }, outcome: 'tell' });
     expect(result.error).toBeFalsy();
@@ -2466,7 +2466,7 @@ describe('Companions: proposing and changing duties', () => {
 
   it('asks to update or keep both when it proposes one like a duty there', async () => {
     const { companions } = setup({ sources: sourcesDeps });
-    const { id } = await companions.create(DRAFT);
+    const { id } = await companions.create({ ...DRAFT, work: newCompanionWork('check-in') });
     const sourceId = await companions.addSource(id, { kind: 'skill', ref: 'productive-api', level: 'read' });
     companions.saveDuty(id, { name: 'Overdue Productive tasks', sentence: 'check my Productive tasks every morning', when: { kind: 'brief' }, sources: [sourceId], outcome: 'tell' });
     await companions.run(id, 'own-1', 'propose_duty', { sentence: 'look at /productive-api in the brief', sources: ['/productive-api'], when: { kind: 'brief' } });
@@ -2477,7 +2477,7 @@ describe('Companions: proposing and changing duties', () => {
 
   it('update_duty shows the change, struck through, and changes it only on Change it', async () => {
     const { companions } = setup({ sources: sourcesDeps });
-    const { id } = await companions.create(DRAFT);
+    const { id } = await companions.create({ ...DRAFT, work: newCompanionWork('check-in') });
     const sourceId = await companions.addSource(id, { kind: 'skill', ref: 'productive-api', level: 'read' });
     companions.saveDuty(id, { name: 'Overdue Productive tasks', sentence: 'check my Productive tasks every morning', when: { kind: 'brief' }, sources: [sourceId], outcome: 'tell' });
     await companions.run(id, 'own-1', 'update_duty', { duty: 'Overdue Productive tasks', when: { kind: 'brief', days: [1] } });
@@ -2488,6 +2488,196 @@ describe('Companions: proposing and changing duties', () => {
     await companions.cardAction(id, card!.id, 'change');
     expect(companions.infos()[0]!.duties[0]!.when).toEqual({ kind: 'brief', days: [1] });
     expect(await companions.run(id, 'own-1', 'update_duty', { duty: 'Nope' })).toMatchObject({ error: true });
+  });
+
+  it('On demand, a proposal and a change get a time of their own, since there is no brief, and Save makes it due', async () => {
+    const { companions } = setup({ sources: sourcesDeps });
+    const { id } = await companions.create(DRAFT);
+    await companions.addSource(id, { kind: 'skill', ref: 'productive-api', level: 'read' });
+    const result = await companions.run(id, 'own-1', 'propose_duty', { sentence: 'every morning check my /productive-api tasks and tell me', sources: ['/productive-api'], when: { kind: 'brief' }, outcome: 'tell' });
+    expect(result.error).toBeFalsy();
+    const [card] = companions.cards(id);
+    expect(card).toMatchObject({ kind: 'proposal', footer: 'Weekdays at 08:30 · /productive-api · Tell me' });
+    expect(`${result.text} ${card!.title} ${card!.line}`).not.toMatch(/Check in|Proactive/);
+    const { proposal } = await companions.proposeDuty(id, 'every morning check my /productive-api tasks');
+    expect(proposal.when).toEqual({ kind: 'at', rule: { kind: 'weekdays', time: '08:30' } });
+    companions.saveDuty(id, proposal);
+    expect(companions.infos()[0]!.duties[0]).toMatchObject({ on: true, status: 'Not run yet' });
+    expect(companions.infos()[0]!.duties[0]!.nextAt).toBeTypeOf('number');
+    await companions.run(id, 'own-1', 'update_duty', { duty: proposal.name, when: { kind: 'brief', days: [1] } });
+    expect(companions.cards(id)[0]!.items[0]).toMatchObject({ before: 'Weekdays at 08:30', line: 'Mondays at 08:30' });
+  });
+});
+
+describe('Companions: duties On demand', () => {
+  const H = 3_600_000;
+  // Thu 10 Dec 2026, 07:00.
+  const START = new Date(2026, 11, 10, 7).getTime();
+  const settle = () => new Promise((r) => setTimeout(r, 5));
+  const EVERY = { name: 'Replies', sentence: 'check replies', when: { kind: 'every', hours: 2 }, sources: [], outcome: 'tell' } as const;
+  const DAILY = { name: 'Tasks', sentence: 'check tasks', when: { kind: 'at', rule: { kind: 'daily', time: '09:00' } }, sources: [], outcome: 'tell' } as const;
+  const FINISHED = { name: 'Jobs', sentence: 'check the job', when: { kind: 'event', event: 'session-finished' }, sources: [], outcome: 'tell' } as const;
+
+  async function make(overrides: Partial<CompanionsDeps> = {}, tokens = 100) {
+    const time = { now: START };
+    const ran: string[] = [];
+    const ctx = setup({ runWork: async (_c, _s, prompt) => (ran.push(prompt.startsWith('Brief (') ? 'brief' : /duty “([^”]+)”/.exec(prompt)![1]!), { tokens, error: null }), ...overrides }, () => time.now);
+    const { id } = await ctx.companions.create({ ...DRAFT, projects: [APP.root] });
+    ctx.sessions.set('s-1', { projectRoot: APP.root, title: 'Fix', profileId: null });
+    const tick = async (at: number) => {
+      time.now = at;
+      ctx.companions.tick(at);
+      await settle();
+    };
+    /** What the upgrade's migration leaves: the companion marked, its duties as they were. */
+    const upgraded = () => {
+      (ctx.store as unknown as { db: { prepare(sql: string): { run(...args: unknown[]): void } } }).db.prepare('UPDATE companions SET duties_untold = 1').run();
+      ctx.store.refresh();
+    };
+    return { ...ctx, id, ran, time, tick, upgraded, limits: (limits: Partial<CompanionWork['limits']>) => ctx.companions.setWork(id, { ...defaultWork('on-demand'), limits: { quiet: null, wakes: null, tokens: null, ...limits } }) };
+  }
+
+  it('runs one at a time, one every few hours and one on an event, each on its own schedule', async () => {
+    const { companions, id, ran, tick } = await make();
+    companions.saveDuty(id, DAILY);
+    await tick(START + 1 * H);
+    expect(ran).toEqual([]);
+    await tick(START + 2 * H + 60_000);
+    expect(ran).toEqual(['Tasks']);
+    companions.saveDuty(id, EVERY);
+    await tick(START + 4 * H + 120_000);
+    expect(ran).toEqual(['Tasks', 'Replies']);
+    companions.saveDuty(id, FINISHED);
+    companions.turnEnded('s-1', 'clean', null);
+    await settle();
+    expect(ran).toEqual(['Tasks', 'Replies', 'Jobs']);
+  });
+
+  it('runs none that is switched off, and none while the companion is paused', async () => {
+    const { companions, id, ran, tick } = await make();
+    for (const duty of [DAILY, EVERY, FINISHED]) companions.saveDuty(id, { ...duty, on: false });
+    await tick(START + 5 * H);
+    companions.turnEnded('s-1', 'clean', null);
+    await settle();
+    expect(ran).toEqual([]);
+    for (const d of companions.infos()[0]!.duties) companions.setDutyOn(id, d.id, true);
+    companions.setPaused(id, true);
+    await tick(START + 30 * H);
+    companions.turnEnded('s-1', 'clean', null);
+    await settle();
+    expect(ran).toEqual([]);
+  });
+
+  it('keeps the brief and the events off, and says a duty in the brief waits', async () => {
+    const { companions, id, ran, tick } = await make({ wakeSignals: { followUps: () => [{ sessionId: 'job-1', title: 'Old', projectRoot: APP.root, since: 0, label: 'Not pushed' }], ciRuns: async () => [], pullRequests: async () => [], betaCount: async () => null, automationFailures: () => [] } });
+    companions.saveDuty(id, { ...DAILY, when: { kind: 'brief' } });
+    await tick(START + 50 * H);
+    await companions.checkEvents(START + 50 * H, 0);
+    expect(ran).toEqual([]);
+    expect(companions.cards(id)).toEqual([]);
+    expect(companions.infos()[0]!.nextLookAt).toBeNull();
+    expect(companions.infos()[0]!.duties[0]).toMatchObject({ nextAt: null, status: 'Waits for a brief: there is none On demand' });
+  });
+
+  it('holds them at quiet hours, the wake-ups and the tokens of the day', async () => {
+    const quiet = await make();
+    quiet.limits({ quiet: { from: '06:00', to: '12:00', weekends: false } });
+    quiet.companions.saveDuty(quiet.id, EVERY);
+    await quiet.tick(START + 3 * H);
+    expect(quiet.ran).toEqual([]);
+    await quiet.tick(START + 5 * H + 60_000);
+    expect(quiet.ran).toEqual(['Replies']);
+
+    const wakes = await make();
+    wakes.limits({ wakes: 1 });
+    wakes.companions.saveDuty(wakes.id, EVERY);
+    await wakes.tick(START + 2 * H);
+    await wakes.tick(START + 5 * H);
+    expect(wakes.ran).toEqual(['Replies']);
+
+    const tokens = await make({}, 20_000);
+    tokens.limits({ tokens: 10_000 });
+    tokens.companions.saveDuty(tokens.id, EVERY);
+    await tokens.tick(START + 2 * H);
+    await tokens.tick(START + 5 * H);
+    await tokens.tick(START + 6 * H);
+    expect(tokens.ran).toEqual(['Replies']);
+    expect(tokens.companions.cards(tokens.id).filter((c) => c.title === 'Its token limit for today is used up.')).toHaveLength(1);
+  });
+
+  it('gives a duty with Do it the same tools as under Check in', async () => {
+    const allowed: string[][] = [];
+    const { companions, id } = await make({ runWork: async (_c, _s, _p, tools) => (allowed.push([...tools].sort()), { tokens: 1, error: null }) });
+    const source = await companions.addSource(id, { kind: 'builtin', ref: 'projects', level: 'act' });
+    const dutyId = companions.saveDuty(id, { ...EVERY, sources: [source], outcome: 'act' });
+    for (const mode of ['on-demand', 'check-in'] as const) {
+      companions.setWork(id, defaultWork(mode));
+      await companions.runDuty(id, { ...companions.infos()[0]!.duties.find((d) => d.id === dutyId)! }, 'run');
+    }
+    expect(allowed[0]).toEqual(allowed[1]);
+  });
+
+  it('after the upgrade says once that its duties run now, makes up no time that passed, and switches them off from the card', async () => {
+    const { companions, id, ran, tick, upgraded } = await make();
+    companions.saveDuty(id, EVERY);
+    companions.saveDuty(id, { ...DAILY, outcome: 'act' });
+    companions.saveDuty(id, { ...FINISHED, on: false });
+    companions.saveDuty(id, { ...DAILY, name: 'In the brief', when: { kind: 'brief' } });
+    upgraded();
+    // Days later: both were due many times while they did nothing.
+    await tick(START + 72 * H);
+    expect(ran).toEqual([]);
+    const [card] = companions.cards(id);
+    expect(card).toMatchObject({ kind: 'notice', title: 'Its 2 duties now run On demand too.', line: '“Replies” (Every 2 hours), “Tasks” (Every day at 09:00, Do it). They are switched on, so from now on they run without you and use tokens. One is on Do it, so it acts without asking you first.' });
+    expect(card!.actions.map((a) => a.label)).toEqual(['Keep them on', 'Switch them off']);
+    await tick(START + 72 * H + 60_000);
+    expect(companions.cards(id)).toHaveLength(1);
+    await companions.cardAction(id, card!.id, 'duty-off');
+    expect(companions.infos()[0]!.duties.map((d) => [d.name, d.on])).toEqual([['Replies', false], ['Tasks', false], ['Jobs', false], ['In the brief', true]]);
+    await tick(START + 100 * H);
+    expect(ran).toEqual([]);
+    expect(companions.cards(id)).toHaveLength(1);
+  });
+
+  it('says nothing after the upgrade to one that works Check in, and waits with a paused one until it runs again', async () => {
+    const checkIn = await make();
+    checkIn.companions.saveDuty(checkIn.id, DAILY);
+    checkIn.companions.setWork(checkIn.id, defaultWork('check-in'));
+    checkIn.upgraded();
+    await checkIn.tick(START + 60_000);
+    expect(checkIn.companions.cards(checkIn.id)).toEqual([]);
+    expect(checkIn.store.get(checkIn.id)!.dutiesUntold).toBe(false);
+
+    const paused = await make();
+    paused.companions.saveDuty(paused.id, DAILY);
+    paused.companions.setPaused(paused.id, true);
+    paused.upgraded();
+    await paused.tick(START + 60_000);
+    expect(paused.companions.cards(paused.id)).toEqual([]);
+    paused.companions.setPaused(paused.id, false);
+    await paused.tick(START + 120_000);
+    expect(paused.companions.cards(paused.id).map((c) => c.title)).toEqual(['Its duty now runs On demand too.']);
+  });
+
+  it('runs nothing on the event that brings the upgrade’s notice, and runs on the next one', async () => {
+    const { companions, id, ran, upgraded } = await make();
+    companions.saveDuty(id, FINISHED);
+    upgraded();
+    companions.turnEnded('s-1', 'clean', null);
+    await settle();
+    expect(companions.cards(id).map((c) => c.title)).toEqual(['Its duty now runs On demand too.']);
+    expect(ran).toEqual([]);
+    companions.turnEnded('s-1', 'clean', null);
+    await settle();
+    expect(ran).toEqual(['Jobs']);
+  });
+
+  it('says a duty can’t run on an agent without runs of its own', async () => {
+    const { companions, id, ran, tick } = await make({ agentOf: () => ({ name: 'Google Antigravity', look: false }) });
+    companions.saveDuty(id, EVERY);
+    await tick(START + 5 * H);
+    expect(ran).toEqual([]);
+    expect(companions.infos()[0]!.duties[0]!.status).toBe('Can’t run with Google Antigravity yet');
   });
 });
 

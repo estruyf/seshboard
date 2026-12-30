@@ -94,6 +94,7 @@ Every canvas shows an icon on the session's rail, the activity bar, the Canvases
 - It runs in its own browser profile. A plain link to another site opens in the system browser. To open it in Seshboard's browser, beside the session, post it to the server and call \`host.openUrl\`.
 - Follow light and dark with \`prefers-color-scheme\`, and set a background colour: the panel is white behind a page that sets none.
 - The panel can be narrow (about 400px) or the whole session area: lay the page out for both.
+- The user can also open it on a phone or another computer, while it runs here. Make it work at 390px wide, with buttons a finger can hit. On a phone the page has no WebSocket, workers, \`alert\`/\`confirm\`/\`prompt\`, downloads or iframes, and loads nothing from other sites: ship its scripts, styles and fonts with the canvas, let the server fetch outside data, and use EventSource for live updates. Keep state on the server, not in \`localStorage\`.
 - The page stays as it is while its panel is behind another one. It loads again after the canvas stops (the user stops it, or nobody has had it open for five minutes) and when Seshboard restarts. So keep what matters in the server or in files, not only in the page.
 
 ## Colours and fonts

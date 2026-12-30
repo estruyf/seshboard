@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { generateKeyPair } from '@seshboard/protocol';
 import { openCacheDatabase } from '../db/database.ts';
 import { DEVICE_EXPIRY_MS, DeviceStore } from './devices.ts';
-import { Pairing, PAIRING_CONFIRM_MS, PAIRING_MAX_FAILURES, PAIRING_OFFER_MS, type PairingState } from './pairing.ts';
+import { APP_OFFER_MS, Pairing, PAIRING_CONFIRM_MS, PAIRING_MAX_FAILURES, PAIRING_OFFER_MS, type PairingState } from './pairing.ts';
 
 describe('pairing', () => {
   beforeEach(() => void vi.useFakeTimers());
@@ -38,6 +38,22 @@ describe('pairing', () => {
     pairing.claim(pairing.generation);
     void pairing.ask('Phone', '654321');
     expect(pairing.state().request).not.toHaveProperty('back');
+  });
+
+  it("keeps a companion's app's link open longer, and a later QR code is not for the app", async () => {
+    const { pairing } = make();
+    const app = { companionId: 'c1', name: 'Coach' };
+    pairing.start(false, app);
+    vi.advanceTimersByTime(PAIRING_OFFER_MS);
+    expect(pairing.psk()).toHaveLength(32);
+    expect(pairing.app).toEqual(app);
+    vi.advanceTimersByTime(APP_OFFER_MS - PAIRING_OFFER_MS);
+    expect(pairing.psk()).toBeNull();
+    pairing.start();
+    expect(pairing.app).toBeNull();
+    pairing.claim(pairing.generation);
+    void pairing.ask('Phone', '123456');
+    expect(pairing.state().request).not.toHaveProperty('app');
   });
 
   it('lets the secret be used once', () => {

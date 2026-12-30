@@ -27,6 +27,19 @@ export const canvasPartition = (hash: string): string => `persist:canvas-${hash}
 
 const CANVAS_PARTITION = /^persist:canvas-[0-9a-f]{32}$/;
 
+/**
+ * The partition of a canvas that runs on another computer: one per computer and canvas, apart from the canvases of this
+ * one. Main lets its page reach that canvas and the web, and no other address on this computer or its network.
+ */
+export const remoteCanvasPartition = (hash: string): string => `persist:remote-canvas-${hash}`;
+
+const REMOTE_CANVAS_PARTITION = /^persist:remote-canvas-[0-9a-f]{32}$/;
+
+/** Whether this is exactly the partition of a canvas on another computer. */
+export function isRemoteCanvasPartition(partition: unknown): partition is string {
+  return typeof partition === 'string' && REMOTE_CANVAS_PARTITION.test(partition);
+}
+
 /** Whether this is exactly a canvas's partition. Its page stays on this computer, whatever the browser's settings. */
 export function isCanvasPartition(partition: unknown): partition is string {
   return typeof partition === 'string' && CANVAS_PARTITION.test(partition);
