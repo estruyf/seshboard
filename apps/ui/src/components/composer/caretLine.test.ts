@@ -116,9 +116,25 @@ describe('a text area with many lines', () => {
     expect(laidOut).toEqual([]);
   });
 
-  it('measures a caret elsewhere with the text up to the end of its line only', () => {
+  it('measures a caret elsewhere, and scrolls to its row', () => {
+    const { el, laidOut } = area(text, 9);
+    el.scrollTop = 500;
+    revealCaret(el);
+    // The stand-in's rows are all at the top.
+    expect(el.scrollTop).toBe(0);
+    expect(laidOut).not.toEqual([]);
+  });
+
+  it('measures with the text up to the end of the line only', () => {
     const { el, laidOut } = area(text, 9);
     textareaRows(el)(9);
     expect(laidOut).toEqual(['a line\na ', 'line\n']);
+  });
+
+  it('measures on the last line with all that is left of it', () => {
+    const { el, laidOut } = area('first\nsecond', 8);
+    textareaRows(el)(8);
+    textareaRows(el)(12);
+    expect(laidOut).toEqual(['first\nse', 'cond', 'first\nsecond', '.']);
   });
 });

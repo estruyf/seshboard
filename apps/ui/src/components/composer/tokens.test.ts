@@ -19,6 +19,10 @@ describe('tokenAtCaret', () => {
     // A space ends the token: what follows is plain text.
     expect(at('# Heading')).toBeNull();
     expect(at('#32 is done')).toBeNull();
+    // A second sign in the word: not a token either.
+    expect(at('##')).toBeNull();
+    expect(at('#3#2')).toBeNull();
+    expect(at('@a@b')).toBeNull();
   });
 
   it('only looks before the caret', () => {

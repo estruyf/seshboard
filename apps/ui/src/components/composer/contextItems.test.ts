@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ContextItem } from '@seshboard/protocol/client';
-import { MAX_PROMPT_LENGTH } from '@seshboard/protocol/client';
-import { addChips, chipLabel, chipToken, chipsSummary, contextFromPrompt, fenceFor, fileLinesItem, isLongPaste, mentionFor, PASTE_CARD_CHARS, PASTE_CARD_LINES, pastedItem, pasteSize, pasteTooLongReason, promptWithContext, searchResultsItem, tooLongReason, withPasteTag } from './contextItems.ts';
+import { MAX_CONTEXT_ITEMS, MAX_PROMPT_LENGTH } from '@seshboard/protocol/client';
+import { addChips, chipLabel, chipToken, chipsSummary, contextFromPrompt, fenceFor, fileLinesItem, isLongPaste, longText, mentionFor, PASTE_CARD_CHARS, PASTE_CARD_LINES, pastedItem, pasteSize, pasteTooLongReason, promptWithContext, searchResultsItem, tooLongReason, withPasteTag } from './contextItems.ts';
 import { padTag, tagIndex } from './tags.ts';
 
 const file = (path: string, extra: Partial<Extract<ContextItem, { kind: 'file' }>> = {}): Extract<ContextItem, { kind: 'file' }> => ({ kind: 'file', path, directory: false, ...extra });
@@ -71,6 +71,34 @@ describe('pasted text', () => {
     expect(isLongPaste('x'.repeat(PASTE_CARD_CHARS + 1))).toBe(true);
     expect(isLongPaste('a\n'.repeat(PASTE_CARD_LINES))).toBe(false);
     expect(isLongPaste('a\n'.repeat(PASTE_CARD_LINES + 1))).toBe(true);
+  });
+
+  it('becomes an item when it is long, and stays text when it is short or the box keeps no chips', () => {
+    const long = 'a\n'.repeat(PASTE_CARD_LINES + 1);
+    expect(longText(long, [])).toEqual({ item: pastedItem(long, []) });
+    expect(longText('short', [])).toBeNull();
+    expect(longText(long, null)).toBeNull();
+  });
+
+  it('is refused when it is longer than a message, or the box is full', () => {
+    const tooLong = 'x'.repeat(MAX_PROMPT_LENGTH + 1);
+    expect(longText(tooLong, [])).toEqual({ refused: pasteTooLongReason(tooLong) });
+    expect(longText(tooLong, null)).toEqual({ refused: pasteTooLongReason(tooLong) });
+    const chips = Array.from({ length: MAX_CONTEXT_ITEMS }, (_, i) => file(`/${i}.ts`));
+    const long = 'x'.repeat(PASTE_CARD_CHARS + 1);
+    expect(longText(long, chips)).toEqual({ refused: 'Not added: the message box holds up to 100 items. Remove one, then try again.' });
+    expect(longText(long, chips.slice(1))).toHaveProperty('item');
+    expect(longText('short', chips)).toBeNull();
+  });
+
+  it('keeps the same text pasted twice, each behind its own tag', () => {
+    const long = 'x'.repeat(PASTE_CARD_CHARS + 1);
+    const first = addChips([], [pastedItem(long, [])]);
+    const both = addChips(first, [pastedItem(long, first)]);
+    expect(both.map((chip) => chipToken(chip, null))).toEqual(['@Pasted text', '@Pasted text 2']);
+    expect(promptWithContext('@Pasted text and @Pasted text 2', both, null)).not.toContain('@Pasted');
+    // Read back from a saved draft, or added again under its own name, it is there once.
+    expect(addChips(both, both)).toHaveLength(2);
   });
 
   it('puts its tag where the text would have gone, with a space on each side', () => {

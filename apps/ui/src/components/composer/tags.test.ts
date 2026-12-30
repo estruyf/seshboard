@@ -20,6 +20,8 @@ describe('tags', () => {
     const text = 'fix @acme now';
     expect([4, 5, 8, 9, 10].map((at) => outsideTags(text, at, ['@acme']))).toEqual([4, 9, 9, 9, 10]);
     expect(outsideTags(text, 6, [])).toBe(6);
+    // A tag that isn't in the text moves nothing.
+    expect(outsideTags('fix it now', 2, ['@acme'])).toBe(2);
   });
 
   it('sees Backspace right after a tag', () => {

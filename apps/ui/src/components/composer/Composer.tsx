@@ -5,7 +5,7 @@ import { attachmentsAfterSend, blanksLeftText, blanksOf, githubUrl, joinPath, li
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { Button } from '../ui/Button.tsx';
 import { AttachmentThumbs, DropOverlay } from './Attachments.tsx';
-import { addChips, chipToken, isLongPaste, pastedItem, pasteTooLongReason, promptWithContext, tooLongReason, withPasteTag, type ContextChip } from './contextItems.ts';
+import { addChips, chipToken, longText, promptWithContext, tooLongReason, withPasteTag, type ContextChip } from './contextItems.ts';
 import { ContextTray } from './ContextTray.tsx';
 import { PastedTextDialog } from './PastedTextDialog.tsx';
 import { useComposerTargets } from '../../state/composerTargets.ts';
@@ -492,21 +492,21 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   const { attachments, setAttachments, addFiles, onPaste: pasteImages, drop } = useAttachments({ initial: saved?.attachments, rootRef, textareaRef: ref, cwd: props.cwd, disabledReason: props.disabledReason, setText, onNotice: setNotice, onContext: addContext });
   /**
    * A long text, pasted or dropped, goes in as a Pasted text tag from `start` over what is selected up to `end` (where the
-   * box keeps chips), so the box stays quick; one longer than a message can be is refused. False: the browser puts it in.
+   * box keeps chips), so the box stays quick, or is refused with the reason (`longText`). False: the browser puts it in.
    */
   const takeLongText = (event: { preventDefault(): void; currentTarget: HTMLTextAreaElement }, added: string, start: number, end: number): boolean => {
-    const tooLong = pasteTooLongReason(added);
-    if (!tooLong && !(addContext && isLongPaste(added))) return false;
+    const long = longText(added, addContext ? chips : null);
+    if (!long) return false;
     event.preventDefault();
-    setNotice(tooLong);
-    if (tooLong || !addContext) return true;
-    const item = pastedItem(added, chips);
+    setNotice('refused' in long ? long.refused : null);
+    if ('refused' in long) return true;
     const el = event.currentTarget;
-    const next = withPasteTag(el.value, start, end, item.label);
+    const next = withPasteTag(el.value, start, end, long.item.label);
     setText(next.text);
-    el.focus();
+    // Without scrolling: the caret is still where it was before a drop, which can be far from the pointer.
+    el.focus({ preventScroll: true });
     requestAnimationFrame(() => el.setSelectionRange(next.caret, next.caret));
-    addContext([item]);
+    addContext?.([long.item]);
     return true;
   };
   /** Images are attached; a long text becomes a tag where it was pasted. */

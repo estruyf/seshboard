@@ -9,10 +9,10 @@ let nextId = 0;
 /** Ids only need to be unique while the app runs (chips are saved with drafts, and get new ids when read back). */
 const newId = () => `ctx-${Date.now().toString(36)}-${(nextId++).toString(36)}`;
 
-/** The same file and lines, or the same text from the same place: added twice, it shows once. */
+/** The same file and lines, or the same text from the same place: added twice, it shows once. A pasted text's name counts too: its tag in the message goes by it. */
 export function sameItem(a: ContextItem, b: ContextItem): boolean {
   if (a.kind === 'file' && b.kind === 'file') return a.path === b.path && a.range?.start === b.range?.start && a.range?.end === b.range?.end;
-  if (a.kind === 'text' && b.kind === 'text') return a.source === b.source && a.text === b.text && a.path === b.path;
+  if (a.kind === 'text' && b.kind === 'text') return a.source === b.source && a.text === b.text && a.path === b.path && (a.source !== 'paste' || a.label === b.label);
   if (a.kind === 'session' && b.kind === 'session') return a.sessionId === b.sessionId;
   if (a.kind === 'github' && b.kind === 'github') return a.type === b.type && a.number === b.number && a.repo.toLowerCase() === b.repo.toLowerCase();
   return false;
@@ -90,6 +90,18 @@ export function pastedItem(text: string, chips: readonly ContextItem[]): Extract
   let n = 1;
   while (taken.has(n === 1 ? 'Pasted text' : `Pasted text ${n}`)) n++;
   return { kind: 'text', source: 'paste', label: n === 1 ? 'Pasted text' : `Pasted text ${n}`, text };
+}
+
+/**
+ * What a pasted or dropped text becomes in a box with these chips (null: a box that keeps none): a Pasted text when it is
+ * long, or why it can't be added. Null leaves it to the browser, as text.
+ */
+export function longText(text: string, chips: readonly ContextItem[] | null): { refused: string } | { item: ReturnType<typeof pastedItem> } | null {
+  const refused = pasteTooLongReason(text);
+  if (refused) return { refused };
+  if (!chips || !isLongPaste(text)) return null;
+  if (chips.length >= MAX_CONTEXT_ITEMS) return { refused: `Not added: the message box holds up to ${MAX_CONTEXT_ITEMS} items. Remove one, then try again.` };
+  return { item: pastedItem(text, chips) };
 }
 
 /**
