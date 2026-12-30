@@ -59,8 +59,8 @@ export function RequestState({ thread }: { thread: Pick<ChatThread, 'jobs'> | nu
 /** What it does now, else what the companion said it did. */
 export const jobLine = (job: CompanionJob): string | null => phoneCardLine(job, null);
 
-/** A session's name in a text: a tint of its lane with the lane at its left, and how it stands now. A tap opens it. `roomy`: on a line of its own, with more room for a thumb. */
-function SessionChip({ job, roomy = false, children }: { job: string; roomy?: boolean; children: ReactNode }) {
+/** A session's name in a text: a tint of its lane with the lane at its left, and how it stands now. A tap opens it. */
+function SessionChip({ job, children }: { job: string; children: ReactNode }) {
   const chat = useDetailedChat();
   const lane = useLane();
   const known = chat.jobs.get(job);
@@ -69,13 +69,24 @@ function SessionChip({ job, roomy = false, children }: { job: string; roomy?: bo
     <button
       type="button"
       onClick={() => (known.listed ? chat.openSession(job) : chat.openJobThread(job))}
-      className={`inline-flex max-w-full items-baseline gap-1.5 rounded-r-md rounded-l-[3px] border-l-2 border-[var(--lane)] bg-[color-mix(in_srgb,var(--lane)_13%,transparent)] px-1.5 text-left align-baseline font-medium text-text active:bg-[color-mix(in_srgb,var(--lane)_22%,transparent)] ${roomy ? THUMB : ''}`}
+      className="inline-flex max-w-full items-baseline gap-1.5 rounded-r-md rounded-l-[3px] border-l-2 border-[var(--lane)] bg-[color-mix(in_srgb,var(--lane)_13%,transparent)] px-1.5 text-left align-baseline font-medium text-text active:bg-[color-mix(in_srgb,var(--lane)_22%,transparent)]"
       style={lane(known.lane)}
       aria-label={`${known.title}, ${wordOf(known)}`}
       data-remote-session-chip={job}
     >
       <span aria-hidden className={`size-1.5 shrink-0 self-center rounded-full ${dotOf(known)}`} />
       <span className="min-w-0 [overflow-wrap:anywhere]">{children}</span>
+    </button>
+  );
+}
+
+/** The one way from a session's line to the session itself, where the rest of the line opens its thread. None for one this phone can't open. */
+function OpenSession({ job, className = '' }: { job: CompanionJob; className?: string }) {
+  const chat = useDetailedChat();
+  if (!job.listed) return null;
+  return (
+    <button type="button" onClick={() => chat.openSession(job.id)} aria-label={`Open session: ${job.title}, ${wordOf(job)}`} className={`grid shrink-0 place-items-center rounded-lg text-muted active:bg-selected pointer-fine:hover:bg-border/45 ${className}`} data-remote-open-session={job.id}>
+      <ArrowUpRight className="size-4" aria-hidden />
     </button>
   );
 }
@@ -107,14 +118,14 @@ const PR_TEXT = { open: 'text-link', merged: 'text-ok', closed: 'text-muted' } a
 /** The same in a line of text, after its session's chip: "#212 merged". */
 function PrText({ pr }: { pr: NonNullable<CompanionJob['pr']> }) {
   return (
-    <a href={pr.url} target="_blank" rel="noreferrer" className={`inline-flex shrink-0 items-baseline gap-1 rounded-sm text-ui tabular-nums active:bg-selected ${THUMB} ${PR_TEXT[pr.state]}`} aria-label={jobPrLabel(pr)!} data-remote-job-pr={pr.number}>
+    <a href={pr.url} target="_blank" rel="noreferrer" className={`inline-flex shrink-0 items-baseline gap-1 rounded-sm text-ui tabular-nums active:bg-selected z-10 ${THUMB} ${PR_TEXT[pr.state]}`} aria-label={jobPrLabel(pr)!} data-remote-job-pr={pr.number}>
       <GitPullRequest className="size-3 shrink-0 self-center" aria-hidden />#{pr.number} {pr.state}
     </a>
   );
 }
 
-/** One of its sessions as a row: its lane, its title, its state and age, and its pull request. A tap opens it. */
-export function SessionRow({ job, now }: { job: string; now: number }) {
+/** One of its sessions as a row: its lane, its title, its state and age, and its pull request. A tap opens it, or does `onOpen`, with a button for the session beside it. */
+export function SessionRow({ job, now, onOpen }: { job: string; now: number; onOpen?: () => void }) {
   const chat = useDetailedChat();
   const lane = useLane();
   const known = chat.jobs.get(job);
@@ -130,7 +141,7 @@ export function SessionRow({ job, now }: { job: string; now: number }) {
   }
   return (
     <li className="flex min-w-0 items-center gap-2 border-l-2 border-[var(--lane)]" style={lane(known.lane)} data-remote-session-row={job} data-lane={known.lane}>
-      <button type="button" onClick={() => chat.openSession(job)} className="flex min-h-11 min-w-0 flex-1 flex-col justify-center rounded-r-lg pl-2.5 text-left active:bg-selected pointer-fine:hover:bg-border/45" data-remote-session-open={job}>
+      <button type="button" onClick={onOpen ?? (() => chat.openSession(job))} className="flex min-h-11 min-w-0 flex-1 flex-col justify-center rounded-r-lg pl-2.5 text-left active:bg-selected pointer-fine:hover:bg-border/45" data-remote-session-open={job}>
         <span className="w-full truncate text-ui font-medium">{known.title}</span>
         <span className="flex w-full min-w-0 items-center gap-1.5 text-meta text-faint">
           <JobState job={known} />
@@ -140,6 +151,7 @@ export function SessionRow({ job, now }: { job: string; now: number }) {
         </span>
       </button>
       {known.pr && <PrChip pr={known.pr} />}
+      {onOpen && <OpenSession job={known} className="size-11" />}
     </li>
   );
 }
@@ -147,8 +159,8 @@ export function SessionRow({ job, now }: { job: string; now: number }) {
 /** How many sessions a list shows before "and N more". */
 const SHOWN = 4;
 
-/** The sessions a thread's turns started. `stands`: with where the companion says each stands, in the thread itself. */
-export function StartedList({ jobs, stands = false }: { jobs: readonly string[]; stands?: boolean }) {
+/** The sessions a thread's turns started. `stands`: with where the companion says each stands, in the thread itself. `onOpen`: what a tap on a row does, if not open its session. */
+export function StartedList({ jobs, stands = false, onOpen }: { jobs: readonly string[]; stands?: boolean; onOpen?: () => void }) {
   const chat = useDetailedChat();
   const lane = useLane();
   const [all, setAll] = useState(false);
@@ -159,7 +171,7 @@ export function StartedList({ jobs, stands = false }: { jobs: readonly string[];
         const known = chat.jobs.get(job);
         return (
           <Fragment key={job}>
-            <SessionRow job={job} now={chat.now} />
+            <SessionRow job={job} now={chat.now} {...(onOpen ? { onOpen } : {})} />
             {stands && known?.summary && (
               <li className="-mt-1 border-l-2 border-[var(--lane)] pb-1 pl-2.5 text-ui text-muted" style={lane(known.lane)} data-remote-thread-summary={job}>
                 {known.summary.lines.map((line) => (
@@ -197,9 +209,10 @@ export function StartedLine({ count, open, onToggle }: { count: number; open: bo
 /** How many sessions a request names before "+N". */
 const NAMED = 2;
 
-/** "↳", then the sessions a request started as their chips, each with its pull request; more than two fold behind "+N". */
-function StartedChips({ thread, state }: { thread: ChatThread; state: ReactNode }) {
+/** "↳", then the sessions a request started by name, each with its pull request and its own way to the session; more than two fold behind "+N". `onOpen` opens the thread. */
+function StartedNames({ thread, state, onOpen }: { thread: ChatThread; state: ReactNode; onOpen(): void }) {
   const chat = useDetailedChat();
+  const lane = useLane();
   const [open, setOpen] = useState(false);
   const { queued } = chat.chat.asks;
   // A session that is gone has nothing to say.
@@ -216,7 +229,10 @@ function StartedChips({ thread, state }: { thread: ChatThread; state: ReactNode 
             return (
               <span key={job} className="inline-flex max-w-full min-w-0 items-baseline gap-2">
                 {known ? (
-                  <SessionChip job={job} roomy>{known.title}</SessionChip>
+                  <span className="inline-flex min-w-0 items-baseline gap-1.5 border-l-2 border-[var(--lane)] pl-1.5 text-muted" style={lane(known.lane)} data-remote-session-chip={job}>
+                    <span aria-hidden className={`size-1.5 shrink-0 self-center rounded-full ${dotOf(known)}`} />
+                    <span className="min-w-0 [overflow-wrap:anywhere]">{known.title}</span>
+                  </span>
                 ) : (
                   <span className="inline-flex min-w-0 items-baseline gap-1.5 rounded-r-md rounded-l-[3px] border-l-2 border-faint/50 bg-text/6 px-1.5 font-medium text-muted" data-remote-session-queued>
                     <span className="min-w-0 [overflow-wrap:anywhere]">{queued.get(job)!.title}</span>
@@ -224,11 +240,12 @@ function StartedChips({ thread, state }: { thread: ChatThread; state: ReactNode 
                   </span>
                 )}
                 {known?.pr && <PrText pr={known.pr} />}
+                {known && <OpenSession job={known} className={`z-10 -my-1.5 h-7 w-8 self-center ${THUMB}`} />}
               </span>
             );
           })}
           {more > 0 && (
-            <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} aria-label={`${more} more ${more === 1 ? 'session' : 'sessions'}`} className={`shrink-0 rounded-sm px-1 text-muted tabular-nums active:bg-selected ${THUMB}`} data-remote-thread-more={more}>
+            <button type="button" onClick={() => setOpen(!open)} aria-expanded={open} aria-label={`${more} more ${more === 1 ? 'session' : 'sessions'}`} className={`z-10 shrink-0 rounded-sm px-1 text-muted tabular-nums active:bg-selected ${THUMB}`} data-remote-thread-more={more}>
               +{more}
             </button>
           )}
@@ -236,8 +253,8 @@ function StartedChips({ thread, state }: { thread: ChatThread; state: ReactNode 
         {state}
       </div>
       {open && more > 0 && (
-        <div className="w-full min-w-0 pb-1 pl-5">
-          <StartedList jobs={jobs} />
+        <div className="relative z-10 w-full min-w-0 pb-1 pl-5">
+          <StartedList jobs={jobs} onOpen={onOpen} />
         </div>
       )}
     </>
@@ -249,7 +266,11 @@ const ago = (at: number, now: number): string => {
   return /^\d/.test(said) ? `${said} ago` : said;
 };
 
-/** Under the message a thread hangs off: the sessions its turns started, and in one line how much was said since and what was said last. `state`: where it stands, when no line with a name has it. */
+/**
+ * Under the message a thread hangs off: the sessions its turns started, and in one line how much was said since and what was said last.
+ * All of it opens the thread: the replies' button reaches over the lines above it, and what does something else sits on
+ * top of it. `state`: where it stands, when no line with a name has it.
+ */
 export function ThreadFoot({ thread, state = null }: { thread: ChatThread; state?: ReactNode }) {
   const chat = useDetailedChat();
   const count = chat.chat.replies.get(thread.root) ?? 0;
@@ -264,10 +285,11 @@ export function ThreadFoot({ thread, state = null }: { thread: ChatThread; state
   const line = replying ? null : threadLine(chat.chat.previews.get(thread.root) ?? null, working ? (working.hiccup ?? liveLine({ step: working.step ?? null })) : null);
   const when = !line ? null : line.live ? 'now' : line.at === null ? null : ago(line.at, chat.now);
   const label = replying ? `${chat.companion.name} is replying…` : repliesLabel(count);
+  const open = () => chat.openThread(thread.root, count === 0);
   return (
-    <div className="flex min-w-0 flex-col items-start gap-0.5" data-remote-thread-foot={thread.root}>
-      <StartedChips thread={thread} state={state} />
-      <button type="button" onClick={() => chat.openThread(thread.root, count === 0)} aria-label={threadLineName(label, fresh, line, when)} className={`relative -ml-1.5 flex min-h-7 min-w-0 items-center gap-1.5 rounded-lg px-1.5 text-ui before:absolute before:inset-x-0 before:-top-1 before:-bottom-2.5 before:content-[''] active:bg-selected pointer-fine:hover:bg-border/45 ${line ? 'w-[calc(100%+0.75rem)]' : 'max-w-full'}`} data-remote-thread-replies={count} data-remote-thread-replying={replying || undefined}>
+    <div className="relative -mx-1.5 flex min-w-0 flex-col items-start gap-0.5 rounded-lg px-1.5 has-[[data-remote-thread-replies]:active]:bg-selected pointer-fine:has-[[data-remote-thread-replies]:hover]:bg-border/45" data-remote-thread-foot={thread.root}>
+      <StartedNames thread={thread} state={state} onOpen={open} />
+      <button type="button" onClick={open} aria-label={threadLineName(label, fresh, line, when)} className="-ml-1.5 flex min-h-7 w-[calc(100%+0.75rem)] min-w-0 items-center gap-1.5 rounded-lg px-1.5 text-ui after:absolute after:inset-x-0 after:top-0 after:-bottom-2.5 after:content-['']" data-remote-thread-replies={count} data-remote-thread-replying={replying || undefined}>
         {count > 0 || replying ? <BoxFace companion={chat.companion} state={replying ? 'working' : 'done'} size={16} /> : <MessageSquareReply className="size-3.5 shrink-0 text-muted" aria-hidden />}
         {replying ? <span className="truncate text-muted" role="status">{label}</span> : <span className={`shrink-0 ${count > 0 ? 'font-semibold text-accent-ink' : 'text-muted'}`}>{label}</span>}
         {fresh > 0 && (

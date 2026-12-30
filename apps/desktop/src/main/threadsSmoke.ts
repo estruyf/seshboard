@@ -2,10 +2,31 @@ import type { BrowserWindow } from 'electron';
 import { checkCompactedLine, SUMMARY } from './compactedSmoke.ts';
 import { companionRow, hoverStaysClear, js, lines, makePersonal, removeCompanion, scrollExpr, setChatStyle, transcriptWriter, type Answered, type MadeCompanion, type Started } from './companionSmokeParts.ts';
 import type { CompanionsSmoke } from './companionsSmoke.ts';
-import { setFieldValue, until, waitInPage } from './pageDriver.ts';
+import { setFieldValue, settle, until, waitInPage } from './pageDriver.ts';
 
 // The smoke step of a companion's Detailed chat: Messages with threads under the message that started the work, Waiting
 // on you and Overview. Everything runs on stand-ins, as the companions steps do.
+
+/** Puts the mouse in the middle of an element once the list around it holds still, and says where that is. */
+async function pointAt(win: BrowserWindow, element: string): Promise<{ x: number; y: number }> {
+  const middle = async () => (await js(win, `(() => { const e = ${element}; e.scrollIntoView({ block: 'nearest' }); const r = e.getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`)) as { x: number; y: number };
+  let at = await middle();
+  for (let still = 0, tries = 0; still < 3 && tries < 30; tries++) {
+    const before = at;
+    await settle(win);
+    at = await middle();
+    still = at.x === before.x && at.y === before.y ? still + 1 : 0;
+  }
+  win.webContents.sendInputEvent({ type: 'mouseMove', ...at });
+  return at;
+}
+
+/** A click of the mouse in the middle of an element, so what lies over it counts. */
+async function clickOn(win: BrowserWindow, element: string): Promise<void> {
+  const at = await pointAt(win, element);
+  win.webContents.sendInputEvent({ type: 'mouseDown', ...at, button: 'left', clickCount: 1 });
+  win.webContents.sendInputEvent({ type: 'mouseUp', ...at, button: 'left', clickCount: 1 });
+}
 
 /**
  * companions: "Mentor" in Detailed. Each message is a row with who wrote it, yours too, with no bubble. One request that
@@ -121,8 +142,15 @@ export async function runThreadsStep(win: BrowserWindow, deps: CompanionsSmoke):
     // Its thread: both sessions, and what is said there stays there.
     const rootKey = (await js(win, `${foot}.dataset.threadFoot`)) as string;
     const pane = `${chat}?.querySelector('[data-companion-thread]')`;
-    await js(win, `${foot}.querySelector('[data-thread-replies]').click()`);
-    if (!(await waitInPage(win, `${pane}?.dataset.companionThread === ${JSON.stringify(rootKey)} && ${pane}.querySelectorAll('[data-started-list] [data-session-row]').length === 2`, 5_000))) return 'the replies button did not open its thread with both sessions';
+    // Everything under the message is one target, the sessions' names too. Each session has its own small button, inside no other.
+    const parts = (await js(win, `(() => ({ nested: ${foot}.querySelectorAll('button button').length, names: ${foot}.querySelectorAll('button[data-session-chip]').length, open: [...${foot}.querySelectorAll('[data-open-session]')].map((b) => [b.dataset.openSession, b.dataset.tooltip, b.getAttribute('aria-label').startsWith('Open session: ')].join()).join('|') }))()`)) as { nested: number; names: number; open: string };
+    if (parts.nested || parts.names || parts.open !== jobs.map((id) => `${id},Open session,true`).join('|')) return `the sessions under the request are not names with a button each: ${JSON.stringify(parts)}`;
+    const named = `${foot}.querySelector('[data-session-chip="${invitation}"]')`;
+    await pointAt(win, named);
+    if (!(await waitInPage(win, `getComputedStyle(${foot}).backgroundColor !== 'rgba(0, 0, 0, 0)'`, 3_000))) return 'with the pointer on a session’s name, the lines under the message do not light up';
+    await deps.shotBoth('detailed-thread-lines-hover');
+    await clickOn(win, named);
+    if (!(await waitInPage(win, `${pane}?.dataset.companionThread === ${JSON.stringify(rootKey)} && ${pane}.querySelectorAll('[data-started-list] [data-session-row]').length === 2`, 5_000))) return 'a click on a session’s name did not open its thread with both sessions';
     // Its first answer is the first reply, with its work folded under it.
     const answer = `${pane}?.querySelector('[data-thread-item]:not([data-thread-root])')`;
     if (!(await waitInPage(win, `!!${answer}?.querySelector('[data-message-of^="${onIt.uuid}"]') && ${answer}.querySelector('[data-message-steps]')?.innerText.includes('Show work')`, 3_000))) return `the first reply in the thread reads ${await text(answer)}`;
@@ -220,6 +248,11 @@ export async function runThreadsStep(win: BrowserWindow, deps: CompanionsSmoke):
     await js(win, `${pane}.querySelector('[data-companion-thread-close]').click()`);
     if (!(await waitInPage(win, `!${pane}`, 3_000))) return '✕ did not close the thread';
     if (!(await waitInPage(win, `/^\\d+ repl/.test(${foot}?.querySelector('[data-thread-replies]')?.innerText ?? '')`, 3_000))) return `the replies button reads ${await text(`${foot}?.querySelector('[data-thread-replies]')`)}`;
+    // The small button at the end of its line opens the session itself, and no thread.
+    await clickOn(win, `${foot}.querySelector('[data-open-session="${plan}"]')`);
+    if (!(await waitInPage(win, `!!document.querySelector('[data-current-session="${plan}"]')`, 5_000))) return 'Open session on a session’s line did not open it';
+    await js(win, `${row}.click()`);
+    if (!(await waitInPage(win, `!!${foot} && !${pane}`, 8_000))) return 'Open session opened its thread too';
 
     // A question is a card in Messages; under Waiting on you a number and ⏎ answer it, and it folds in both.
     const ask = async (input: Record<string, unknown>) => {
@@ -305,7 +338,7 @@ export async function runThreadsStep(win: BrowserWindow, deps: CompanionsSmoke):
     if (!(await waitInPage(win, `(${scrollExpr(chat, 'top')}, (([request, job]) => request >= 0 && job > request)(${order}))`, 5_000))) return `in Simple chat, your request and its first job come at ${JSON.stringify(await js(win, order))}`;
     if (await js(win, has('[data-companion-tab], [data-thread-foot], [data-companion-thread]'))) return 'Simple chat still shows tabs or threads';
     await deps.shot('detailed-as-simple.png');
-    return 'ok: messages are rows with who wrote them; one request with two sessions is one thread under its message, with its first answer in it and nothing else of it in Messages; a plain question is answered in Messages; a reply, a canvas change with Undo and a session’s next step stay in it; a question answered under Waiting on you folds in Messages, Later hides one until its time, Overview lists its sessions and canvas, and Simple chat shows the same as one stream';
+    return 'ok: messages are rows with who wrote them; one request with two sessions is one thread under its message, opened by a click on a session’s name while the button after it opens the session, with its first answer in it and nothing else of it in Messages; a plain question is answered in Messages; a reply, a canvas change with Undo and a session’s next step stay in it; a question answered under Waiting on you folds in Messages, Later hides one until its time, Overview lists its sessions and canvas, and Simple chat shows the same as one stream';
   } finally {
     win.setContentSize(width, height);
     await js(win, 'window.__smoke.summaries.clear()');
