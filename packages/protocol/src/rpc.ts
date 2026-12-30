@@ -60,6 +60,8 @@ export interface RpcServer<C extends ContractShape> {
 export interface ServeOptions {
   /** Called for handler failures that are not RpcErrors, e.g. to log them. */
   onUnexpectedError?: (method: string, error: unknown) => void;
+  /** Every event passes here before it is sent, whoever sends it: what goes out in its place, or undefined for nothing. */
+  filterEvent?: (name: string, payload: unknown) => unknown;
 }
 
 /**
@@ -80,7 +82,10 @@ export function serveRpc<C extends ContractShape>(
   };
 
   const context: HandlerContext<C> = {
-    emit: (name, payload) => reply({ kind: 'event', name, payload }),
+    emit: (name, payload) => {
+      const sent = options.filterEvent ? options.filterEvent(name, payload) : payload;
+      if (!options.filterEvent || sent !== undefined) reply({ kind: 'event', name, payload: sent });
+    },
     onDispose: (cleanup) => {
       if (disposed) cleanup();
       else cleanups.push(cleanup);

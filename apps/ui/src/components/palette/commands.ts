@@ -136,7 +136,7 @@ import {
   ZoomOut,
   Search,
   Leaf,
-  Code2, Sparkles, History } from 'lucide-react';
+  Code2, Sparkles, History, Smartphone } from 'lucide-react';
 import type { BrowserAction } from '../../state/browserActions.ts';
 import type { ColorScheme, ConversationView, PreferencesPatch, SidebarStyle } from '@seshboard/protocol/bridge';
 import type { NotificationPause, PromptScope } from '@seshboard/protocol/client';
@@ -357,6 +357,8 @@ export interface PaletteApi {
   showOnlyComputer(computerId: string): void;
   /** Opens a companion's session (`focus`: in its message box), starting it again when it has none. */
   openCompanion(id: string, focus: boolean): void;
+  /** Use as an app on your phone, for a companion. */
+  companionPhoneApp(id: string): void;
   /** New companion's dialog. */
   newCompanion(): void;
   /** A paired computer's page: its state, what each side lets agents do, linked and recent sessions. */
@@ -1336,6 +1338,7 @@ export function projectCommands(ctx: PaletteContext): PaletteCommand[] {
 export function companionCommands(ctx: PaletteContext): PaletteCommand[] {
   return ctx.companions.flatMap((companion) => [
     { id: `go-to-companion:${companion.id}`, title: `Go to ${companion.name}`, group: 'general' as const, icon: Bot, keywords: 'companion agent assistant open', when: always, run: (api: PaletteApi) => api.openCompanion(companion.id, false) },
+    { id: `companion-phone-app:${companion.id}`, title: `Use ${companion.name} as an app on your phone…`, group: 'general' as const, icon: Smartphone, keywords: 'companion mobile home screen icon standalone install iphone android', when: always, run: (api: PaletteApi) => api.companionPhoneApp(companion.id) },
     { id: `message-companion:${companion.id}`, title: `Message ${companion.name}`, group: 'general' as const, icon: Bot, keywords: 'companion agent assistant ask send tell', when: always, run: (api: PaletteApi) => api.openCompanion(companion.id, true) },
   ]);
 }
