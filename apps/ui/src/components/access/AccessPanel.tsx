@@ -1,6 +1,6 @@
-import { Bot, Folder, Globe, KeyRound, Plug, SquareTerminal, X } from 'lucide-react';
+import { Bot, Folder, FolderPlus, Globe, KeyRound, Plug, SquareTerminal, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import { ANY_FOLDER, ANY_SITE, type AgentLinkInfo, type McpServerInfo, type NamedCompanion, type PermissionMode, type PermissionRequest, type SessionAccess } from '@seshboard/protocol/client';
+import { ANY_FOLDER, ANY_SITE, type AccessRule, type AgentLinkInfo, type McpServerInfo, type NamedCompanion, type PermissionMode, type PermissionRequest, type SessionAccess } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { tildify } from '../../lib/format.ts';
 import { useHomeFolder } from '../../state/homeStore.ts';
@@ -10,6 +10,7 @@ import { useOrchestrators } from '../../state/orchestratorStore.ts';
 import { useOverlay } from '../../state/overlayStore.ts';
 import { useRemote } from '../../state/remoteStore.ts';
 import { toast } from '../../state/toastStore.ts';
+import { Menu } from '../Menu.tsx';
 import { REACH_TEXT } from '../companions/CompanionReachField.tsx';
 import { useLinkedPeer } from '../orchestrator/AgentLinks.tsx';
 import type { AgentRun } from '../transcript/agentRuns.ts';
@@ -21,7 +22,7 @@ import { Button } from '../ui/Button.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { SectionHeader } from '../ui/SectionHeader.tsx';
 import { useScrollEdge } from '../ui/useScrollEdge.ts';
-import { accessLimit, folderDetail, folderText, notListed, siteDetail, siteRows, siteText, usingNow, type UsingKind } from './accessModel.ts';
+import { accessLimit, folderDetail, folderText, notListed, ruleGroups, siteDetail, siteRows, siteText, usingNow, type RuleGroup, type UsingKind } from './accessModel.ts';
 
 const USING_ICON: Record<UsingKind, ReactNode> = {
   command: <SquareTerminal size={14} aria-hidden />,
@@ -32,13 +33,16 @@ const USING_ICON: Record<UsingKind, ReactNode> = {
 };
 const USING_STATE = { running: null, waiting: 'Waits for your answer', background: 'In the background' } as const;
 
+/** A group of rules longer than this starts cut short, so the sections under it stay in reach. */
+const RULES_SHOWN = 6;
+
 /** How long after a look a server that is still connecting is looked at again. */
 const CONNECTING_MS = 3_000;
 
-function Section({ title, action, children, hook }: { title: string; action?: ReactNode; children: ReactNode; hook: string }) {
+function Section({ title, count, action, children, hook }: { title: string; count?: number | null; action?: ReactNode; children: ReactNode; hook: string }) {
   return (
     <section className="grid gap-0.5" aria-label={title} data-access-section={hook}>
-      <SectionHeader as="h3" level={3} action={action}>
+      <SectionHeader as="h3" level={3} count={count} action={action}>
         {title}
       </SectionHeader>
       {children}
@@ -46,12 +50,12 @@ function Section({ title, action, children, hook }: { title: string; action?: Re
   );
 }
 
-function Row({ icon, title, detail, mono = false, action, ...rest }: { icon?: ReactNode; title: string; detail?: string | null; /** The title is a path. */ mono?: boolean; action?: ReactNode; [data: `data-${string}`]: string | undefined }) {
+function Row({ icon, title, detail, mono = false, tooltip = mono ? title : undefined, action, ...rest }: { icon?: ReactNode; title: string; detail?: string | null; /** The title is a path. */ mono?: boolean; tooltip?: string; action?: ReactNode; [data: `data-${string}`]: string | undefined }) {
   return (
     <div className="flex min-w-0 items-center gap-2 py-1 text-ui" {...rest}>
       {icon && <span className="flex w-4 shrink-0 justify-center text-muted">{icon}</span>}
       <div className="min-w-0 flex-1">
-        <div className={`truncate text-text select-text ${mono ? 'font-mono' : ''}`} data-tooltip={mono ? title : undefined}>
+        <div className={`truncate text-text select-text ${mono ? 'font-mono' : ''}`} data-tooltip={tooltip}>
           {title}
         </div>
         {detail && <div className="truncate text-meta text-muted">{detail}</div>}
@@ -75,13 +79,20 @@ function TakeBack({ label, busyLabel, name, scope, run }: { label: string; busyL
     <Button
       size="sm"
       className="shrink-0"
-      disabled={busy}
+      // Not `disabled`: that drops the focus, and Esc and Tab then no longer start here.
+      aria-disabled={busy || undefined}
       aria-busy={busy || undefined}
       aria-label={`${label}: ${name}${scope ? `, ${scope}` : ''}`}
       data-tooltip={scope ? `${label} ${scope}` : undefined}
-      onClick={() => {
+      onClick={(event) => {
+        if (busy) return;
+        const button = event.currentTarget;
+        const panel = button.closest<HTMLElement>('[data-access-panel]');
+        const focused = document.activeElement === button;
         setBusy(true);
         void run()
+          // Its row goes, before or after the answer, and would take the focus with it.
+          .then(() => focused && (document.activeElement === button || document.activeElement === document.body) && panel?.focus())
           .catch((e: Error) => toast(`${label} didn't work: ${e.message}`))
           .finally(() => mounted.current && setBusy(false));
       }}
@@ -90,6 +101,79 @@ function TakeBack({ label, busyLabel, name, scope, run }: { label: string; busyL
       {busy ? busyLabel : label}
     </Button>
   );
+}
+
+type FolderScope = 'session' | 'project';
+
+/** Add folder…: for this session, or for every session of its project when it is in one. The folder picker comes after. */
+function AddFolder({ inProject, onAdd }: { inProject: boolean; onAdd(scope: FolderScope): Promise<void> }) {
+  const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
+  const [busy, setBusy] = useState(false);
+  const button = useRef<HTMLButtonElement>(null);
+  const add = (scope: FolderScope) => {
+    setBusy(true);
+    void onAdd(scope)
+      .catch((e: Error) => toast(`Couldn't add the folder: ${e.message}`))
+      .finally(() => setBusy(false));
+  };
+  return (
+    <>
+      <Button
+        ref={button}
+        size="sm"
+        icon={<FolderPlus size={13} aria-hidden />}
+        aria-disabled={busy || undefined}
+        aria-busy={busy || undefined}
+        aria-haspopup={inProject ? 'menu' : undefined}
+        aria-expanded={inProject ? menu !== null : undefined}
+        onClick={(event) => {
+          if (busy) return;
+          if (!inProject) return add('session');
+          const rect = event.currentTarget.getBoundingClientRect();
+          setMenu(menu ? null : { x: rect.right - 240, y: rect.bottom + 4 });
+        }}
+        data-access-add-folder
+      >
+        {busy ? 'Adding…' : 'Add folder…'}
+      </Button>
+      {menu && (
+        <Menu
+          x={menu.x}
+          y={menu.y}
+          width={240}
+          label="Add folder"
+          anchor={button}
+          entries={[
+            { label: 'For this session…', data: { 'data-access-add-scope': 'session' }, onSelect: () => add('session') },
+            { label: 'For this project…', detail: 'Every session in it, also new ones', data: { 'data-access-add-scope': 'project' }, onSelect: () => add('project') },
+          ]}
+          onClose={() => setMenu(null)}
+        />
+      )}
+    </>
+  );
+}
+
+/** Every permission rule, by what it does. A long group starts with its first few. */
+function Rules({ groups }: { groups: readonly RuleGroup[] }) {
+  const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
+  if (groups.length === 0) return <Quiet>None.</Quiet>;
+  return groups.map(({ behavior, title, rows }) => {
+    const all = open.has(behavior) || rows.length <= RULES_SHOWN;
+    return (
+      <div key={behavior} role="group" aria-label={title} data-access-rules={behavior}>
+        <div className="pt-1 text-meta font-medium text-muted">{title}</div>
+        {(all ? rows : rows.slice(0, RULES_SHOWN)).map((row) => (
+          <Row key={row.key} icon={USING_ICON[row.kind]} title={row.text} detail={row.detail} tooltip={row.rules} data-access-rule={row.rules} />
+        ))}
+        {rows.length > RULES_SHOWN && (
+          <Button variant="quiet" size="sm" aria-expanded={all} onClick={() => setOpen((was) => new Set(all ? [...was].filter((b) => b !== behavior) : [...was, behavior]))} data-access-rules-more={behavior}>
+            {all ? 'Show fewer' : `Show all ${rows.length}`}
+          </Button>
+        )}
+      </div>
+    );
+  });
 }
 
 function LinkRow({ link, otherId, fallback, update }: { link: AgentLinkInfo; otherId: string; fallback: string | null; update(paused: boolean): Promise<unknown> }) {
@@ -166,7 +250,7 @@ export function AccessPanel({ sessionId, cwd, items, working, permissions, agent
       current = false;
       off();
     };
-  }, [client, sessionId, cwd, working, runsHere]);
+  }, [client, sessionId, cwd, working, runsHere, elsewhere]);
   // Only from the running session: asking for a folder's would start Claude Code just to look.
   useEffect(() => {
     if (!client || !cwd || !runsHere) {
@@ -195,8 +279,14 @@ export function AccessPanel({ sessionId, cwd, items, working, permissions, agent
 
   const using = useMemo(() => usingNow(items, { working, permissions, agents, commands, cwd }), [items, working, permissions, agents, commands, cwd]);
   const limit = accessLimit({ agent, mode, sandbox: access?.sandbox ?? null, elsewhere });
-  const missing = access && notListed({ runsHere, folders: access.folders !== null });
+  const missing = access && notListed({ runsHere, files: access.folders !== null && !access.live });
   const path = (value: string) => tildify(value, home);
+  const rules = useMemo(() => access?.rules && ruleGroups(access.rules), [access?.rules]);
+
+  const addFolder = async (scope: FolderScope) => {
+    const picked = await window.seshboard?.pickFolder(cwd ?? undefined);
+    if (picked && client && cwd) await client.call('session.access.addFolder', { sessionId, cwd, path: picked, scope });
+  };
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('[role=menu], [role=dialog], [role=alertdialog]')) return;
@@ -228,7 +318,7 @@ export function AccessPanel({ sessionId, cwd, items, working, permissions, agent
           {limit.text}
         </Notice>
         {error && <Notice tone="error">{`Couldn't read what it can reach: ${error}`}</Notice>}
-        <Section title="Folders" hook="folders">
+        <Section title="Folders" hook="folders" action={cwd && access?.folders && !companion && !elsewhere && <AddFolder inProject={access.inProject} onAdd={addFolder} />}>
           {cwd ? <Row title={path(cwd)} mono detail="Its own folder" data-access-folder={cwd} /> : <Quiet>The folder for this session is unknown.</Quiet>}
           {companion ? (
             <Row
@@ -241,7 +331,23 @@ export function AccessPanel({ sessionId, cwd, items, working, permissions, agent
               }
             />
           ) : (
-            access?.folders?.map((folder) => <Row key={folder.path} title={path(folderText(folder))} mono={folder.path !== ANY_FOLDER} detail={folderDetail(folder)} data-access-folder={folder.path} />)
+            access?.folders?.map((folder) => {
+              const { added } = folder;
+              return (
+                <Row
+                  key={folder.path}
+                  title={path(folderText(folder))}
+                  mono={folder.path !== ANY_FOLDER}
+                  detail={folderDetail(folder)}
+                  action={
+                    added &&
+                    client &&
+                    cwd && <TakeBack label="Remove" busyLabel="Removing…" name={path(folderText(folder))} scope={added === 'project' ? 'for every session in this project' : undefined} run={() => client.call('session.access.removeFolder', { sessionId, cwd, path: folder.path, scope: added })} />
+                  }
+                  data-access-folder={folder.path}
+                />
+              );
+            })
           )}
           {access && access.folders === null && <Quiet>{`${agent} keeps its own list of other folders. Seshboard can't read it.`}</Quiet>}
         </Section>
@@ -292,6 +398,11 @@ export function AccessPanel({ sessionId, cwd, items, working, permissions, agent
             servers.map((server) => <Row key={server.name} title={server.name} detail={server.status === 'pending' ? 'Connecting…' : `${server.tools.length} ${server.tools.length === 1 ? 'tool' : 'tools'}`} data-access-server={server.name} />)
           )}
         </Section>
+        {access && (
+          <Section title="Permission rules" count={rules?.reduce((sum, group) => sum + group.rows.length, 0) || null} hook="rules">
+            {rules ? <Rules groups={rules} /> : <Quiet>{`${agent} keeps its own rules. Seshboard can't read them.`}</Quiet>}
+          </Section>
+        )}
         {links.length > 0 && (
           <Section title="Linked sessions" hook="links">
             {links.map(({ link, otherId, otherTitle }) => (

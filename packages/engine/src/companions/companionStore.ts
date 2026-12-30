@@ -48,10 +48,12 @@ export interface StoredCompanion {
   railPin: number | null;
   /** How its chat looks, and the canvas beside it (`companionChat.ts`). */
   chat: CompanionChat;
+  /** Had a duty on when duties began to run On demand (v132), and wasn't told about it yet. */
+  dutiesUntold: boolean;
 }
 
 /** What a companion's fields are when stored: how it looks may be left to the store (the first body and colour free). */
-export type CompanionFields = Omit<StoredCompanion, 'id' | 'instructionsAt' | 'sessionId' | 'createdAt' | 'paused' | 'railPin' | 'work' | 'oldLook' | 'workStored' | 'look' | 'lookSince' | 'lastLookAt' | 'lookSkipAt' | 'lookSkipReason' | 'appearance' | 'body' | 'color' | 'voice' | 'persona' | 'personaId' | 'reach' | 'folders' | 'chat'> & {
+export type CompanionFields = Omit<StoredCompanion, 'id' | 'instructionsAt' | 'sessionId' | 'createdAt' | 'paused' | 'railPin' | 'work' | 'oldLook' | 'workStored' | 'look' | 'lookSince' | 'lastLookAt' | 'lookSkipAt' | 'lookSkipReason' | 'appearance' | 'body' | 'color' | 'voice' | 'persona' | 'personaId' | 'reach' | 'folders' | 'chat' | 'dutiesUntold'> & {
   persona?: string;
   /** Left out: as it is (none for a new one). */
   personaId?: string | null;
@@ -189,7 +191,7 @@ export class CompanionStore {
   ) {
     this.newsIn = companionNewsOf(db);
     this.statements = {
-      companions: db.prepare('SELECT id, name, profile_id AS profileId, model, effort, instructions, instructions_at AS instructionsAt, session_id AS sessionId, paused, look_json AS lookJson, work_json AS workJson, look_since AS lookSince, last_look_at AS lastLookAt, look_skip_at AS lookSkipAt, look_skip_reason AS lookSkipReason, created_at AS createdAt, appearance, body, color, voice, persona, persona_id AS personaId, reach, folders_json AS foldersJson, rail_pin AS railPin, chat_json AS chatJson, no_projects AS noProjects FROM companions ORDER BY created_at, rowid'),
+      companions: db.prepare('SELECT id, name, profile_id AS profileId, model, effort, instructions, instructions_at AS instructionsAt, session_id AS sessionId, paused, look_json AS lookJson, work_json AS workJson, look_since AS lookSince, last_look_at AS lastLookAt, look_skip_at AS lookSkipAt, look_skip_reason AS lookSkipReason, created_at AS createdAt, appearance, body, color, voice, persona, persona_id AS personaId, reach, folders_json AS foldersJson, rail_pin AS railPin, chat_json AS chatJson, no_projects AS noProjects, duties_untold AS dutiesUntold FROM companions ORDER BY created_at, rowid'),
       clearRailPins: db.prepare('UPDATE companions SET rail_pin = NULL WHERE rail_pin IS NOT NULL'),
       setChat: db.prepare('UPDATE companions SET chat_json = ? WHERE id = ?'),
       setNoProjects: db.prepare('UPDATE companions SET no_projects = ? WHERE id = ?'),
@@ -210,6 +212,7 @@ export class CompanionStore {
       setSession: db.prepare('UPDATE companions SET session_id = ? WHERE id = ?'),
       setPaused: db.prepare('UPDATE companions SET paused = ? WHERE id = ?'),
       setWork: db.prepare('UPDATE companions SET work_json = ? WHERE id = ?'),
+      dutiesTold: db.prepare('UPDATE companions SET duties_untold = 0 WHERE id = ?'),
       setWorkSince: db.prepare('UPDATE companions SET work_json = ?, look_since = ?, look_skip_at = NULL, look_skip_reason = NULL WHERE id = ?'),
       looked: db.prepare('UPDATE companions SET last_look_at = ?, look_skip_at = NULL, look_skip_reason = NULL WHERE id = ?'),
       lookSkipped: db.prepare('UPDATE companions SET look_skip_at = ?, look_skip_reason = ? WHERE id = ?'),
@@ -283,7 +286,7 @@ export class CompanionStore {
   private read() {
     if (this.cache) return this.cache;
     const projects = this.statements.projects.all() as unknown as Array<{ companionId: string; projectRoot: string }>;
-    type Row = Omit<StoredCompanion, 'projects' | 'paused' | 'work' | 'oldLook' | 'workStored' | 'look' | 'appearance' | 'body' | 'color' | 'voice' | 'reach' | 'folders' | 'chat'> & { chatJson: string | null; noProjects: number; paused: number; lookJson: string | null; workJson: string | null; appearance: string; body: string | null; color: string | null; voice: string; persona: string | null; reach: string | null; foldersJson: string | null };
+    type Row = Omit<StoredCompanion, 'projects' | 'paused' | 'work' | 'oldLook' | 'workStored' | 'look' | 'appearance' | 'body' | 'color' | 'voice' | 'reach' | 'folders' | 'chat' | 'dutiesUntold'> & { dutiesUntold: number; chatJson: string | null; noProjects: number; paused: number; lookJson: string | null; workJson: string | null; appearance: string; body: string | null; color: string | null; voice: string; persona: string | null; reach: string | null; foldersJson: string | null };
     const rows = this.statements.companions.all() as unknown as Row[];
     // One stored before faces (or with a body or colour this version doesn't know) gets the first free ones, in the
     // order they were made, and keeps them.
@@ -315,7 +318,7 @@ export class CompanionStore {
       }
       // Until it is saved, how it works comes from its background look (`workFromLook`).
       const work = stored ?? workFromLook(oldLook).work;
-      return { ...c, paused: c.paused === 1, work, oldLook, workStored: stored !== null, look: briefSchedule(work), projects: own.length ? own : noProjects ? [] : null, chat: readChat(chatJson), appearance: isCompanionAppearance(appearance) ? appearance : 'face', body: body as CompanionBody, color: color as CompanionColor, voice: isCompanionVoice(voice) ? voice : 'calm', persona: persona ?? '', reach: isCompanionReach(reach) ? reach : 'projects', folders: readFolders(foldersJson) };
+      return { ...c, paused: c.paused === 1, dutiesUntold: c.dutiesUntold === 1, work, oldLook, workStored: stored !== null, look: briefSchedule(work), projects: own.length ? own : noProjects ? [] : null, chat: readChat(chatJson), appearance: isCompanionAppearance(appearance) ? appearance : 'face', body: body as CompanionBody, color: color as CompanionColor, voice: isCompanionVoice(voice) ? voice : 'calm', persona: persona ?? '', reach: isCompanionReach(reach) ? reach : 'projects', folders: readFolders(foldersJson) };
     });
     const rules = (this.statements.rules.all() as unknown as Array<Omit<CompanionRule, 'projectRoot' | 'tool' | 'choice'> & { projectRoot: string; tool: string; choice: string }>)
       .filter((r) => isRuleTool(r.tool) && (r.choice === 'ask' || r.choice === 'allow' || r.choice === 'block'))
@@ -467,6 +470,12 @@ export class CompanionStore {
   /** Saves a duty: a new one, or the changes to one (its runs and pause with it). */
   putDuty(companionId: string, duty: CompanionDuty, createdAt = this.now()): void {
     this.statements.putDuty.run(duty.id, companionId, duty.name, duty.sentence, JSON.stringify(duty.when), JSON.stringify(duty.sources), duty.outcome, duty.on ? 1 : 0, JSON.stringify(duty.runs), duty.paused ? JSON.stringify(duty.paused) : null, duty.skip ? JSON.stringify(duty.skip) : null, duty.since ?? null, createdAt);
+  }
+
+  /** The upgrade's notice about its duties is done with (`Companions.tellDutiesRun`). */
+  dutiesTold(id: string): void {
+    this.statements.dutiesTold.run(id);
+    this.cache = null;
   }
 
   removeDuty(id: string): void {

@@ -59,6 +59,10 @@ import {
   type RunToolCall,
   dutyChanges,
   findDuplicate,
+  ownTime,
+  waitsForBrief,
+  WAITS_FOR_BRIEF,
+  whenLine,
   heuristicProposal,
   parseDutyProposal,
   proposalPrompt,
@@ -1824,7 +1828,17 @@ export class Companions {
   /** Its duties as the windows show them: with their next run and status line. */
   dutyViews(companion: StoredCompanion): DutyView[] {
     const now = this.deps.store.clock();
-    return this.deps.store.dutiesOf(companion.id).map(({ createdAt, ...d }) => ({ ...d, nextAt: companion.work.mode === 'on-demand' ? null : nextDutyRun(d, createdAt), status: dutyStatusLine(d, (at) => whenWords(at, now), tokenWords) }));
+    return this.deps.store.dutiesOf(companion.id).map(({ createdAt, ...d }) => ({ ...d, nextAt: nextDutyRun(d, createdAt), status: this.dutyStatus(companion, d, now) }));
+  }
+
+  /** Its status line: why it can't run where nothing will change that by itself (no brief On demand, an agent without runs of its own), else its last run. */
+  private dutyStatus(companion: StoredCompanion, duty: CompanionDuty, now: number): string {
+    if (duty.on && !duty.paused) {
+      const agent = this.agent(companion.profileId);
+      if (!agent.look) return `Can’t run with ${agent.name} yet`;
+      if (waitsForBrief(duty, companion.work.mode)) return WAITS_FOR_BRIEF;
+    }
+    return dutyStatusLine(duty, (at) => whenWords(at, now), tokenWords);
   }
 
   /** A duty as given (by Save, or the companion's proposal), checked: its sources must be ones it has. */
@@ -1977,10 +1991,11 @@ export class Companions {
 
   /**
    * A minute's check of its duties on their own schedule (at a time, every few hours): each due one runs, unless a hold
-   * is on; a held one at a time is skipped to its next time, one every few hours waits. None On demand.
+   * is on; a held one at a time is skipped to its next time, one every few hours waits. In every mode: a duty's own switch decides.
    */
   private tickDuties(companion: StoredCompanion, now: number): void {
-    if (companion.work.mode === 'on-demand' || this.isWorking(companion.id)) return;
+    this.tellDutiesRun(companion);
+    if (this.isWorking(companion.id)) return;
     for (const duty of this.deps.store.dutiesOf(companion.id)) {
       const due = nextDutyRun(duty, duty.createdAt);
       if (due === null || due > now) continue;
@@ -2000,9 +2015,45 @@ export class Companions {
     }
   }
 
+  /**
+   * Once, after the upgrade that lets duties run On demand: a companion that works On demand has duties that are on and
+   * never ran, so a card says they run from now on, with a button to switch them off. They count from now: a time that
+   * passed while they did nothing isn't made up. One that can't run any yet (paused, no chat, its agent) hears it once
+   * it can. True when it just told you.
+   */
+  private tellDutiesRun(companion: StoredCompanion): boolean {
+    if (!companion.dutiesUntold) return false;
+    let told = false;
+    if (companion.work.mode === 'on-demand') {
+      if (companion.paused || !companion.sessionId || !this.agent(companion.profileId).look) return false;
+      // One in the brief still waits, and says so in Settings.
+      const duties = this.deps.store.dutiesOf(companion.id).filter((d) => d.on && d.when.kind !== 'brief');
+      const now = this.deps.store.clock();
+      for (const duty of duties) this.deps.store.putDuty(companion.id, { ...duty, since: now }, duty.createdAt);
+      if (duties.length) {
+        const one = duties.length === 1;
+        const acting = duties.filter((d) => d.outcome === 'act').length;
+        const named = duties.slice(0, 5).map((d) => `“${d.name}” (${whenLine(d.when)}${d.outcome === 'act' ? ', Do it' : ''})`).join(', ');
+        this.addCard(companion, {
+          kind: 'notice',
+          icon: 'duty',
+          title: one ? 'Its duty now runs On demand too.' : `Its ${duties.length} duties now run On demand too.`,
+          line: `${named}${duties.length > 5 ? ` and ${duties.length - 5} more` : ''}. ${one ? 'It is' : 'They are'} switched on, so from now on ${one ? 'it runs' : 'they run'} without you and ${one ? 'uses' : 'use'} tokens.${acting ? ` ${one ? 'It is' : acting === 1 ? 'One is' : `${acting} are`} on Do it, so ${acting === 1 ? 'it acts' : 'they act'} without asking you first.` : ''}`,
+          actions: [{ kind: 'later', label: one ? 'Keep it on' : 'Keep them on' }, { kind: 'duty-off', label: one ? 'Switch it off' : 'Switch them off', arg: duties.map((d) => d.id).join(',') }],
+          ref: 'duties-on-demand',
+        });
+        told = true;
+      }
+    }
+    this.deps.store.dutiesTold(companion.id);
+    this.deps.changed();
+    return told;
+  }
+
   /** Something happened that event duties wait for: each of its duties on that event runs, unless a hold is on. */
   private dutyEvent(companion: StoredCompanion, event: DutyEvent): void {
-    if (companion.work.mode === 'on-demand' || this.isWorking(companion.id)) return;
+    // The event that brought the notice runs nothing: you read it first.
+    if (this.tellDutiesRun(companion) || this.isWorking(companion.id)) return;
     const duty = this.deps.store.dutiesOf(companion.id).find((d) => d.on && !d.paused && d.when.kind === 'event' && d.when.event === event);
     if (!duty || this.workHoldOf(companion, 'duty')) return;
     void this.runDuty(companion.id, duty, 'run').catch((error: Error) => this.deps.log('warn', `Companion ${companion.name}: “${duty.name}” failed: ${error.message}`));
@@ -2032,9 +2083,21 @@ export class Companions {
       if (answer?.answer) proposal = parseDutyProposal(answer.answer, text, sources);
     }
     proposal ??= heuristicProposal(text, sources.filter((s) => s.on));
-    proposal = await this.reposToAdd(companion, proposal);
-    const duplicate = findDuplicate(proposal, this.deps.store.dutiesOf(id));
+    proposal = this.runnable(companion, await this.reposToAdd(companion, proposal));
+    const duplicate = this.duplicateOf(companion, proposal);
     return { proposal, duplicate: duplicate ? { id: duplicate.id, name: duplicate.name } : null };
+  }
+
+  /** A proposal that runs once it is saved: On demand has no brief, so one in the brief gets the brief's time as its own. */
+  private runnable(companion: StoredCompanion, proposal: DutyProposal): DutyProposal {
+    if (companion.work.mode !== 'on-demand' || proposal.when.kind !== 'brief') return proposal;
+    return { ...proposal, when: ownTime(proposal.when, companion.work.brief), reasons: { ...proposal.reasons, when: 'a time of its own, as there is no brief On demand' } };
+  }
+
+  /** A duty like the proposal that is there already; On demand one in the brief compares by the time it would get. */
+  private duplicateOf(companion: StoredCompanion, proposal: DutyProposal) {
+    const duties = this.deps.store.dutiesOf(companion.id);
+    return findDuplicate(proposal, companion.work.mode === 'on-demand' ? duties.map((d) => ({ ...d, when: ownTime(d.when, companion.work.brief) })) : duties);
   }
 
   /** propose_duty: a "Save as duty?" card, or "You already have …" when one like it is there. Saves nothing. */
@@ -2042,8 +2105,8 @@ export class Companions {
     const sentence = cardText(args.sentence, MAX_DUTY_SENTENCE);
     if (!sentence) return fail('propose_duty needs the sentence.');
     const sources = this.proposalSources(companion.id);
-    const proposal = await this.reposToAdd(companion, parseDutyProposal(JSON.stringify({ name: args.name, when: args.when, sources: args.sources, outcome: args.outcome }), sentence, sources) ?? heuristicProposal(sentence, sources.filter((s) => s.on)));
-    const duplicate = findDuplicate(proposal, this.deps.store.dutiesOf(companion.id));
+    const proposal = this.runnable(companion, await this.reposToAdd(companion, parseDutyProposal(JSON.stringify({ name: args.name, when: args.when, sources: args.sources, outcome: args.outcome }), sentence, sources) ?? heuristicProposal(sentence, sources.filter((s) => s.on))));
+    const duplicate = this.duplicateOf(companion, proposal);
     const nameOf = (sid: string) => sources.find((s) => s.id === sid)?.name ?? 'a source';
     if (duplicate) {
       this.addCard(companion, { kind: 'proposal', icon: 'duty', title: `You already have “${duplicate.name}”.`, line: 'Same source and time. Update it, or keep both?', footer: proposalSummary(proposal, nameOf, companion.work.brief), actions: [{ kind: 'update', label: 'Update it', arg: JSON.stringify({ dutyId: duplicate.id, proposal }) }, { kind: 'both', label: 'Save a new one', arg: JSON.stringify(proposal) }], ref: `duty:${duplicate.id}` });
@@ -2066,7 +2129,7 @@ export class Companions {
     if (args.when !== undefined) {
       const when = readDutyWhen(args.when);
       if (!when) return fail('That when is not one a duty takes.');
-      patch.when = when;
+      patch.when = companion.work.mode === 'on-demand' ? ownTime(when, companion.work.brief) : when;
     }
     if (Array.isArray(args.sources)) patch.sources = args.sources.flatMap((n) => (typeof n === 'string' ? sources.filter((s) => s.on && s.name.toLowerCase() === n.trim().toLowerCase()).map((s) => s.id) : []));
     if (args.outcome === 'tell' || args.outcome === 'draft' || args.outcome === 'act') patch.outcome = args.outcome;
@@ -2122,7 +2185,8 @@ export class Companions {
         return done();
       }
       case 'duty-off':
-        if (button?.arg) this.setDutyOn(id, button.arg, false);
+        // One duty, or several from the upgrade's notice; one deleted since is off already.
+        for (const dutyId of button?.arg?.split(',') ?? []) if (this.deps.store.dutiesOf(id).some((d) => d.id === dutyId)) this.setDutyOn(id, dutyId, false);
         return done();
       case 'undo':
         done('undone');

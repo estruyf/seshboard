@@ -244,6 +244,19 @@ describe('cache database', () => {
     cache.close();
   });
 
+  it('marks only companions with a duty on, to tell them once that duties run On demand (v132)', () => {
+    const path = join(tempDir(), 'cache.sqlite');
+    const old = cacheAt(path, 131);
+    for (const id of ['on', 'off', 'none']) old.prepare('INSERT INTO companions (id, name, instructions, created_at) VALUES (?, ?, ?, ?)').run(id, id, '', 1);
+    const duty = old.prepare("INSERT INTO companion_duties (id, companion_id, name, sentence, when_json, outcome, on_, created_at) VALUES (?, ?, 'x', 'x', '{\"kind\":\"every\",\"hours\":2}', 'tell', ?, 1)");
+    duty.run('d1', 'on', 1);
+    duty.run('d2', 'off', 0);
+    old.close();
+    const cache = openCacheDatabase(path);
+    expect(Object.fromEntries(new CompanionStore(cache.db).list().map((c) => [c.id, c.dutiesUntold]))).toEqual({ on: true, off: false, none: false });
+    cache.close();
+  });
+
   it('moves companions whose limits are all still the old defaults to no limits, and keeps limits you changed (v112)', () => {
     const path = join(tempDir(), 'cache.sqlite');
     const old = cacheAt(path, 111);
