@@ -17,7 +17,7 @@ import { usePaletteBus } from '../../state/paletteBus.ts';
 import { useProfiles } from '../../state/profilesStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
-import { newDraftKey } from '../../state/drafts.ts';
+import { newDraftKey, ownDraft } from '../../state/drafts.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
 import { AttachmentThumbs, DropOverlay } from '../composer/Attachments.tsx';
 import { pasteTooLongReason, tooLongReason } from '../composer/contextItems.ts';
@@ -46,7 +46,11 @@ import { PaletteFooter } from './PaletteFooter.tsx';
  * Prompts written (and images attached) here and not started are New session drafts of their project, shared with
  * the New session view: Esc keeps them for the next time the step (or New session) opens there.
  */
-const savedDraft = (root: string) => useDrafts.getState().drafts[newDraftKey(root)];
+// Your own text, not an earlier message New session's box holds (↑).
+const savedDraft = (root: string) => {
+  const draft = useDrafts.getState().drafts[newDraftKey(root)];
+  return draft && (ownDraft(draft) ?? undefined);
+};
 const forget = (root: string) => useDrafts.getState().removeDraft(newDraftKey(root));
 
 /**
@@ -180,7 +184,7 @@ export function PromptStep({ root, from, worktree, chip, onBack, onChangeProject
   // Pasting or dropping images and files works as in the message box.
   const { attachments, setAttachments, onPaste, drop } = useAttachments({ initial: saved?.attachments, rootRef: zoneRef, textareaRef: textRef, cwd: root, disabledReason: folderBlocked, setText, onNotice: setNotice });
   useEffect(() => {
-    useDrafts.getState().setDraft(newDraftKey(root), { text, attachments });
+    useDrafts.getState().setOwnDraft(newDraftKey(root), { text, attachments });
   }, [root, text, attachments]);
   // The prompt moved here from the project it was first written for.
   useEffect(() => {
@@ -251,7 +255,7 @@ export function PromptStep({ root, from, worktree, chip, onBack, onChangeProject
           addProject: options.addAsProject && !isProject && inspection?.exists !== false,
           saveForLater: () => addToQueue(laterDraft(prompt)),
           autoEnabled: autoModel.enabled,
-          provider: runWith ? { model: provider.model || null, effort: provider.effort || null, permissionMode: provider.permissionMode } : null,
+          provider: provider.start,
         },
         {
           createSession: (params) => client.call('session.create', params),

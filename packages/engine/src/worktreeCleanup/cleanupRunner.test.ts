@@ -115,7 +115,7 @@ beforeEach(async () => {
   await run(repo, 'push', '-q', '-u', 'origin', 'main');
   await run(repo, 'remote', 'set-head', 'origin', 'main');
   cache = openCacheDatabase(join(dir, 'data', 'cache.sqlite'));
-}, 30_000);
+});
 
 afterEach(() => {
   try {

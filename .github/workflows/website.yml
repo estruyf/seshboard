@@ -1,10 +1,10 @@
-# Builds the website (website/, Astro + Starlight) and publishes it to GitHub Pages at
-# https://seshboard.app/, with the remote app (apps/remote) at /remote/. Pull requests that touch the site, the UI (the shortcuts page is
-# built from its registry) or the changelog only build it, so a broken link or a missing screenshot fails there.
+# Checks that the website (website/, Astro + Starlight) builds, with the remote app (apps/remote) at /remote/. It
+# publishes nothing: Cloudflare Pages builds and serves https://seshboard.app/ itself (docs/releasing.md, Where the
+# website is hosted). It runs on pull requests that touch the site, the UI (the shortcuts page is built from its
+# registry) or the changelog, and on main, so a broken link, a missing screenshot or a page search engines can't index
+# fails here.
 # A pull request opened by a maintainer (the logins in the build job's `if`) skips the build, to save runners: run
-# `npm run website:build` locally instead, as before every release. The next build is the push to main, which deploys.
-# It doesn't run when a release is published: that run is on the tag, which the github-pages environment doesn't allow
-# to deploy (only main), and the Release commit's push to main has already deployed the new changelog.
+# `npm run website:build` locally instead, as before every release.
 name: Website
 
 on:
@@ -31,9 +31,9 @@ on:
 permissions:
   contents: read
 
-# One deploy at a time; a newer push replaces a deploy that hasn't started.
+# One build per branch or pull request; a newer push replaces one that hasn't started.
 concurrency:
-  group: website-${{ github.event_name == 'pull_request' && github.ref || 'pages' }}
+  group: website-${{ github.ref }}
   cancel-in-progress: false
 
 jobs:
@@ -55,26 +55,6 @@ jobs:
         env:
           ELECTRON_SKIP_BINARY_DOWNLOAD: "1"
 
-      # Fails on a broken internal link (starlight-links-validator) or a missing screenshot.
+      # Fails on a broken internal link (starlight-links-validator) or a missing screenshot, and on a page search engines would get wrong.
       - name: Build
         run: npm run website:build
-
-      - name: Upload
-        if: github.event_name != 'pull_request'
-        uses: actions/upload-pages-artifact@v3
-        with:
-          path: website/dist
-
-  deploy:
-    if: github.event_name != 'pull_request'
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      pages: write
-      id-token: write
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
-    steps:
-      - id: deployment
-        uses: actions/deploy-pages@v4

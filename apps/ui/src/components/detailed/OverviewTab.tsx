@@ -51,7 +51,7 @@ export function OverviewTab({ hidden, canvas }: { hidden: boolean; canvas: Canva
   const done = jobs.filter((job) => job.state === 'done' && job.at >= today).sort((a, b) => b.at - a.at);
   const choicesOf = (id: string) => [...chat.model.asked.values()].flat().find((one) => one.open?.id === id)?.choices ?? [];
   return (
-    <div className="@container min-h-0 flex-1 overflow-y-auto px-6 py-4 @max-[560px]:px-3" data-overview>
+    <div className="@container min-h-0 flex-1 overflow-y-auto px-6 py-4 @max-[560px]:px-3" {...chat.links} data-overview>
       <div className="mx-auto grid max-w-5xl grid-cols-[minmax(0,1fr)] content-start gap-3 @min-[600px]:grid-cols-2">
         <Card title="Waiting on you" count={chat.waiting.call.length} wide name="waiting">
           {chat.waiting.call.length ? (
@@ -91,7 +91,7 @@ export function OverviewTab({ hidden, canvas }: { hidden: boolean; canvas: Canva
             <ul className="grid min-w-0">
               {prs.map(({ job, pr }) => (
                 <li key={`${job.id}:${pr.number}`} className="flex h-8 min-w-0 items-center gap-2 border-l-2 border-[var(--lane)] pl-2.5" style={laneVars(job.lane)} data-lane={job.lane} data-overview-pr={pr.number}>
-                  <button type="button" onClick={() => openWebLink(pr.url, job.id)} className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-ui hover:underline" data-tooltip="Open on GitHub">
+                  <button type="button" onClick={() => openWebLink(pr.url, chat.chat)} className="flex min-w-0 flex-1 items-center gap-1.5 text-left text-ui hover:underline" data-tooltip="Open on GitHub">
                     <GitPullRequest size={13} aria-hidden className="shrink-0 text-muted" />
                     <span className="shrink-0 font-medium tabular-nums">#{pr.number}</span>
                     <span className="truncate">{job.title}</span>

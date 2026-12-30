@@ -5,6 +5,7 @@ import { useDrafts } from './draftsStore.ts';
 
 const image = { mediaType: 'image/png', data: 'AAAA', name: 'shot.png' } as unknown as ImageAttachment;
 const store = () => useDrafts.getState();
+const file = (path: string) => ({ kind: 'file' as const, path, directory: false });
 const type = (key: string, text: string, attachments: ImageAttachment[] = []) => store().setDraft(key, { text, attachments });
 
 beforeEach(() => {
@@ -109,8 +110,6 @@ describe('restart', () => {
 });
 
 describe('context chips', () => {
-  const file = (path: string) => ({ kind: 'file' as const, path, directory: false });
-
   it('keeps chips in a draft of their own, and through typing', () => {
     store().addContext('s-1', [file('/repo/a.ts'), file('/repo/a.ts')]);
     expect(store().drafts['s-1']!.context).toHaveLength(1);
@@ -119,6 +118,37 @@ describe('context chips', () => {
     type('s-1', '');
     // Still something to send: the chip.
     expect(store().drafts['s-1']!.context).toHaveLength(1);
+  });
+
+  it('forgets what was behind an earlier message once that is sent', () => {
+    store().setDraft('s-1', { text: 'an earlier message', attachments: [], behind: { text: 'mine', context: [] } });
+    const sent = store().drafts['s-1']!;
+    store().addContext('s-1', [file('/repo/added.ts')]);
+    store().draftSent('s-1', sent);
+    expect(store().drafts['s-1']).toMatchObject({ text: '', context: [file('/repo/added.ts')] });
+    expect(store().drafts['s-1']!.behind).toBeUndefined();
+  });
+
+  it('brings your own text back when the box is left on an earlier message', () => {
+    store().setDraft('s-1', { text: 'an earlier message', attachments: [], behind: { text: 'mine', context: [file('/repo/a.ts')] } });
+    store().leaveHistory('s-1');
+    expect(store().drafts['s-1']).toMatchObject({ text: 'mine', context: [file('/repo/a.ts')] });
+    expect(store().drafts['s-1']!.behind).toBeUndefined();
+    // Left alone from here on, it counts as unsent.
+    expect(store().drafts['s-1']!.counted).toBe(false);
+    vi.advanceTimersByTime(DRAFT_SETTLE_MS);
+    expect(store().drafts['s-1']!.counted).toBe(true);
+    store().setDraft('s-1', { text: 'an earlier message', attachments: [], behind: { text: '', context: [] } });
+    store().removeContext('s-1', store().drafts['s-1']!.context!.map((chip) => chip.id));
+    store().leaveHistory('s-1');
+    expect(store().drafts['s-1']).toBeUndefined();
+  });
+
+  it('keeps what is written from outside the box over an earlier message in it', () => {
+    store().setDraft('s-1', { text: 'an earlier message', attachments: [], behind: { text: 'mine', context: [file('/repo/a.ts')] } });
+    store().setOwnDraft('s-1', { text: "the palette's", attachments: [] });
+    store().leaveHistory('s-1');
+    expect(store().drafts['s-1']).toMatchObject({ text: "the palette's", context: [file('/repo/a.ts')] });
   });
 
   it('forgets a draft once its last chip goes and nothing is typed', () => {
@@ -195,6 +225,21 @@ describe('drafts from another window', () => {
     expect(store().drafts['s-1']).toBeUndefined();
     expect(store().drafts['s-2']!.text).toBe('stays');
     expect(store().drafts['s-3']).toBe(there);
+  });
+
+  it('keeps an earlier message in the box, and takes a chip added there', () => {
+    const paste = { kind: 'text' as const, source: 'paste' as const, label: 'Pasted text', text: 'a log' };
+    const behind = { text: 'see @Pasted text', context: [paste] };
+    const tray = { ...file('/repo/a.ts'), id: 'c1' };
+    const added = { ...file('/repo/b.ts'), id: 'c2' };
+    store().setDraft('s-1', { text: 'an earlier message', attachments: [], behind });
+    store().addContext('s-1', [file('/repo/a.ts')]);
+    const relayed = { text: behind.text, attachments: [], updatedAt: 1, counted: true, lostImages: 0, context: [tray, { ...paste, id: 'c3' }, added] };
+    store().applyRelayed({ 's-1': relayed });
+    expect(store().drafts['s-1']).toMatchObject({ text: 'an earlier message', behind });
+    expect(store().drafts['s-1']!.context).toEqual([tray, added]);
+    store().leaveHistory('s-1');
+    expect(store().drafts['s-1']).toMatchObject({ text: behind.text, context: [file('/repo/a.ts'), file('/repo/b.ts'), paste] });
   });
 
   it("leaves settling to the window it was typed in", () => {

@@ -15,7 +15,8 @@ describe('AgentPages', () => {
   afterEach(() => void vi.useRealTimers());
 
   it('runs a page at full speed from the agent’s call until a while after its last one', () => {
-    const pages = new AgentPages(1_000);
+    const slept: number[] = [];
+    const pages = new AgentPages(1_000, ({ id }) => slept.push(id));
     const { page, set } = fakePage();
     pages.keepAwake(page);
     expect(set).toEqual([false]);
@@ -24,9 +25,11 @@ describe('AgentPages', () => {
     vi.advanceTimersByTime(900);
     // The second call counts from itself, and sets nothing twice.
     expect(set).toEqual([false]);
+    expect(slept).toEqual([]);
     expect(pages.awake).toEqual([1]);
     vi.advanceTimersByTime(100);
     expect(set).toEqual([false, true]);
+    expect(slept).toEqual([1]);
     expect(pages.awake).toEqual([]);
     pages.keepAwake(page);
     expect(set).toEqual([false, true, false]);

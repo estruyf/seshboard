@@ -20,7 +20,7 @@ export interface PageGroup {
 /** The pages built in src/pages, which aren't in the content collection. */
 const GENERATED: Record<string, Omit<PageCard, 'href' | 'isNew'>> = {
   'keyboard-shortcuts': { slug: 'keyboard-shortcuts', title: 'Keyboard shortcuts', description: 'Every keyboard shortcut in Seshboard, grouped by where it works.' },
-  changelog: { slug: 'changelog', title: 'Changelog', description: 'What changed in each Seshboard release.' },
+  changelog: { slug: 'changelog', title: 'Changelog', description: 'What is new, changed and fixed in each Seshboard release, newest first.' },
 };
 
 const base = import.meta.env.BASE_URL.replace(/\/$/, '');

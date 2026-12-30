@@ -1,4 +1,5 @@
 import type { ImageAttachment, QueuedMessage, SessionHostInfo } from '@seshboard/protocol/client';
+import { trimTextEnd } from './tags.ts';
 
 /** The first line that has something on it, cut to `max` characters. A long message shows in full in its tooltip. */
 export function firstLine(text: string, max = 160): string {
@@ -44,7 +45,7 @@ export interface BoxContent {
 export function mergeIntoBox(current: BoxContent, taken: BoxContent): BoxContent {
   const typed = current.text.trim() !== '';
   return {
-    text: typed ? (taken.text.trim() ? `${current.text.replace(/\s+$/, '')}\n\n${taken.text}` : current.text) : taken.text,
+    text: typed ? (taken.text.trim() ? `${trimTextEnd(current.text)}\n\n${taken.text}` : current.text) : taken.text,
     attachments: [...current.attachments, ...taken.attachments],
   };
 }

@@ -160,6 +160,7 @@ const PROTOCOL_FILES_MAIN_REACHES = [
   'profileConstants.ts',
   'profileRef.ts',
   'projectConstants.ts',
+  'providerChips.ts',
   'promptConstants.ts',
   'providerConstants.ts',
   'pullRequestConstants.ts',

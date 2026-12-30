@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { CommentTarget, DiffComment } from '../components/changes/diffComments.ts';
+import { editDraftField, usePanelDrafts } from './panelDraftsStore.ts';
 
 /**
  * Review comments on lines in Changes, by session. They live here rather than in the diff, which reloads after every
@@ -30,12 +31,22 @@ export const useDiffComments = create<DiffCommentsState>()((set) => {
       else delete comments[sessionId];
       return { comments };
     });
+  // A comment that goes takes the change you were typing to it along.
+  const letGo = (sessionId: string, gone: (c: DiffComment) => boolean) => {
+    for (const c of useDiffComments.getState().comments[sessionId] ?? NONE) if (gone(c)) usePanelDrafts.getState().drop(sessionId, editDraftField(c.id));
+  };
   return {
     comments: {},
     add: (sessionId, root, path, target, body, folder) => update(sessionId, (list) => [...list, { id: `comment-${(nextId++).toString(36)}`, root, path, ...(folder ? { folder } : {}), ...target, body }]),
     edit: (sessionId, id, body) => update(sessionId, (list) => list.map((c) => (c.id === id ? { ...c, body } : c))),
-    remove: (sessionId, id) => update(sessionId, (list) => list.filter((c) => c.id !== id)),
-    clear: (sessionId) => update(sessionId, () => NONE),
+    remove: (sessionId, id) => {
+      letGo(sessionId, (c) => c.id === id);
+      update(sessionId, (list) => list.filter((c) => c.id !== id));
+    },
+    clear: (sessionId) => {
+      letGo(sessionId, () => true);
+      update(sessionId, () => NONE);
+    },
     move: (sessionId, moves) =>
       update(sessionId, (list) =>
         list.map((c) => {

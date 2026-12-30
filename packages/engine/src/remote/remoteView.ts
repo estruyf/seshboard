@@ -543,6 +543,8 @@ export const remotePrompt = (p: PermissionRequest): RemotePrompt => {
     ...(p.approval?.choices?.length ? { choices: p.approval.choices } : {}),
     ...(p.approval ? { approval: remoteApproval(p.approval, p.description) } : {}),
     ...(p.elicitation ? { elicitation: p.elicitation } : {}),
+    ...(p.toolUseId ? { toolUseId: p.toolUseId } : {}),
+    ...(p.agentId ? { subagent: true } : {}),
     createdAt: p.createdAt,
   };
 };

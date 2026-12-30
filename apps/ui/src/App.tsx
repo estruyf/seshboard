@@ -61,10 +61,7 @@ import { WebPreviewHost } from './components/webPreview/WebPreviewHost.tsx';
 import { BrowserView } from './components/browser/BrowserView.tsx';
 import { followDeletedSessions, followView } from './state/browserViewStore.ts';
 import { useBrowserTabsSync } from './state/browserTabsSync.ts';
-import { useBrowserFavoritesSync } from './state/browserFavoritesStore.ts';
-import { useBrowserHistorySync } from './state/browserHistory.ts';
-import { useBrowserBookmarksSync } from './state/browserBookmarksStore.ts';
-import { useBrowserProfilesSync } from './state/browserProfilesStore.ts';
+import { useBrowserPanelSync } from './state/useBrowserPanelSync.ts';
 import { browserOn } from './state/webPreviewStore.ts';
 import { browserKey, mainBrowserScope } from './state/browserKeys.ts';
 import { useReadyReport } from './engine/useReadyReport.ts';
@@ -309,10 +306,7 @@ export function App() {
   useWorktreesSync();
   useNavHistorySync();
   useBrowserTabsSync();
-  useBrowserFavoritesSync();
-  useBrowserHistorySync();
-  useBrowserBookmarksSync();
-  useBrowserProfilesSync();
+  useBrowserPanelSync();
   useEffect(followView, []);
   useEffect(followDeletedSessions, []);
   // Listen for links before telling main the window is ready: main hands over waiting links then.

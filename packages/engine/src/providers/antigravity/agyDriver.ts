@@ -468,6 +468,13 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
       };
       try {
         await applyMode();
+      } catch (error) {
+        // It would run in Antigravity's own mode, which can do more than the one you picked.
+        await connection.request('session/close', { sessionId }).catch(() => {});
+        release();
+        throw startError(error);
+      }
+      try {
         await applyModel(config.model);
         if (config.effort) await applyEffort(config.effort);
       } catch (error) {
@@ -573,8 +580,13 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
           if (closed) throw new Error(CLOSED);
           sessionOptions = obj(resumed).configOptions ?? sessionOptions;
           loaded = true;
-          await applyMode().catch(() => {});
+          const refused = await applyMode().then(() => null, (error: Error) => error);
           if (!loaded && !closed) throw new Error(CRASHED);
+          // No message goes out in another mode than yours: the next one tries again.
+          if (refused && !closed) {
+            loaded = false;
+            throw refused;
+          }
         } catch (error) {
           held();
           holding = null;
@@ -584,7 +596,10 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
       /** The resume under way: a message and a model change at once share it. */
       let resuming: Promise<void> | null = null;
       const ensureLoaded = async () => {
+        if (closed) throw new Error(CLOSED);
         if (!loaded) await (resuming ??= resume().finally(() => (resuming = null)));
+        // Closed while it resumed.
+        if (closed) throw new Error(CLOSED);
       };
 
       /** The end of the last answered prompt: it is said once its unasked tools are judged. */
@@ -655,9 +670,7 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
         // The turn before ends first, with its own checks: they must not stop this one.
         await guard.settled();
         await ending;
-        if (closed) throw new Error(CLOSED);
         await ensureLoaded();
-        if (closed) throw new Error(CLOSED);
         const blocks = acpPrompt(text, attachments, config.cwd);
         const n = live.prompted(blocks);
         events.state('running');
@@ -677,8 +690,14 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
           return sent;
         },
         async setMode(next: PermissionMode) {
+          const before = mode;
           mode = next;
-          if (loaded) await applyMode();
+          if (!loaded) return;
+          await applyMode().catch((error: unknown) => {
+            // Refused: a resume after a crash must not go back to it.
+            if (mode === next) mode = before;
+            throw error;
+          });
         },
         commands: async () => commandList,
         capabilities: async () => agyCapabilities(geminiDir, commandList, loaded),
