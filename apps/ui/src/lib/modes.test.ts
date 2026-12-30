@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { tokenAtCaret } from '../components/composer/tokens.ts';
-import { nextMode, nextProviderMode, randomWorktreeName } from './modes.ts';
+import { nextMode, nextProviderMode, offeredModes, randomWorktreeName } from './modes.ts';
 
 describe('composer tokens', () => {
   it('detects slash commands and @-mentions at the start or after whitespace', () => {
@@ -34,5 +34,18 @@ describe('modes', () => {
 
   it('makes up a short worktree name', () => {
     expect(randomWorktreeName(() => 0.5)).toBe('lucky-leaping-lantern');
+  });
+});
+
+describe('offeredModes', () => {
+  const vibe = [{ value: 'default' as const }, { value: 'acceptEdits' as const }, { value: 'bypassPermissions' as const }];
+
+  it('offers a provider its own modes, not Claude Code’s', () => {
+    expect(offeredModes(vibe, 'default')).toEqual(['default', 'acceptEdits', 'bypassPermissions']);
+  });
+
+  it('offers Claude Code’s without a provider, and always the current one', () => {
+    expect(offeredModes(null, 'bypassPermissions')).toEqual(['default', 'acceptEdits', 'plan', 'auto', 'dontAsk', 'bypassPermissions']);
+    expect(offeredModes([], 'default')).toEqual(['default']);
   });
 });

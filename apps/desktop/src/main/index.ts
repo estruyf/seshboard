@@ -5040,6 +5040,21 @@ async function runAntigravityStep(win: BrowserWindow): Promise<string> {
   }
 }
 
+/** The processes whose command line names `text`, for a smoke step's log. */
+async function processesNaming(text: string): Promise<string> {
+  // `[x]` keeps PowerShell, whose own command line holds the pattern, out of its answer.
+  const [file, args] =
+    process.platform === 'win32'
+      ? ['powershell', ['-NoProfile', '-Command', `Get-CimInstance Win32_Process | Where-Object CommandLine -like '*${text.slice(0, -1)}[${text.slice(-1)}]*' | ForEach-Object { "$($_.ProcessId) $($_.CommandLine)" }`]]
+      : ['ps', ['-A', '-o', 'pid=,command=']];
+  return new Promise((resolve) => {
+    execFile(file as string, args as string[], { maxBuffer: 10_000_000 }, (error, stdout) => {
+      const lines = stdout.split(/\r?\n/).filter((line) => line.includes(text));
+      resolve(error ? error.message : lines.join(' | ') || 'none');
+    });
+  });
+}
+
 /**
  * Mistral Vibe. Settings › Profiles offers Mistral Vibe found on this computer; Add profile on it uses `~/.vibe` and,
  * signed in there already, skips the sign in: Vibe is ready. Its session in the sidebar has Mistral's mark, its tool
@@ -5070,6 +5085,7 @@ async function runVibeStep(win: BrowserWindow): Promise<string> {
   let addedProject: string | null = null;
   const nsv = '[data-new-session-view]';
   const box = `document.querySelector('${nsv} [data-composer]')`;
+  const canvasDir = join(seshboardDir(), 'canvases', 'smoke-vibe');
   try {
     // 1. The offer, and Add profile on its own folder, signed in there already.
     if (!(await openPage('profiles'))) return 'no Profiles page in Settings';
@@ -5166,8 +5182,100 @@ async function runVibeStep(win: BrowserWindow): Promise<string> {
     const said = refused ? '' : String(await js("[...document.querySelectorAll('[role=alert], [role=status], [data-toast]')].map((e) => e.textContent).join(' | ')"));
     await setFieldValue(win, `${nsv} [data-composer]`, '');
     if (!refused) return `Start with the demo's Vibe didn't say it has no Vibe to run sessions (${said || 'nothing said'})`;
-    return `ok: offered, added without a sign in, Vibe is ready; its session has Mistral's mark, its steps, a message box, Ask, Tools, Rename and Open in Vibe's CLI; New session on it with its models (${models.filter(Boolean).join(', ')}), thinking levels and modes, and Start said the demo has no Vibe`;
+
+    let canvasChecked = false;
+    // 4. The message box beside a canvas that runs its sessions on Vibe: Vibe's modes, and ⇧Tab keeps to them.
+    const canvasFixture = process.env.SESHBOARD_SMOKE_CANVAS;
+    if (canvasFixture && existsSync(canvasFixture)) {
+      mkdirSync(canvasDir, { recursive: true });
+      copyFileSync(canvasFixture, join(canvasDir, 'canvas.mjs'));
+      writeFileSync(join(canvasDir, 'settings.json'), JSON.stringify({ projects: 'none', session: { profileId } }));
+      await js("window.dispatchEvent(new Event('focus'))");
+      const item = "document.querySelector('[data-nav-rail] [data-nav=\"canvases\"]')";
+      if (!(await waitInPage(win, `!!${item}`, 5_000))) return 'no Canvases item with a canvas on';
+      await js(`${item}.click()`);
+      const row = "document.querySelector('[data-panel-canvases] [data-canvas-list-row=\"~smoke-vibe\"]')";
+      if (!(await waitInPage(win, `!!${row}`, 5_000))) return 'the canvas is not in the Canvases list';
+      await js(`${row}.querySelector('button').click()`);
+      const canvasView = "document.querySelector('[data-canvas-panel=\"~smoke-vibe\"][data-canvas-variant=\"view\"]')";
+      if (!(await waitInPage(win, `!!${canvasView}?.querySelector('[data-canvas-trust]')`, 5_000))) return 'the canvas did not ask for trust';
+      await js(`${canvasView}.querySelector('[data-canvas-trust]').click()`);
+      const pane = "document.querySelector('[data-canvas-chat-pane=\"~smoke-vibe\"]')";
+      const modeChip = `${pane}?.querySelector('[data-canvas-mode-select]')`;
+      if (!(await waitInPage(win, `!!${modeChip} && !${pane}.querySelector('textarea[data-composer]').disabled`, 20_000))) return 'no message box with a mode beside the Vibe canvas';
+      await js(`${modeChip}.click()`);
+      if (!(await waitInPage(win, `!!document.querySelector('[data-menu="canvas-mode"]')`, 3_000))) return "the canvas box's mode menu did not open";
+      const offered = (await js(`[...document.querySelectorAll('[data-menu="canvas-mode"] [data-choice]')].map((b) => b.dataset.choice).join()`)) as string;
+      pressKey(win, 'Escape');
+      await waitInPage(win, `!document.querySelector('[data-menu="canvas-mode"]')`, 2_000);
+      if (offered !== 'default,acceptEdits,auto,dontAsk,bypassPermissions') return `the canvas box's mode menu with Vibe lists ${offered}`;
+      const cycled: string[] = [];
+      for (let i = 0; i < 5; i++) {
+        const before = (await js(`${modeChip}.dataset.value`)) as string;
+        await js(`${pane}.querySelector('textarea[data-composer]').focus()`);
+        pressKey(win, 'Tab', ['shift']);
+        await waitInPage(win, `${modeChip}.dataset.value !== ${JSON.stringify(before)}`, 2_000);
+        cycled.push((await js(`${modeChip}.dataset.value`)) as string);
+      }
+      if (cycled.join() !== 'acceptEdits,auto,dontAsk,default,acceptEdits') return `⇧Tab beside the Vibe canvas went ${cycled.join()}`;
+      // Configure lists Vibe's models and its modes without Bypass permissions. Another agent and back clears what the box had picked.
+      const dialog = '[data-canvas-configure-dialog="~smoke-vibe"]';
+      const configure = async () => {
+        await js(`${canvasView}.querySelector('[data-canvas-configure]').click()`);
+        return waitInPage(win, `!!document.querySelector('${dialog} [data-canvas-setting-mode]')`, 5_000);
+      };
+      const options = async (hook: string) => {
+        await js(`document.querySelector('${dialog} [${hook}]').click()`);
+        // The provider's lists come in a moment after the form opens.
+        await waitInPage(win, "document.querySelectorAll('[data-select-list] [role=option]').length > 1", 5_000);
+        return (await js("[...document.querySelectorAll('[data-select-list] [role=option]')].map((o) => o.dataset.optionValue)")) as string[];
+      };
+      const choose = async (value: string) => {
+        await js(`document.querySelector(${JSON.stringify(`[data-select-list] [data-option-value=${JSON.stringify(value)}]`)}).click()`);
+        await waitInPage(win, "!document.querySelector('[data-select-list]')", 2_000);
+      };
+      const save = async () => {
+        await js(`[...document.querySelectorAll('${dialog} button')].find((b) => b.textContent.trim() === 'Save').click()`);
+        return waitInPage(win, `!document.querySelector('${dialog}')`, 5_000);
+      };
+      if (!(await configure())) return 'Configure did not open the Vibe canvas\'s settings';
+      const modes = await options('data-canvas-setting-mode');
+      await choose('');
+      if (modes.join() !== ',default,acceptEdits,auto,dontAsk') return `Configure's mode list with Vibe is ${modes.join()}`;
+      const models = await options('data-canvas-setting-model');
+      await choose('');
+      if (models.join() !== ',mistral-large-latest,mistral-small-latest') return `Configure's model list with Vibe is ${models.join()}`;
+      const other = (await options('data-canvas-setting-agent')).find((v) => v !== '' && v !== profileId);
+      if (!other) return 'Configure offers no other agent';
+      await choose(other);
+      if (!(await save()) || !(await waitInPage(win, `!${pane}.querySelector('[data-chip-provider="vibe"]')`, 5_000))) return 'saving another agent did not change the box';
+      if (!(await configure())) return 'Configure did not open again';
+      await options('data-canvas-setting-agent');
+      await choose(profileId!);
+      if (!(await save()) || !(await waitInPage(win, `!!${pane}.querySelector('[data-chip-provider="vibe"]')`, 5_000))) return 'saving Vibe again did not change the box';
+      if (!(await waitInPage(win, `${modeChip}?.dataset.value === 'default'`, 3_000))) return `the box kept the mode picked before the agent changed (${String(await js(`${modeChip}?.dataset.value`))})`;
+      canvasChecked = true;
+    }
+    return `ok: offered, added without a sign in, Vibe is ready; its session has Mistral's mark, its steps, a message box, Ask, Tools, Rename and Open in Vibe's CLI; New session on it with its models (${models.filter(Boolean).join(', ')}), thinking levels and modes, and Start said the demo has no Vibe; ${canvasChecked ? 'the box beside a canvas and Configure keep to Vibe\'s modes' : 'the canvas part was skipped, it has no demo canvas'}`;
   } finally {
+    // Nothing of the canvas may reach later steps, whatever its view shows and when Windows keeps its folder. Turned off
+    // first: the engine then stops its process, which a removed folder doesn't.
+    const view = String(await js(`document.querySelector('[data-canvas-panel="~smoke-vibe"]')?.dataset.canvasView ?? 'no panel'`));
+    const prefs = preferences.get().canvasPrefs;
+    updatePreferences({ canvasPrefs: { ...prefs, '~smoke-vibe': { ...prefs['~smoke-vibe'], on: false } } });
+    try {
+      // canvas.mjs by itself first: Node's rm gives up on a held folder before it gets to the files in it.
+      await rm(join(canvasDir, 'canvas.mjs'), { force: true });
+      // Not rmSync, which would keep main from hearing that a process ended.
+      await rm(canvasDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    } catch (error) {
+      console.log(`[smoke] could not remove ${canvasDir}: ${(error as Error).message}`);
+      console.log(`[smoke] vibe left: the canvas view was "${view}", files [${readdirSync(canvasDir).join(', ')}], processes: ${await processesNaming(join(canvasDir, 'canvas.mjs'))}`);
+    }
+    // The view keeps its page, also for a canvas that was turned off.
+    await js(`document.querySelectorAll('webview[data-canvas-page="~smoke-vibe"]').forEach((page) => page.remove())`);
+    updatePreferences({ canvasPrefs: prefs });
+    await js("window.dispatchEvent(new Event('focus'))");
     if (profileId) {
       await openPage('profiles');
       await js(`document.querySelector('[data-profile-ready-done]')?.click()`);
