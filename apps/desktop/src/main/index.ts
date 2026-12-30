@@ -5239,8 +5239,15 @@ async function runVibeStep(win: BrowserWindow): Promise<string> {
     }
     return `ok: offered, added without a sign in, Vibe is ready; its session has Mistral's mark, its steps, a message box, Ask, Tools, Rename and Open in Vibe's CLI; New session on it with its models (${models.filter(Boolean).join(', ')}), thinking levels and modes, and Start said the demo has no Vibe; ${canvasChecked ? 'the box beside a canvas and Configure keep to Vibe\'s modes' : 'the canvas part was skipped, it has no demo canvas'}`;
   } finally {
-    // The demo home is thrown away with the run; this only keeps the canvas from later steps.
-    rmSync(canvasDir, { recursive: true, force: true });
+    // The demo home is thrown away with the run; this only keeps the canvas from later steps. A removed folder doesn't
+    // stop a running canvas, and its page would be there for them.
+    const running = `[data-canvas-panel="~smoke-vibe"][data-canvas-variant="view"]`;
+    if (await js(`!!document.querySelector('${running}[data-canvas-view="page"]')`)) {
+      await canvasMenuItem(win, running, 'data-canvas-stop');
+      await waitInPage(win, `!document.querySelector('webview[data-canvas-page="~smoke-vibe"]')`, 10_000);
+    }
+    // On Windows its folder stays held until the process has left.
+    rmSync(canvasDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
     await js("window.dispatchEvent(new Event('focus'))");
     if (profileId) {
       await openPage('profiles');

@@ -70,6 +70,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- A settings export made after you trusted one of your own canvases can be imported again.
 - **Another tool's own choices everywhere.** **Change model**, **Change effort** and **Change permission mode** in the command palette, the message box beside a canvas, a canvas's settings and a session on a paired computer now offer what a Vibe, Copilot or Codex agent has, not Claude's. Vibe no longer gets Plan mode there, and the box beside a canvas has **Sign in** when the agent needs it.
 - **A prompt for another provider keeps its model and effort.** Before the provider's list of models was there, **Add to queue** and **Schedule a session** in the command palette could save a prompt without its model, so it started on the provider's default. A link that starts a session by itself could do the same, and opening a queued prompt could remove its effort. The commands and the link now wait until the provider is ready, and an open queued prompt keeps its effort.
 - **New session in the command palette knows your other providers.** For a project on Copilot, Codex or another provider, its last step showed Claude's models and could save one with a queued prompt. It now shows the provider's own models, efforts and modes, waits until the provider is ready, and offers **Sign in** when you aren't signed in. ⇧Tab goes through the provider's own modes, except **Bypass permissions**, in New session too.

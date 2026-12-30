@@ -54,6 +54,7 @@ import {
 } from '@seshboard/protocol';
 import { parseThemeFile } from '@seshboard/protocol/theme';
 import type { ActionStore } from '../actions/actionStore.ts';
+import { MY_TRUST } from '../canvas/canvasHost.ts';
 import type { ScheduleStore } from '../schedules/scheduleStore.ts';
 import type { TriggerStore } from '../triggers/triggerStore.ts';
 import type { AutomationSettingsStore } from '../triggers/automationSettings.ts';
@@ -354,7 +355,8 @@ export function exportSettings(stores: SettingsStores, options: ExportOptions): 
       else byProject.set(projectRoot, [...(byProject.get(projectRoot) ?? []), action]);
     }
     const trusted = new Map<string, string[]>();
-    for (const { projectRoot, hash } of stores.actions.trustedAll()) trusted.set(projectRoot, [...(trusted.get(projectRoot) ?? []), hash]);
+    // Your own canvases are kept there too, under no folder: that trust stays on this computer.
+    for (const { projectRoot, hash } of stores.actions.trustedAll()) if (projectRoot !== MY_TRUST) trusted.set(projectRoot, [...(trusted.get(projectRoot) ?? []), hash]);
     file.actions = {
       global,
       projects: [...byProject].map(([path, actions]) => ({ path, actions })),
