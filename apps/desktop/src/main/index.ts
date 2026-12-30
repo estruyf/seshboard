@@ -5038,6 +5038,21 @@ async function runAntigravityStep(win: BrowserWindow): Promise<string> {
   }
 }
 
+/** The processes whose command line names `text`, for a smoke step's log. */
+async function processesNaming(text: string): Promise<string> {
+  // `[x]` keeps PowerShell, whose own command line holds the pattern, out of its answer.
+  const [file, args] =
+    process.platform === 'win32'
+      ? ['powershell', ['-NoProfile', '-Command', `Get-CimInstance Win32_Process | Where-Object CommandLine -like '*${text.slice(0, -1)}[${text.slice(-1)}]*' | ForEach-Object { "$($_.ProcessId) $($_.CommandLine)" }`]]
+      : ['ps', ['-A', '-o', 'pid=,command=']];
+  return new Promise((resolve) => {
+    execFile(file as string, args as string[], { maxBuffer: 10_000_000 }, (error, stdout) => {
+      const lines = stdout.split(/\r?\n/).filter((line) => line.includes(text));
+      resolve(error ? error.message : lines.join(' | ') || 'none');
+    });
+  });
+}
+
 /**
  * Mistral Vibe. Settings › Profiles offers Mistral Vibe found on this computer; Add profile on it uses `~/.vibe` and,
  * signed in there already, skips the sign in: Vibe is ready. Its session in the sidebar has Mistral's mark, its tool
@@ -5241,21 +5256,23 @@ async function runVibeStep(win: BrowserWindow): Promise<string> {
     }
     return `ok: offered, added without a sign in, Vibe is ready; its session has Mistral's mark, its steps, a message box, Ask, Tools, Rename and Open in Vibe's CLI; New session on it with its models (${models.filter(Boolean).join(', ')}), thinking levels and modes, and Start said the demo has no Vibe; ${canvasChecked ? 'the box beside a canvas and Configure keep to Vibe\'s modes' : 'the canvas part was skipped, it has no demo canvas'}`;
   } finally {
-    // The demo home is thrown away with the run; this only keeps the canvas from later steps. A removed folder doesn't
-    // stop a running canvas, and its page would be there for them.
-    const running = `[data-canvas-panel="~smoke-vibe"][data-canvas-variant="view"]`;
-    if (await js(`!!document.querySelector('${running}[data-canvas-view="page"]')`)) {
-      await canvasMenuItem(win, running, 'data-canvas-stop');
-      await waitInPage(win, `!document.querySelector('webview[data-canvas-page="~smoke-vibe"]')`, 10_000);
-    }
-    // Windows can keep the folder held after the stop. Not rmSync, which would keep main from hearing that a process
-    // ended. The files go first, and without canvas.mjs it is no canvas, so the empty folder may stay rather than fail
-    // the step.
+    // Nothing of the canvas may reach later steps, whatever its view shows and when Windows keeps its folder. Turned off
+    // first: the engine then stops its process, which a removed folder doesn't.
+    const view = String(await js(`document.querySelector('[data-canvas-panel="~smoke-vibe"]')?.dataset.canvasView ?? 'no panel'`));
+    const prefs = preferences.get().canvasPrefs;
+    updatePreferences({ canvasPrefs: { ...prefs, '~smoke-vibe': { ...prefs['~smoke-vibe'], on: false } } });
     try {
+      // canvas.mjs by itself first: Node's rm gives up on a held folder before it gets to the files in it.
+      await rm(join(canvasDir, 'canvas.mjs'), { force: true });
+      // Not rmSync, which would keep main from hearing that a process ended.
       await rm(canvasDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
     } catch (error) {
       console.log(`[smoke] could not remove ${canvasDir}: ${(error as Error).message}`);
+      console.log(`[smoke] vibe left: the canvas view was "${view}", files [${readdirSync(canvasDir).join(', ')}], processes: ${await processesNaming(join(canvasDir, 'canvas.mjs'))}`);
     }
+    // The view keeps its page, also for a canvas that was turned off.
+    await js(`document.querySelectorAll('webview[data-canvas-page="~smoke-vibe"]').forEach((page) => page.remove())`);
+    updatePreferences({ canvasPrefs: prefs });
     await js("window.dispatchEvent(new Event('focus'))");
     if (profileId) {
       await openPage('profiles');
