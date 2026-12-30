@@ -152,8 +152,6 @@ interface Host {
   queue: StoredUpNext[];
   /** Messages handed over during the turn under way, by the id the driver gave them: one it drops unread goes back to Up next. */
   handed: Map<string, StoredUpNext>;
-  /** Messages being handed over, until the provider confirms them: a quit puts them in Up next. */
-  sending: Set<StoredUpNext>;
   /** Those of the turn before, which a provider can still give back late, and whether Up next went on after it. */
   lastTurn: { handed: Map<string, StoredUpNext>; goesOn: boolean };
   /** Only tools that read run (a pipeline's read-only step): every other request is denied before you are asked. */
@@ -210,6 +208,8 @@ export class ProviderHosts {
   private readonly closing = new Map<string, Promise<void>>();
   /** What is on its way to each session: the one place that knows whether Stop was pressed meanwhile. */
   private readonly coming = new Map<string, Set<Coming>>();
+  /** Messages being handed over, by session, until the provider confirms them: a quit puts them in Up next. */
+  private readonly sending = new Map<StoredUpNext, string>();
   /** Put in Up next by a quit while they were handed over: what their refusal would keep is there already. */
   private readonly savedAtQuit = new WeakSet<StoredUpNext>();
   /** The folder the last move asked for while the session was starting. */
@@ -991,11 +991,9 @@ export class ProviderHosts {
 
   async closeAll(): Promise<void> {
     // The app quits, and nothing can be saved a moment later, when these are refused. One the provider still took is there twice.
-    for (const host of this.hosts.values()) {
-      if (!host.sending.size) continue;
-      host.queue.unshift(...host.sending);
-      for (const message of host.sending) this.savedAtQuit.add(message);
-      this.queueChanged(host);
+    for (const [message, sessionId] of [...this.sending].reverse()) {
+      this.savedAtQuit.add(message);
+      this.editQueue(sessionId, (queue) => void queue.unshift(message));
     }
     await Promise.all([...new Set([...this.hosts.keys(), ...this.starting.keys()])].map((id) => this.close(id)));
   }
@@ -1111,7 +1109,7 @@ export class ProviderHosts {
       host.stopping = false;
     }
     this.update(host, { state: host.permissions.size ? 'needs-you' : 'running', promptedAt: Date.now(), error: null, unsent: undefined, suggestion: undefined, ...(held ? { queueHold: null } : {}) });
-    host.sending.add(message);
+    this.sending.set(message, id);
     // Of the turn under way now. When that is over by the time the provider confirms it, it can have joined the next: then of both.
     const { handed } = host;
     try {
@@ -1137,7 +1135,7 @@ export class ProviderHosts {
       }
       throw error;
     } finally {
-      host.sending.delete(message);
+      this.sending.delete(message);
     }
   }
 
@@ -1243,7 +1241,6 @@ export class ProviderHosts {
       stopping: false,
       queue: [],
       handed: new Map(),
-      sending: new Set(),
       lastTurn: { handed: new Map(), goesOn: false },
       readOnly: false,
       orchestrator: false,

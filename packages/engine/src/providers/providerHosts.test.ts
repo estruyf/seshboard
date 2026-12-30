@@ -2149,7 +2149,7 @@ describe('ProviderHosts Stop and close while a session starts', () => {
     expect(calls).toEqual([]);
   });
 
-  it.each(['from Up next', 'of yours'] as const)('has a message %s in Up next when the app quits while it is handed over', async (from) => {
+  it.each([['from Up next', false], ['of yours', false], ['of yours', true]] as const)('has a message %s in Up next when the app quits while it is handed over (just closed: %s)', async (from, justClosed) => {
     const { hosts, session, calls, saved, turn } = setup();
     await send(hosts, 'first');
     turn.start();
@@ -2162,6 +2162,7 @@ describe('ProviderHosts Stop and close while a session starts', () => {
     const sent = from === 'from Up next' ? turn.end() : send(hosts, 'mine').catch(() => {});
     await vi.waitFor(() => expect(calls.at(-1)).toBe('send:mine'));
     expect(texts()).toEqual(['waits']);
+    if (justClosed) void hosts.close(ID);
     void hosts.closeAll();
     // At once: nothing is saved any more after this.
     expect(texts()).toEqual(['mine', 'waits']);
