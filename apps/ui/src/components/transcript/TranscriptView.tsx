@@ -24,7 +24,7 @@ import { useStreaming, useStreamingKind } from '../../state/streamingStore.ts';
 import { useStreamWatch } from '../../state/streamWatch.ts';
 import { useCheckoutBranches } from '../../state/checkoutBranchesStore.ts';
 import { passFocusGate } from '../../state/focusGate.ts';
-import { trustRepository } from '../../state/repoTrust.ts';
+import { askingTrust, trustRepository } from '../../state/repoTrust.ts';
 import { useOverlay } from '../../state/overlayStore.ts';
 import { usePaletteBus, useSessionRequests, type SessionDigest } from '../../state/paletteBus.ts';
 import { useMinimal, usePreferences } from '../../state/preferencesStore.ts';
@@ -1993,7 +1993,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     }
     if (!ungated && (await passFocusGate({ target: fork ? null : sessionId })) !== 'start') return false;
     const sentAt = Date.now();
-    const result = await client.call('session.send', { sessionId, text, attachments, fork, ...(mode ? { mode } : {}) });
+    const result = await askingTrust(client, () => client.call('session.send', { sessionId, text, attachments, fork, ...(mode ? { mode } : {}) }));
+    if (!result) return false;
     if (useCatchUp.getState().replying === sessionId) useCatchUp.getState().setReplying(null);
     // A queued message waits in Up next, so the conversation has nothing new to scroll to. The answer
     // can be well under way by now: if you scrolled up to read it, stay there.
@@ -2021,8 +2022,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     setRetryError(null);
     try {
       if ((await passFocusGate({ target: sessionId })) !== 'start') return;
-      await client.call('session.retry', { sessionId });
-      follow(true);
+      if (await askingTrust(client, () => client.call('session.retry', { sessionId }))) follow(true);
     } catch (e) {
       setRetryError(`Could not try again: ${(e as Error).message}`);
     } finally {
@@ -2076,12 +2076,12 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
         .catch((e: Error) => setActionError(`Could not remove the message: ${e.message}`)),
     sendNow: (message) =>
       void resumeAllowed()
-        .then((go) => (go ? client?.call('session.queue.sendNow', { sessionId, id: message.id }) : undefined))
+        .then((go) => (go && client ? askingTrust(client, () => client.call('session.queue.sendNow', { sessionId, id: message.id })) : undefined))
         .catch((e: Error) => setActionError(`Could not send the message: ${e.message}`)),
     move: (id, toIndex) => void client?.call('session.queue.move', { sessionId, id, toIndex }).catch(() => {}),
     resume: () =>
       void resumeAllowed()
-        .then((go) => (go ? client?.call('session.queue.resume', { sessionId }) : undefined))
+        .then((go) => (go && client ? askingTrust(client, () => client.call('session.queue.resume', { sessionId })) : undefined))
         .catch((e: Error) => setActionError(`Could not send the next message: ${e.message}`)),
   });
 

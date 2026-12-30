@@ -12,6 +12,7 @@ import { toggleDoNotDisturb } from './components/notifications/doNotDisturb.ts';
 import { useSessionShortcuts } from './components/session/useSessionShortcuts.ts';
 import { useOverlayShortcuts } from './components/palette/useOverlayShortcuts.ts';
 import { otherModalOpen, overlayOpen } from './lib/modalGuards.ts';
+import { CacheResetNotice } from './components/CacheResetNotice.tsx';
 import { LinkError } from './components/LinkError.tsx';
 import { QuitPrompt } from './components/QuitPrompt.tsx';
 import { ArchiveDraftDialog } from './components/drafts/ArchiveDraftDialog.tsx';
@@ -338,6 +339,7 @@ export function App() {
       <>
       {/* The title bar spans the window; under it, the nav rail, the panel and the view. */}
       <TitleBar inert={reading} />
+      <CacheResetNotice />
       <div className="flex min-h-0 flex-1">
       <NavRail inert={reading} />
       <SidebarShell inert={reading} />

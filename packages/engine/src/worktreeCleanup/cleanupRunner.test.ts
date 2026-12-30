@@ -342,6 +342,20 @@ describe('when it runs', () => {
     expect(w.cleanup.state().next?.at).toBe(NINE + 7 * DAY);
   });
 
+  it('waits while nothing may go by itself, also when sync turns it on again', async () => {
+    const w = idle();
+    let held = true;
+    w.set({ held: () => held });
+    w.cleanup.save({ enabled: true });
+    w.clock.now = NINE + 500;
+    w.cleanup.check();
+    expect([w.store.runs(), w.cleanup.nextDue()]).toEqual([[], null]);
+    held = false;
+    w.cleanup.check();
+    await settled(w);
+    expect(w.store.runs()).toHaveLength(1);
+  });
+
   it('turned on after its time, waits for the next one; another time counts from now too', () => {
     const w = idle(NINE + MINUTE);
     w.cleanup.save({ enabled: true });
@@ -430,7 +444,7 @@ describe('when it runs', () => {
     expect(last.store.runs()).toHaveLength(3);
   }, 60_000);
 
-  it('stops before the next worktree when it is turned off, and when Seshboard quits', async () => {
+  it('stops before the next worktree when it is turned off or held, and when Seshboard quits', async () => {
     await merged('a');
     await merged('b');
     const w = world();
@@ -440,6 +454,17 @@ describe('when it runs', () => {
     w.cleanup.check();
     await settled(w);
     expect(w.store.runs()[0]).toMatchObject({ how: 'schedule', removed: 1, interrupted: false });
+
+    // The cache turns out damaged at its first worktree: the other one stays.
+    await merged('c');
+    let held = false;
+    const h = world({ held: () => held });
+    h.cleanup.save({ enabled: true, repeat: 'daily', time: '00:00' });
+    h.set({ size: async () => ((held = true), 1) });
+    h.clock.now = w.clock.now + DAY;
+    h.cleanup.check();
+    await settled(h);
+    expect(h.store.runs()[0]).toMatchObject({ how: 'schedule', removed: 1 });
 
     const q = world();
     q.set({ size: async () => (q.cleanup.close(), 1) });

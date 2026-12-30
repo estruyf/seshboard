@@ -64,6 +64,7 @@ import { installBrowserAgent } from './browserAgent.ts';
 import { runSessionBlockedStep } from './blockedSmoke.ts';
 import { runBrowserAgentStep, runBrowserBlockedStep, runBrowserFileStep, runBrowserFullScreenStep, runBrowserScriptsStep, runBrowserServerStep, runBrowserTypingStep, type BlockedSmokeDeps } from './browserAgentSmoke.ts';
 import { runAccessPanelStep, runPanelLauncherStep, runToolRailAppsStep, runToolRailBadgesStep, runToolRailOrderStep, runToolRailStep } from './toolRailSmoke.ts';
+import { runCacheResetStep } from './cacheResetSmoke.ts';
 import { runNavRailCustomizeStep, runNavRailHeadersStep, runNavRailLayoutStep, runNavRailMinimalStep, runNavRailPanelStep, runNavRailPeekStep, runNavRailStateStep, runTitleBarStep, type NavRailSmoke } from './navRailSmoke.ts';
 import { runAttentionChipStep, runAttentionListStep, runAttentionPrefsStep, runAttentionPushStep, runAttentionSettingsStep, runAttentionWaitingStep, runAttentionWizardStep, type AttentionSmokeDeps } from './attentionSmoke.ts';
 import { checkCompactedLine, runCompactedStep } from './compactedSmoke.ts';
@@ -23721,6 +23722,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
     sessionId: smokeSessionId,
     running: async () => (await runningSessions())?.ids ?? new Set<string>(),
   };
+  await step('cache reset: the notice names what is gone and the old file, and stays away after Dismiss', () => runCacheResetStep(win, navRail), { timeoutMs: 60_000 });
   await step('nav rail: state', () => runNavRailStateStep(win, navRail), { timeoutMs: 45_000 });
   await step('title bar', () => runTitleBarStep(win, navRail));
   await step('nav rail: layout', () => runNavRailLayoutStep(win, navRail));
@@ -24184,6 +24186,8 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
     exitApp(0);
     return;
   }
+  // A step that reloads twice in a row can leave a report that never came, which would hide the one after the restart.
+  smokeReloads = 0;
   crashedAt = performance.now();
   engine.crash();
   // The second ready finishes the run; if it never comes, say so instead of waiting for the watchdog.
