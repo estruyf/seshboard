@@ -1431,6 +1431,19 @@ describe('ProviderHosts Up next', () => {
       return all;
     };
 
+    it('waits for the usage limit, not for you, when Send now fails during one', async () => {
+      let limited = false;
+      const { hosts, session, last, turn } = setup([], { limits: { of: (profileId) => (limited ? { profileId, kind: null, resetsAt: null, since: 0, message: null, sessionIds: [] } : null), hit: () => {}, ok: () => {} } });
+      await send(hosts, 'first');
+      turn.start();
+      await send(hosts, 'waits');
+      limited = true;
+      turn.end();
+      session.send = async () => Promise.reject(new Error('offline'));
+      await hosts.sendQueuedNow(ID, last().queue[0]!.id);
+      expect(last()).toMatchObject({ state: 'error', queueHold: null, queue: [{ text: 'waits' }] });
+    });
+
     it('still has it after you send something else', async () => {
       const { hosts, calls, turn } = await failing();
       await send(hosts, 'other');
@@ -1816,6 +1829,137 @@ describe('ProviderHosts Stop and close while a session starts', () => {
     expect((await sent).queued).toBe(true);
     expect(calls).toEqual([`start:${ID}:default`]);
     expect(last()).toMatchObject({ state: 'idle', queueHold: 'stopped', queue: [{ text: 'mine' }] });
+  });
+
+  /** `mine` waits for its links, stopped, and a turn of an agent's started since. */
+  const stoppedBehindTurn = async (upNext: 'hold' | 'continue', mode?: 'now') => {
+    let ready = () => {};
+    const all = setup([], { links: { warm: (text) => (text === 'mine' ? new Promise((resolve) => (ready = resolve)) : Promise.resolve()), expand: (_id, text) => text } });
+    const sent = send(all.hosts, 'mine', mode);
+    await vi.waitFor(() => expect(all.last()?.state).toBe('idle'));
+    await all.hosts.interrupt(ID, upNext);
+    await all.hosts.send({ sessionId: ID, text: 'report', attachments: [], mode: 'steer', agent: true });
+    all.turn.start();
+    return { ...all, sent, ready: () => ready() };
+  };
+
+  it.each(['hold', 'continue'] as const)('keeps a message you stopped (%s) for you behind a turn that started since', async (upNext) => {
+    const { hosts, calls, last, turn, sent, ready } = await stoppedBehindTurn(upNext);
+    ready();
+    expect((await sent).queued).toBe(true);
+    expect(last()).toMatchObject({ state: 'running', queueHold: 'stopped', queue: [{ text: 'mine' }] });
+    turn.end();
+    await tick();
+    expect(last()).toMatchObject({ state: 'idle', queueHold: 'stopped', queue: [{ text: 'mine' }] });
+    expect(calls.at(-1)).toBe('send:report');
+    await hosts.resumeQueue(ID);
+    expect(calls.at(-1)).toBe('send:mine');
+  });
+
+  it('does not put a Send now you stopped ahead of the one the turn is being stopped for', async () => {
+    const { hosts, session, calls, turn, sent, ready } = await stoppedBehindTurn('hold', 'now');
+    session.interrupt = async () => void calls.push('interrupt');
+    await send(hosts, 'urgent', 'now');
+    ready();
+    await sent;
+    turn.end();
+    await vi.waitFor(() => expect(calls.at(-1)).toBe('send:urgent'));
+  });
+
+  it.each(['your message', 'Try again'] as const)('stays closed when you close it while it closes to start again for %s', async (by) => {
+    let outdated = false;
+    const { hosts, session, calls, turn } = setup([], { systemOutdated: () => outdated });
+    await send(hosts, 'first');
+    turn.end();
+    if (by === 'Try again') {
+      const { send: takes } = session;
+      session.send = async () => Promise.reject(new Error('offline'));
+      await expect(send(hosts, 'mine')).rejects.toThrow('offline');
+      session.send = takes;
+    } else outdated = true;
+    const { close } = session;
+    let closed = () => {};
+    session.close = () => new Promise((resolve) => (closed = resolve));
+    const sent = (by === 'Try again' ? hosts.retry(ID) : send(hosts, 'mine')).then(() => 'sent', (error: Error) => error.message);
+    await tick();
+    const closing = hosts.close(ID);
+    session.close = close;
+    closed();
+    await closing;
+    expect(await sent).toBe('This session was closed');
+    expect(hosts.has(ID)).toBe(false);
+    expect(calls).toEqual([`start:${ID}:default`, 'send:first']);
+    // The message is still there to try again.
+    outdated = false;
+    await hosts.retry(ID);
+    expect(calls.slice(2)).toEqual([`start:${ID}:default`, 'send:mine']);
+  });
+
+  it('forgets a Send now that stopped a turn which never started, so an agent’s message still goes', async () => {
+    const { hosts, session, last, turn } = setup();
+    let fail = () => {};
+    const { send: takes } = session;
+    session.send = () => new Promise((_resolve, reject) => (fail = () => reject(new Error('offline'))));
+    session.interrupt = async () => {};
+    const first = send(hosts, 'first').catch(() => {});
+    await vi.waitFor(() => expect(last()?.state).toBe('running'));
+    await send(hosts, 'urgent', 'now');
+    fail();
+    await first;
+    session.send = takes;
+    // It would wait while a turn is being stopped.
+    const steered = await hosts.send({ sessionId: ID, text: 'report', attachments: [], mode: 'steer', agent: true });
+    expect(steered.queued).toBe(false);
+    turn.end();
+    expect(last()).toMatchObject({ state: 'idle', queueHold: 'error', queue: [{ text: 'urgent' }] });
+  });
+
+  it('hears nothing more from a session it closed', async () => {
+    const seen: string[] = [];
+    const { hosts, events, last, turn, turns } = setup([], { onPermission: () => seen.push('card') });
+    await send(hosts, 'hello');
+    turn.end();
+    const old = events();
+    await hosts.close(ID);
+    const closed = last();
+    old.state('running');
+    old.usage({ contextTokens: 5, contextMax: 10 });
+    old.tasks?.([]);
+    old.permission({ requestId: 'r', toolName: 'Bash', input: {} } as never);
+    old.state('idle');
+    await tick();
+    expect(last()).toBe(closed);
+    expect(seen).toEqual([]);
+    expect(turns).toHaveLength(1);
+  });
+
+  it('stops nothing for a Send now of a session you closed right after', async () => {
+    const { hosts, calls, turn, last, saved } = setup();
+    await send(hosts, 'first');
+    turn.start();
+    await send(hosts, 'a');
+    await send(hosts, 'b');
+    const sent = hosts.sendQueuedNow(ID, last().queue[1]!.id);
+    await Promise.all([hosts.close(ID), sent]);
+    expect(calls).toEqual([`start:${ID}:default`, 'send:first', 'close']);
+    expect(saved.get(ID)!.map((m) => m.text)).toEqual(['a', 'b']);
+  });
+
+  it('opens it again only once the one closed during its start let go', async () => {
+    const { hosts, session, waiting } = slowStart();
+    void send(hosts, 'mine').catch(() => {});
+    await vi.waitFor(() => expect(waiting).toHaveLength(1));
+    let closed = () => {};
+    session.close = () => new Promise((resolve) => (closed = resolve));
+    void hosts.close(ID);
+    const again = send(hosts, 'again');
+    waiting[0]!.open();
+    await tick();
+    expect(waiting).toHaveLength(1);
+    closed();
+    await vi.waitFor(() => expect(waiting).toHaveLength(2));
+    waiting[1]!.open();
+    await again;
   });
 
   it('says there is nothing to stop when nothing runs or is on its way', async () => {
