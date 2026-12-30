@@ -88,6 +88,11 @@ export async function runCompanionAppStep(win: BrowserWindow, deps: CompanionsSm
       if (answer !== 'FORBIDDEN') return `${method} from the app was ${answer}, not refused`;
     }
 
+    // Nobody else's canvases. What it does get of its own companion's is in the engine's tests: this one's chat never began.
+    for (const ask of [() => client.call('canvases.list', { sessionId: 'a0000000-0000-4000-8000-000000000001' }), () => client.call('canvases.open', { sessionId: made.ownId, canvas: 'somebody-elses' })]) {
+      if (await ask().then(() => true, () => false)) return 'the app reached a canvas that is not its companion’s';
+    }
+
     // Turn off, from the same dialog's list: it asks, then the phone is out.
     if (!(await menu())) return 'the dialog did not open again';
     const item = "document.querySelector('[data-companion-app-dialog] [data-companion-app]')";
