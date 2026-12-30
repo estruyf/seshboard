@@ -1637,6 +1637,8 @@ function RemoteComposer({ client, computer, session, working, answering, onSent,
     </>
   );
   const model = options ? remoteModelChoice(options.models, session) : null;
+  // Another provider's session there has that provider's modes, not Claude Code's.
+  const ownModes = session.provider ? (options?.profiles.find((p) => p.id === session.profile?.id)?.provider?.modes ?? []) : null;
   const controls =
     running && options && model ? (
       <ComposerChipRow
@@ -1651,6 +1653,7 @@ function RemoteComposer({ client, computer, session, working, answering, onSent,
         }
         mode={{
           value: session.permissionMode!,
+          ...(ownModes ? { choices: ownModes } : {}),
           // Bypass shows when that computer set it, but only it can pick it.
           onChange: (mode) => {
             if ((options.modes as PermissionMode[]).includes(mode)) void callComputer(client, computer.id, 'session.setPermissionMode', { sessionId: session.id, mode: mode as RemotePermissionMode }).catch(fail);

@@ -5066,6 +5066,7 @@ async function runVibeStep(win: BrowserWindow): Promise<string> {
   let addedProject: string | null = null;
   const nsv = '[data-new-session-view]';
   const box = `document.querySelector('${nsv} [data-composer]')`;
+  const canvasDir = join(seshboardDir(), 'canvases', 'smoke-vibe');
   try {
     // 1. The offer, and Add profile on its own folder, signed in there already.
     if (!(await openPage('profiles'))) return 'no Profiles page in Settings';
@@ -5162,8 +5163,47 @@ async function runVibeStep(win: BrowserWindow): Promise<string> {
     const said = refused ? '' : String(await js("[...document.querySelectorAll('[role=alert], [role=status], [data-toast]')].map((e) => e.textContent).join(' | ')"));
     await setFieldValue(win, `${nsv} [data-composer]`, '');
     if (!refused) return `Start with the demo's Vibe didn't say it has no Vibe to run sessions (${said || 'nothing said'})`;
+
+    // 4. The message box beside a canvas that runs its sessions on Vibe: Vibe's modes, and ⇧Tab keeps to them.
+    const canvasFixture = process.env.SESHBOARD_SMOKE_CANVAS;
+    if (canvasFixture && existsSync(canvasFixture)) {
+      mkdirSync(canvasDir, { recursive: true });
+      copyFileSync(canvasFixture, join(canvasDir, 'canvas.mjs'));
+      writeFileSync(join(canvasDir, 'settings.json'), JSON.stringify({ projects: 'none', session: { profileId } }));
+      await js("window.dispatchEvent(new Event('focus'))");
+      const item = "document.querySelector('[data-nav-rail] [data-nav=\"canvases\"]')";
+      if (!(await waitInPage(win, `!!${item}`, 5_000))) return 'no Canvases item with a canvas on';
+      await js(`${item}.click()`);
+      const row = "document.querySelector('[data-panel-canvases] [data-canvas-list-row=\"~smoke-vibe\"]')";
+      if (!(await waitInPage(win, `!!${row}`, 5_000))) return 'the canvas is not in the Canvases list';
+      await js(`${row}.querySelector('button').click()`);
+      const canvasView = "document.querySelector('[data-canvas-panel=\"~smoke-vibe\"][data-canvas-variant=\"view\"]')";
+      if (!(await waitInPage(win, `!!${canvasView}?.querySelector('[data-canvas-trust]')`, 5_000))) return 'the canvas did not ask for trust';
+      await js(`${canvasView}.querySelector('[data-canvas-trust]').click()`);
+      const pane = "document.querySelector('[data-canvas-chat-pane=\"~smoke-vibe\"]')";
+      const modeChip = `${pane}?.querySelector('[data-canvas-mode-select]')`;
+      if (!(await waitInPage(win, `!!${modeChip} && !${pane}.querySelector('textarea[data-composer]').disabled`, 20_000))) return 'no message box with a mode beside the Vibe canvas';
+      await js(`${modeChip}.click()`);
+      if (!(await waitInPage(win, `!!document.querySelector('[data-menu="canvas-mode"]')`, 3_000))) return "the canvas box's mode menu did not open";
+      const offered = (await js(`[...document.querySelectorAll('[data-menu="canvas-mode"] [data-choice]')].map((b) => b.dataset.choice).join()`)) as string;
+      pressKey(win, 'Escape');
+      await waitInPage(win, `!document.querySelector('[data-menu="canvas-mode"]')`, 2_000);
+      if (offered !== 'default,acceptEdits,auto,dontAsk,bypassPermissions') return `the canvas box's mode menu with Vibe lists ${offered}`;
+      const cycled: string[] = [];
+      for (let i = 0; i < 5; i++) {
+        const before = (await js(`${modeChip}.dataset.value`)) as string;
+        await js(`${pane}.querySelector('textarea[data-composer]').focus()`);
+        pressKey(win, 'Tab', ['shift']);
+        await waitInPage(win, `${modeChip}.dataset.value !== ${JSON.stringify(before)}`, 2_000);
+        cycled.push((await js(`${modeChip}.dataset.value`)) as string);
+      }
+      if (cycled.join() !== 'acceptEdits,auto,dontAsk,default,acceptEdits') return `⇧Tab beside the Vibe canvas went ${cycled.join()}`;
+    }
     return `ok: offered, added without a sign in, Vibe is ready; its session has Mistral's mark, its steps, a message box, Ask, Tools, Rename and Open in Vibe's CLI; New session on it with its models (${models.filter(Boolean).join(', ')}), thinking levels and modes, and Start said the demo has no Vibe`;
   } finally {
+    // The demo home is thrown away with the run; this only keeps the canvas from later steps.
+    rmSync(canvasDir, { recursive: true, force: true });
+    await js("window.dispatchEvent(new Event('focus'))");
     if (profileId) {
       await openPage('profiles');
       await js(`document.querySelector('[data-profile-ready-done]')?.click()`);

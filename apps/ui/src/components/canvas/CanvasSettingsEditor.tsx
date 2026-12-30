@@ -3,6 +3,7 @@ import { CANVAS_ICONS, isAbsolutePath, type CanvasIconName, type CanvasSettings,
 import { CanvasIcon } from './CanvasIcon.tsx';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { MODE_LABEL } from '../../lib/modes.ts';
+import { useProvider } from '../../state/providersStore.ts';
 import { useHosts } from '../../state/hostsStore.ts';
 import { useProfiles } from '../../state/profilesStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
@@ -49,6 +50,11 @@ export function CanvasSettingsEditor({ canvas, onDone, inDialog = false }: { can
   const [folders, setFolders] = useState<string[]>(Array.isArray(saved.projects) ? saved.projects.map((p) => p.folder) : []);
   const [session, setSession] = useState<CanvasSettings['session']>(saved.session);
   const missingProfile = useMissingProfile(session.profileId) !== null;
+  // Another provider's agent has its own modes. Never Bypass permissions, as for Claude Code.
+  const agent = profiles.find((p) => p.id === session.profileId)?.provider ?? 'claude';
+  const agentInfo = useProvider(agent === 'claude' ? null : agent);
+  const agentModes = agent === 'claude' ? null : (agentInfo?.modes ?? []).filter((m) => m.value !== 'bypassPermissions');
+  const modeValues = agentModes ? agentModes.map((m) => m.value) : MODES;
   const [values, setValues] = useState<Record<string, unknown>>(saved.values);
   const [icon, setIcon] = useState<CanvasIconName | undefined>(saved.icon);
   const [companionNames, setCompanionNames] = useState<string[]>(saved.companions);
@@ -196,7 +202,7 @@ export function CanvasSettingsEditor({ canvas, onDone, inDialog = false }: { can
             label="Permission mode for its sessions"
             value={session.permissionMode ?? DEFAULT}
             onChange={(mode) => set({ permissionMode: (mode || null) as CanvasSettings['session']['permissionMode'] })}
-            options={[{ value: DEFAULT, label: "The project's default" }, ...MODES.map((m) => ({ value: m, label: MODE_LABEL[m] }))]}
+            options={[{ value: DEFAULT, label: "The project's default" }, ...[...new Set([...modeValues, ...(session.permissionMode ? [session.permissionMode] : [])])].map((m) => ({ value: m, label: agentModes?.find((o) => o.value === m)?.label ?? MODE_LABEL[m] }))]}
             menuWidth={200}
             className={`${FIELD} h-7 px-2.5 text-ui`}
           />

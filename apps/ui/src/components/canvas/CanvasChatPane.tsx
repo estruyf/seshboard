@@ -5,9 +5,9 @@ import { CompanionAvatar } from '../companions/CompanionAvatar.tsx';
 import { ensureCompanionSession, useCompanions } from '../../state/companionsStore.ts';
 import { paneCompanion, paneCompanionId } from './canvasCompanions.ts';
 import { useEngineConnection } from '../../engine/useEngine.ts';
-import { AUTO_MODEL } from '@seshboard/protocol/client';
 import { effectiveModel, modelChoices, modelLabel } from '../../lib/autoModel.ts';
 import { nextMode } from '../../lib/modes.ts';
+import { NO_PICKS, useProviderStart } from '../newSession/useProviderStart.ts';
 import { newDraftKey } from '../../state/drafts.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
 import { passFocusGate } from '../../state/focusGate.ts';
@@ -55,6 +55,7 @@ function CanvasStartBox({ canvas, project, waiting, onStarted }: { canvas: MyCan
     void client.call('appState.get', { key: LAST_MODE_KEY }).then(({ value }) => setLastMode(readLastMode(value)), () => {});
   }, [client]);
   // The canvas's settings over the project's and the profile's defaults, over Settings'.
+  const defaults = layeredDefaults(info?.added ? info.defaults : null, profile?.defaults);
   const base = useMemo((): Choices => {
     const choices = newSessionChoices(layeredDefaults(info?.added ? info.defaults : null, profile?.defaults), prefs.newSessionMode, lastMode, globalChoices(prefs));
     return {
@@ -68,6 +69,8 @@ function CanvasStartBox({ canvas, project, waiting, onStarted }: { canvas: MyCan
   const [changes, setChanges] = useState<Partial<Choices>>({});
   const d = { ...base, ...changes };
   const update = (patch: Partial<Choices>) => setChanges((c) => ({ ...c, ...patch }));
+  // Another provider's profile has its own models, efforts and modes, picked apart from Claude Code's.
+  const provider = useProviderStart({ profileId, defaults: { model: session.model ?? defaults?.model ?? null, effort: session.effort ?? defaults?.effort ?? null }, mode: d.permissionMode });
   const [git, setGit] = useState<{ current: string | null; checkedOutElsewhere?: string[] } | null>(null);
   useEffect(() => {
     if (!client) return;
@@ -134,7 +137,7 @@ function CanvasStartBox({ canvas, project, waiting, onStarted }: { canvas: MyCan
           profileId,
           autoEnabled: prefs.autoModel.enabled,
           ...(github ? { github } : {}),
-          provider: profile && profile.provider !== 'claude' ? { model: d.model && d.model !== AUTO_MODEL ? d.model : null, permissionMode: d.permissionMode } : null,
+          provider: provider.runWith ? { model: provider.model || null, effort: provider.effort || null, permissionMode: provider.permissionMode } : null,
         },
         {
           createSession: (params) => client.call('session.create', params),
@@ -183,15 +186,16 @@ function CanvasStartBox({ canvas, project, waiting, onStarted }: { canvas: MyCan
           commands={[]}
           placeholder={changing ? `What should change in ${canvas.name}?` : `What should the session do with ${canvas.name}?`}
           submitLabel="Start"
-          disabledReason={!client ? 'Connecting to the engine…' : null}
-          onCycleMode={() => update({ permissionMode: nextMode(d.permissionMode) })}
+          disabledReason={!client ? 'Connecting to the engine…' : provider.blocked}
+          onCycleMode={() => (provider.runWith ? provider.cycleMode() : update({ permissionMode: nextMode(d.permissionMode) }))}
           controls={
             <ComposerChipRow
               names={{ profile: 'canvas-profile', model: 'canvas-model', effort: 'canvas-effort', mode: 'canvas-mode' }}
-              profile={{ value: profileId, onChange: (id) => setProfileOverride(id) }}
+              profile={{ value: profileId, onChange: (id) => (provider.setPicks(NO_PICKS), setProfileOverride(id)) }}
               model={{ value: effectiveModel(d.model, prefs.autoModel.enabled), label: modelLabel(models, effectiveModel(d.model, prefs.autoModel.enabled)), onChange: (model) => update({ model }), choices: modelChoices(models, prefs.autoModel, <AutoWand />) }}
               effort={{ value: d.effort, onChange: (effort) => update({ effort }) }}
               mode={{ value: d.permissionMode, onChange: (permissionMode) => update({ permissionMode }) }}
+              {...provider.chips()}
             />
           }
           above={
