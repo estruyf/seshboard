@@ -488,7 +488,8 @@ const lastState = (infos: SessionHostInfo[], id: string) => infos.filter((i) => 
 
 describe('HostManager', () => {
   it('restarts a session on the same id after a sync, sending nothing: the conversation stays', async () => {
-    const t = setup({ cwds: { old: '/work/app' } });
+    let accessed = 0;
+    const t = setup({ cwds: { old: '/work/app' }, foldersFor: () => ['/docs'], onAccess: () => accessed++ });
     await t.manager.send({ sessionId: 'old', text: 'Say hi', attachments: [], fork: false });
     await until(() => lastState(t.infos, 'old') === 'idle');
     await t.manager.restart('old');
@@ -504,6 +505,9 @@ describe('HostManager', () => {
     await t.manager.send({ sessionId: 'old', text: 'And again', attachments: [], fork: false });
     await until(() => t.queries[1]!.received.length === 1);
     expect(t.queries).toHaveLength(2);
+    // It has the added folders, and the Access panel hears once it is up, though it was idle before that.
+    expect(t.queries[1]!.flagSettings).toEqual([{ permissions: { additionalDirectories: ['/docs'] } }]);
+    await until(() => accessed === 2);
     t.manager.closeAll();
   });
 

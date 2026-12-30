@@ -127,7 +127,7 @@ export const folderDetail = (folder: AccessFolder): string => `${CAN[folder.can]
 export const visible = (text: string): string => text.replace(/(?! )[\p{Cc}\p{Cf}\p{Z}\u034f\u115f\u1160\u2800\u3164\uffa0]/gu, (c) => `\\u{${c.codePointAt(0)!.toString(16)}}`);
 
 /** The folder or file of a rule: `//` is the disk's root, and `/**` at the end is everything in it. */
-const rulePath = (content: string): string => (/^\*{1,2}$/.test(content) ? 'any file in its folder' : content.replace(/^\/\//, '/').replace(/(?!^)(?:\/\*{1,2})+\/?$/, ''));
+const rulePath = (content: string): string => (/^\*{0,2}$/.test(content) ? 'any file in its folder' : content.replace(/^\/\//, '/').replace(/(?!^)(?:\/\*{1,2})+\/?$/, ''));
 
 const FILE_TOOL_ALONE = new Map([['Write', 'Writing whole files'], ['NotebookEdit', 'Changing notebooks'], ['Grep', 'Searching in files'], ['Glob', 'Finding files by name'], ['LS', 'Listing folders']]);
 

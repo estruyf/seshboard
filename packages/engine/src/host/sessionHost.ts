@@ -1423,10 +1423,12 @@ export class SessionHost {
       }
       this.initResolve(init.session_id);
       this.early = null;
+      const up = !this.claudeStarted;
       this.claudeStarted = true;
+      // Also after a restart, which is idle before this comes.
+      if (up) this.events.started?.();
       this.keepFolders();
       if (first) {
-        this.events.started?.();
         void this.loadCatalogs();
         void this.refreshContext();
       }

@@ -1918,8 +1918,11 @@ export function createEngine(options: EngineOptions): Engine {
   // Which project a session is in changes with the list of projects, whoever changes it.
   projects.onAdded = (root, added) => {
     if (!added) addedFolders.forget('project', root);
-    void hosts.refreshFolders(null);
-    broadcast('session.accessChanged', { sessionId: null });
+    // Once a settings import is done or rolled back, which are both synchronous.
+    queueMicrotask(() => {
+      void hosts.refreshFolders(null);
+      broadcast('session.accessChanged', { sessionId: null });
+    });
   };
   /** The sites a session's added project allows the browser tools, and their scripts (none outside an added project). */
   const browserSitesOf = (sessionId: string) => {
@@ -6634,8 +6637,8 @@ export function createEngine(options: EngineOptions): Engine {
       // Only Claude Code keeps its folders and its sandbox where Seshboard can read them.
       const claudes = isClaudeProfile(profileId);
       const live = claudes ? parseLiveAccess(await hosts.permissionRules(sessionId)) : null;
-      // One that runs in a terminal never got them.
-      const elsewhere = !hosts.list().hosts.some((h) => h.sessionId === sessionId && h.state !== 'closed' && h.state !== 'error') && liveList().some((l) => l.sessionId === sessionId);
+      // One that runs in a terminal never got them. One Seshboard started and left behind did.
+      const elsewhere = !hosts.list().hosts.some((h) => h.sessionId === sessionId && h.state !== 'closed' && h.state !== 'error') && liveList().some((l) => l.sessionId === sessionId && !l.leftover);
       const files = claudes ? readFolderAccess({ configDir: profiles.runtime(profileId).configDir, cwd, granted: hosts.grantedTo(sessionId), added: elsewhere ? undefined : addedFoldersOf(sessionId, cwd), live }) : null;
       return {
         folders: files?.folders ?? null,

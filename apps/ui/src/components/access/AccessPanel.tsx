@@ -78,16 +78,21 @@ function TakeBack({ label, busyLabel, name, scope, run }: { label: string; busyL
   return (
     <Button
       size="sm"
-      className="shrink-0 aria-disabled:opacity-50"
+      className="shrink-0"
       // Not `disabled`: that drops the focus, and Esc and Tab then no longer start here.
       aria-disabled={busy || undefined}
       aria-busy={busy || undefined}
       aria-label={`${label}: ${name}${scope ? `, ${scope}` : ''}`}
       data-tooltip={scope ? `${label} ${scope}` : undefined}
-      onClick={() => {
+      onClick={(event) => {
         if (busy) return;
+        const button = event.currentTarget;
+        const panel = button.closest<HTMLElement>('[data-access-panel]');
+        const focused = document.activeElement === button;
         setBusy(true);
         void run()
+          // Its row goes, before or after the answer, and would take the focus with it.
+          .then(() => focused && (document.activeElement === button || document.activeElement === document.body) && panel?.focus())
           .catch((e: Error) => toast(`${label} didn't work: ${e.message}`))
           .finally(() => mounted.current && setBusy(false));
       }}
@@ -117,7 +122,6 @@ function AddFolder({ inProject, onAdd }: { inProject: boolean; onAdd(scope: Fold
         ref={button}
         size="sm"
         icon={<FolderPlus size={13} aria-hidden />}
-        className="aria-disabled:opacity-50"
         aria-disabled={busy || undefined}
         aria-busy={busy || undefined}
         aria-haspopup={inProject ? 'menu' : undefined}
@@ -229,7 +233,6 @@ export function AccessPanel({ sessionId, cwd, items, working, permissions, agent
   const watching = useRemote((s) => s.status?.watching);
   const watchers = (watching ?? []).filter((w) => w.sessionId === sessionId);
   const scroller = useRef<HTMLDivElement>(null);
-  const panel = useRef<HTMLElement>(null);
   const edge = useScrollEdge(scroller);
 
   // Read again when something changed, and when a turn starts or ends: the settings files have no event of their own.
@@ -285,15 +288,6 @@ export function AccessPanel({ sessionId, cwd, items, working, permissions, agent
     if (picked && client && cwd) await client.call('session.access.addFolder', { sessionId, cwd, path: picked, scope });
   };
 
-  /** Its row goes with it, before or after the answer, so the focus moves to the panel. */
-  const removeFolder = async (path: string, scope: FolderScope) => {
-    if (!client || !cwd) return;
-    const button = document.activeElement;
-    const inside = panel.current?.contains(button);
-    await client.call('session.access.removeFolder', { sessionId, cwd, path, scope });
-    if (inside && (document.activeElement === button || document.activeElement === document.body)) panel.current?.focus();
-  };
-
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
     if (event.key !== 'Escape' || event.defaultPrevented || document.querySelector('[role=menu], [role=dialog], [role=alertdialog]')) return;
     event.preventDefault();
@@ -301,7 +295,7 @@ export function AccessPanel({ sessionId, cwd, items, working, permissions, agent
   };
 
   return (
-    <aside ref={panel} aria-label="Access" tabIndex={-1} onKeyDown={onKeyDown} className={sidePanelClass(full)} style={full ? undefined : { width }} data-access-panel>
+    <aside aria-label="Access" tabIndex={-1} onKeyDown={onKeyDown} className={sidePanelClass(full)} style={full ? undefined : { width }} data-access-panel>
       {!full && <PanelResizeEdge width={width} onWidth={onWidth} label="Access panel width" />}
       <header className="edge-b @container/toolbar flex shrink-0 items-start gap-2 px-3 pt-2.5 pb-2" data-scrolled={!edge.atTop || undefined}>
         <KeyRound size={16} aria-hidden className="mt-0.5 shrink-0 text-accent-ink" />
@@ -348,7 +342,7 @@ export function AccessPanel({ sessionId, cwd, items, working, permissions, agent
                   action={
                     added &&
                     client &&
-                    cwd && <TakeBack label="Remove" busyLabel="Removing…" name={path(folderText(folder))} scope={added === 'project' ? 'for every session in this project' : undefined} run={() => removeFolder(folder.path, added)} />
+                    cwd && <TakeBack label="Remove" busyLabel="Removing…" name={path(folderText(folder))} scope={added === 'project' ? 'for every session in this project' : undefined} run={() => client.call('session.access.removeFolder', { sessionId, cwd, path: folder.path, scope: added })} />
                   }
                   data-access-folder={folder.path}
                 />
