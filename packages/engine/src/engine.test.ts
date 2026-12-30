@@ -3356,6 +3356,9 @@ describe('Always allow for starts on this computer, end to end', () => {
     const uncovered = (mode: string, why: string) => ({ description: expect.stringMatching(new RegExp(`Its permission mode is ${mode}\\..*${why}`)), alwaysLabel: null });
     await client.call('projects.setDefaults', { root: repo, defaults: { permissionMode: 'auto' } });
     expect(await described('Auto')).toEqual(uncovered('Auto mode', 'never asks before it acts'));
+    // Codex's neither: its sandbox does not reach the MCP tools it calls without asking.
+    await client.call('profiles.add', { name: 'Codex', color: 'green', configDir: join(dataDir, 'codex'), provider: 'codex' });
+    expect(await described('Sandboxed', { agent: 'Codex' })).toEqual(uncovered('Auto mode', 'never asks before it acts'));
     // Claude Code's Auto mode checks each action, so its card offers the allow. Copilot has no Bypass permissions.
     expect(await described('Checked', { agent: claude })).toMatchObject({ description: expect.stringContaining('Its permission mode is Auto mode.'), alwaysLabel: `Allow starts in ${basename(repo)} with ${claude}` });
     await client.call('projects.setDefaults', { root: repo, defaults: { permissionMode: 'bypassPermissions' } });

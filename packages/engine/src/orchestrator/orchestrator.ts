@@ -152,7 +152,7 @@ export interface OrchestratorDeps {
    * Left out: every start asks, and the card offers no Always allow.
    */
   localStartAllows?: { projectName(projectRoot: string): string | null; has(projectRoot: string, profileId: string): boolean; add(projectRoot: string, profileId: string): void };
-  /** The mode a start on this profile runs in: its name in the app, and whether a session in it never asks and nothing holds it back. */
+  /** The mode a start on this profile runs in: its name in the app, and whether a session in it never asks (`ProviderMode.neverAsks`). */
   startMode(profileId: string | null, mode: PermissionMode): { label: string; neverAsks: boolean };
   /** The permission mode a session is in now; null when it is not known. */
   modeOf(sessionId: string): PermissionMode | null;

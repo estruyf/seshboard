@@ -231,7 +231,7 @@ export function sessionStartPromptText(agent: string, ask: SessionStartAsk): { t
   const covers = ask.notCovered
     ? NOT_COVERED[ask.notCovered]
     : here
-      ? ` On this computer, Always allow lets agents in ${here.project} start any session there with ${here.profile} without asking, until you take it back in the project’s settings.`
+      ? ` On this computer, Always allow lets agents in ${here.project} start sessions there with ${here.profile} without asking, until you take it back in the project’s settings.`
       : ask.stillWorking
         ? ` You picked Always allow for this, but ${ask.stillWorking} sessions started without asking still work, so this one asks.`
         : '';

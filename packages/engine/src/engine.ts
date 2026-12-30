@@ -264,7 +264,6 @@ import { ConfigDirLane } from './profiles/configDirLane.ts';
 import { AccountWatcher } from './profiles/accountWatcher.ts';
 import { ProfileStore, type ProfileRuntime } from './profiles/profileStore.ts';
 import { MultiProfileSource } from './profiles/profileSources.ts';
-import { approvesItself } from './providers/copilot/copilotDriver.ts';
 import { copilotHome } from './providers/copilot/copilotSource.ts';
 import { ProviderProfiles } from './providers/providerProfiles.ts';
 import { createProvider, createProviderUpdater, detectProvider, providerCatalog, type ProviderOptions } from './providers/registry.ts';
@@ -2174,9 +2173,7 @@ export function createEngine(options: EngineOptions): Engine {
       const provider = profiles.providerOf(profileId);
       const own = startedMode(providerCatalog(providerOptions).find((p) => p.id === provider)?.modes ?? [], asked);
       const mode = own?.value ?? asked;
-      // Copilot's Auto mode approves everything itself, as Bypass permissions does. Codex's stays in its sandbox, the
-      // others' check each action, and Don't ask refuses what would ask.
-      return { label: own?.label ?? MODE_WORDS[mode], neverAsks: mode === 'bypassPermissions' || (provider === 'copilot' && approvesItself(mode, {})) };
+      return { label: own?.label ?? MODE_WORDS[mode], neverAsks: mode === 'bypassPermissions' || own?.neverAsks === true };
     },
     modeOf: (id) => (hosts.list().hosts.find((h) => h.sessionId === id) ?? smokeHosts.get(id))?.permissionMode ?? null,
     relayAllows: { has: (...args) => computers?.relayAllowed(...args) ?? false, add: (...args) => computers?.allowRelays(...args) },
