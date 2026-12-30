@@ -144,6 +144,13 @@ describe('context chips', () => {
     expect(store().drafts['s-1']).toBeUndefined();
   });
 
+  it('keeps what is written from outside the box over an earlier message in it', () => {
+    store().setDraft('s-1', { text: 'an earlier message', attachments: [], behind: { text: 'mine', context: [file('/repo/a.ts')] } });
+    store().setOwnDraft('s-1', { text: "the palette's", attachments: [] });
+    store().leaveHistory('s-1');
+    expect(store().drafts['s-1']).toMatchObject({ text: "the palette's", context: [file('/repo/a.ts')] });
+  });
+
   it('forgets a draft once its last chip goes and nothing is typed', () => {
     store().addContext('s-1', [file('/repo/a.ts')]);
     const [chip] = store().drafts['s-1']!.context!;

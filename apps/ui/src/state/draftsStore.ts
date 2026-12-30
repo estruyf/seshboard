@@ -40,6 +40,8 @@ interface DraftsState {
   archivePrompt: ArchivePrompt | null;
   /** The message box changed: keeps it (or forgets an empty one). */
   setDraft(key: string, draft: { text: string; attachments: ImageAttachment[]; fill?: FillState | null; behind?: ComposerDraft['behind'] | null }): void;
+  /** Written from outside the message box (the palette's New session step): that is your own text, so an earlier message ↑ put there makes way first. */
+  setOwnDraft(key: string, draft: { text: string; attachments: ImageAttachment[] }): void;
   /** The box with this key is gone or shows another draft: an earlier message ↑ put in it makes way for what you were writing (`ownDraft`). */
   leaveHistory(key: string): void;
   /** Adds context chips to a box (from the editor, a drop, the Add context picker); one that is there already isn't added again. */
@@ -149,6 +151,10 @@ export const useDrafts = create<DraftsState>()((set, get) => {
       }
       set((s) => ({ drafts: { ...s.drafts, [key]: draft } }));
       settleLater(key, draft);
+    },
+    setOwnDraft: (key, value) => {
+      get().leaveHistory(key);
+      get().setDraft(key, value);
     },
     leaveHistory: (key) => {
       const draft = get().drafts[key];
