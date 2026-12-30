@@ -6,7 +6,7 @@ import { openSidePanelOnStart } from '../../state/sidePanelOnStart.ts';
 import { minimalAlert } from '../composer/minimalComposer.ts';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ArrowDown, ChevronDown, CircleAlert, Coffee, GitBranch, ListTodo, LoaderCircle, NotebookPen, PictureInPicture2, SquareArrowDownLeft, X } from 'lucide-react';
-import { lazy, memo, Suspense, useCallback, useContext, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type ReactNode, type RefObject } from 'react';
+import { lazy, memo, Suspense, useCallback, useContext, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react';
 import { apiRetryLine, canvasSessionKey, isAbsolutePath, joinPath, otherProviderOf, pathInside, projectPrBase, PROVIDER_NAMES, bubbleQuote, replyPrompt, replyWords, simpleQuestions, type CanvasChangeCall, type CanvasChangeStep, type ChangesBase, type GitChanges, type ImageAttachment, type PermissionRequest, type ProviderFeature, type ReplyTarget, type RewindResult, type SendMode, type SlashCommand, type WorkflowRun } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { countRender, RENDER_COUNTS } from '../../lib/renderCounts.ts';
@@ -1519,6 +1519,8 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
   const newSuggestions = useMemo(() => (chatCompanion?.suggestions ?? []).filter((s) => s.state === 'new'), [chatCompanion?.suggestions]);
   const drawMessage = useStableCallback((item: RenderItem) => renderItem(item));
   // Detailed: the tabs, the open thread and what waits. Simple chat has the same conversation, with none of it.
+  // A web link in the conversation, or in a view beside it (a thread, Waiting on you), opens in this session's browser.
+  const openLink = (event: ReactMouseEvent<HTMLElement>) => void (browserPreview && openLinkInBrowser(event, sessionId));
   const detailed = useDetailedChat(
     {
       chat: sessionId,
@@ -1547,6 +1549,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
       summaryOf: summaryOfJob,
       review: jobReview,
       message: drawMessage,
+      links: { onClick: openLink, onContextMenu: (event) => remember.handlers.onContextMenu(event) },
       ...localCompanion,
     },
     scrollRef,
@@ -1811,7 +1814,10 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
       return item && (item.kind === 'user' || item.kind === 'text') ? (item.kind === 'user' ? replyWords(item.text) : item.text) : null;
     },
     onRemember: (text, from) => usePaletteBus.getState().showDialog({ kind: 'remember', text, from, sessionId, root: projectRoot }),
-    onQuote: (text, part) => {
+    onQuote: (text, part, from) => {
+      // A message in a thread goes to the thread's box; one under Waiting on you to the chat's, in Messages.
+      if (detailed.root !== null && from.closest('[data-companion-thread]')) return useDrafts.getState().requestQuote(threadDraftKey(sessionId, detailed.root), text);
+      if (from.closest('[data-companion-view]')) detailed.setTab('messages');
       const to = simple && !(otherProvider && readOnly) ? bubblePart(part, text) : null;
       if (!to) return useDrafts.getState().requestQuote(sessionId, text);
       useCompanionReplies.getState().setReplyTo(sessionId, to);
@@ -3285,7 +3291,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
                 if (inDetailed) threadStepKey(event, detailed.roots, threadRoot, detailed.openThread);
                 if (!event.defaultPrevented) onScrollKey(event);
               }}
-              onClick={(event) => browserPreview && openLinkInBrowser(event, sessionId)}
+              onClick={openLink}
               role="region"
               aria-label="Conversation"
               className={`min-h-0 flex-1 overflow-y-auto ${chatCompanion ? COMPANION_SCROLL : ''} ${terminalMaximized ? 'hidden' : ''}`}

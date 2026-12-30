@@ -22,6 +22,7 @@ import { CompanionTabs } from '../detailed/CompanionTabs.tsx';
 import { detailedModel, saidOf } from '../detailed/detailedModel.ts';
 import { OverviewTab, type CanvasOverview } from '../detailed/OverviewTab.tsx';
 import { AlsoToChat, ThreadPane, ThreadTo, TO_COMPANION, useThreadEscape } from '../detailed/ThreadPane.tsx';
+import type { LinkHandlers } from '../detailed/DetailedChatContext.ts';
 import { threadDraftKey, useDetailedChat, useReadAtEnd } from '../detailed/useDetailedChat.ts';
 import { WaitingView } from '../detailed/WaitingView.tsx';
 import type { DisplayItem, RenderItem } from '../transcript/displayItems.ts';
@@ -64,7 +65,7 @@ const NO_PROMPTS: readonly RemotePrompt[] = [];
  * Overview as here, on the same model. Its answers go to that computer. One from before `companion.later` keeps no
  * times and no Following. Null for a session that isn't a companion's chat.
  */
-export function useRemoteDetailed({ canvases, client, computer, companion, chat, session, messages, items, loaded, complete, cards, prompts, working, active, room, scroller, simple, streaming, composer, message, prompt, loadEarlier }: {
+export function useRemoteDetailed({ canvases, client, computer, companion, chat, session, messages, items, loaded, complete, cards, prompts, working, active, room, scroller, links, simple, streaming, composer, message, prompt, loadEarlier }: {
   /** The canvases of its chat, and how to show one here. */
   canvases: RemoteCanvasesHere;
   client: RpcClient<Contract>;
@@ -87,6 +88,8 @@ export function useRemoteDetailed({ canvases, client, computer, companion, chat,
   /** The room for the chat and its thread; null while it isn't known. */
   room: number | null;
   scroller: RefObject<HTMLDivElement | null>;
+  /** What a click and a right-click on a link do in Messages. */
+  links: LinkHandlers;
   simple: boolean;
   /** What it writes now, for the thread it goes to. */
   streaming: ReactNode;
@@ -219,6 +222,7 @@ export function useRemoteDetailed({ canvases, client, computer, companion, chat,
       putOff: threads ? putOff : null,
       dismissOwn,
       message: draw,
+      links,
       ownRequest,
     },
     scroller,
@@ -299,6 +303,7 @@ export function useRemoteDetailed({ canvases, client, computer, companion, chat,
     roots: detailed.roots,
     root,
     openThread: detailed.openThread,
+    showMessages: () => detailed.setTab('messages'),
     tabs: detailed.value && <CompanionTabs chat={chat} tab={detailed.tab} waiting={detailed.value.waiting} onTab={detailed.setTab} />,
     view: detailed.value && !shows && (
       <div className="@container flex min-h-0 min-w-0 flex-1 flex-col" data-companion-view={detailed.tab}>

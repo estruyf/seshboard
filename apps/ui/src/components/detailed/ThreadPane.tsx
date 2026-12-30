@@ -152,6 +152,7 @@ export function ThreadPane({ root, beside, width, full, onFull, onClose, roots, 
       className={`relative flex min-w-0 flex-col bg-bg ${beside && !full ? 'shrink-0 border-l border-border' : 'flex-1'}`}
       style={{ '--thread-gutter': `${gutter}px`, ...(beside && !full ? { width } : {}) } as CSSProperties}
       onKeyDown={(event) => threadStepKey(event, roots, root, onStep)}
+      {...chat.links}
       data-companion-thread={root}
       data-companion-thread-mode={full ? 'full' : beside ? 'beside' : 'replace'}
     >
@@ -181,7 +182,7 @@ export function ThreadPane({ root, beside, width, full, onFull, onClose, roots, 
             <Button variant="quiet" size="sm" iconOnly icon={<ArrowLeft size={14} aria-hidden />} aria-label="Back to the thread" onClick={() => onSession(null)} data-thread-session-back />
             {known && <span aria-hidden className="lane-fill h-5 w-[3px] shrink-0 rounded-full" />}
             <h3 className="min-w-0 flex-[1_1_8rem] truncate text-ui font-semibold">{known?.title ?? 'Session'}</h3>
-            {known?.pr && <JobPrChip job={known.id} pr={known.pr} />}
+            {known?.pr && <JobPrChip pr={known.pr} />}
             {known && <JobState job={known} />}
             <Button variant="quiet" size="sm" icon={<ArrowUpRight size={13} aria-hidden />} onClick={() => chat.openSession(session)} data-tooltip="Open the whole session here" data-companion-thread-open>
               Open session
