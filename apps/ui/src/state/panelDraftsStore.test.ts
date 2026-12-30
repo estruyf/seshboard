@@ -140,6 +140,9 @@ describe('a review comment or a mod field you are typing', () => {
     useMods.getState().setState(state(false));
     useMods.getState().setState(state(true));
     expect([store().takeUnheard('a', inPane), store().takeUnheard('a', inPane)]).toEqual([true, false]);
+    // Not taken: the next drawing tries again.
+    store().putUnheard('a', inPane);
+    expect(store().takeUnheard('a', inPane)).toBe(true);
     expect(shown('a', inPane, '')).toBe('half');
   });
 });

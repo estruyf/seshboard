@@ -22,7 +22,7 @@ export interface PortForwardsOptions {
 }
 
 /** One server's port on this computer. */
-interface LocalPort {
+export interface LocalPort {
   port: number;
   close(): void;
 }
@@ -221,7 +221,7 @@ function withPort(url: string, port: number): string {
  * A port on this computer whose connections go to `open`: `wanted` when it is free, so a page that calls its API by
  * port finds it, else any (`0` is any). On `127.0.0.1` and `::1` both, since `localhost` can be either.
  */
-async function openPort(wanted: number, open: () => Promise<Duplex>, answerMs: number): Promise<LocalPort> {
+export async function openPort(wanted: number, open: () => Promise<Duplex>, answerMs: number = ANSWER_MS): Promise<LocalPort> {
   const sockets = new Set<Socket>();
   const accept = (socket: Socket) => {
     sockets.add(socket);

@@ -1,4 +1,5 @@
 import type { TextStream } from './lineTransport.ts';
+import { REMOTE_APP_NAME_MAX } from './remoteConstants.ts';
 import { KEY_LENGTH, NoiseError, PAIRING_SECRET_LENGTH, REMOTE_PROTOCOL, type HandshakeMode, type NoiseSession } from './remoteNoise.ts';
 
 /**
@@ -134,14 +135,28 @@ export function engineAddress(url: string): string | null {
 /** The engine's socket for an address from `engineAddress`. */
 export const engineSocketUrl = (address: string) => `${address.replace(/^http/, 'ws')}/ws`;
 
+/** A companion's app as its link carries it. The face is the names of its body and colour, never a picture. */
+export interface RemoteLinkApp {
+  /** Tells this app from another of the same computer; says nothing about the companion. */
+  id: string;
+  name: string;
+  body: string;
+  color: string;
+  /** Drawn as its first letter. */
+  initial?: true;
+}
+
 /**
  * What the remote app's link carries, after `#`. A fragment is never sent in a request, so the website that serves
  * the app never sees the engine's address, its key or the pairing secret.
  *  - `p.<engine key>.<secret>.<engine address>`: Pair a device (the QR code in Settings › Remote);
- *  - `c.<engine key>.<engine address>`: a paired phone learns the engine's new address (a tunnel that restarted).
+ *  - `c.<engine key>.<engine address>`: a paired phone learns the engine's new address (a tunnel that restarted);
+ *  - `a.<engine key>.<secret>.<engine address>.<the app>`: a companion as its own app (docs/remote-access.md), for the
+ *    page under `/apps/`. Its name and face are in it, so the phone can draw the icon before it is paired.
  */
 export type RemoteLink =
   | { kind: 'pair'; enginePublicKey: Uint8Array; secret: Uint8Array; address: string }
+  | { kind: 'app'; enginePublicKey: Uint8Array; secret: Uint8Array; address: string; app: RemoteLinkApp }
   | { kind: 'connect'; enginePublicKey: Uint8Array; address: string };
 
 const encodeText = (text: string) => toBase64Url(new TextEncoder().encode(text));
@@ -155,9 +170,26 @@ const decodeText = (text: string) => {
   }
 };
 
+/** Anyone can make a link, so what it says of the app is checked and cut here. */
+function parseLinkApp(text: string | null): RemoteLinkApp | null {
+  try {
+    const [id, name, body, color, initial] = JSON.parse(text ?? '') as unknown[];
+    if (typeof id !== 'string' || !/^[A-Za-z0-9_-]{8,40}$/.test(id) || typeof name !== 'string' || typeof body !== 'string' || typeof color !== 'string') return null;
+    const shown = name.replace(/[\u0000-\u001f\u007f]/g, '').trim().slice(0, REMOTE_APP_NAME_MAX);
+    if (!shown || !/^[\w-]{1,30}$/.test(body) || !/^[\w-]{1,30}$/.test(color)) return null;
+    return { id, name: shown, body, color, ...(initial === 1 ? { initial: true as const } : {}) };
+  } catch {
+    return null;
+  }
+}
+
 export function remoteLinkFragment(link: RemoteLink): string {
   const key = toBase64Url(link.enginePublicKey);
   const address = encodeText(link.address);
+  if (link.kind === 'app') {
+    const { id, name, body, color, initial } = link.app;
+    return `a.${key}.${toBase64Url(link.secret)}.${address}.${encodeText(JSON.stringify([id, name, body, color, ...(initial ? [1] : [])]))}`;
+  }
   return link.kind === 'pair' ? `p.${key}.${toBase64Url(link.secret)}.${address}` : `c.${key}.${address}`;
 }
 
@@ -171,6 +203,13 @@ export function parseRemoteLink(fragment: string): RemoteLink | null {
     const address = engineAddress(decodeText(parts[3]!) ?? '');
     if (secret?.length !== PAIRING_SECRET_LENGTH || !address) return null;
     return { kind: 'pair', enginePublicKey, secret, address };
+  }
+  if (kind === 'a' && parts.length === 5) {
+    const secret = fromBase64Url(parts[2]!);
+    const address = engineAddress(decodeText(parts[3]!) ?? '');
+    const app = parseLinkApp(decodeText(parts[4]!));
+    if (secret?.length !== PAIRING_SECRET_LENGTH || !address || !app) return null;
+    return { kind: 'app', enginePublicKey, secret, address, app };
   }
   if (kind === 'c' && parts.length === 3) {
     const address = engineAddress(decodeText(parts[2]!) ?? '');
