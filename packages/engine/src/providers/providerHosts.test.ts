@@ -727,6 +727,7 @@ describe('ProviderHosts Up next', () => {
   });
 
   describe('with steered messages the provider drops unread', () => {
+    const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
     /** A turn under way with `a` and `b` steered into it, and `waits` in Up next. */
     const steered = async () => {
       const all = setup();
@@ -996,6 +997,113 @@ describe('ProviderHosts Up next', () => {
       expect(last().queueHold).toBe('stopped');
     });
 
+    describe('and gives back only after the turn has ended', () => {
+      it.each(['now', 'continue'] as const)('goes on with them in the next turn (%s)', async (stop) => {
+        const { hosts, session, calls, last, events, turn, texts } = await steered();
+        session.interrupt = async () => events().state('idle');
+        if (stop === 'now') await send(hosts, 'urgent', 'now');
+        else await hosts.interrupt(ID, 'continue');
+        const next = stop === 'now' ? 'urgent' : 'waits';
+        await vi.waitFor(() => expect(calls.at(-1)).toBe(`send:${next}`));
+        turn.start();
+        events().dropped!(['id-a', 'id-b']);
+        expect(texts()).toEqual(stop === 'now' ? ['a', 'b', 'waits'] : ['a', 'b']);
+        expect(last().queueHold).toBeNull();
+        turn.end();
+        await vi.waitFor(() => expect(calls.at(-1)).toBe('send:a'));
+      });
+
+      it('goes on with one it confirms only in the next turn', async () => {
+        const { hosts, session, calls, last, events, turn } = await steered();
+        const { send: takes } = session;
+        let confirm = (_id: string) => {};
+        session.send = () => new Promise((resolve) => (confirm = resolve));
+        const late = send(hosts, 'late', 'steer');
+        await tick();
+        session.send = takes;
+        session.interrupt = async () => events().state('idle');
+        await send(hosts, 'urgent', 'now');
+        await vi.waitFor(() => expect(calls.at(-1)).toBe('send:urgent'));
+        turn.start();
+        confirm('id-late');
+        await late;
+        events().dropped!(['id-late']);
+        expect(last()).toMatchObject({ queueHold: null, queue: [{ text: 'late' }, { text: 'waits' }] });
+      });
+
+      it('has one that joined the next turn instead, and that turn’s Stop gave back late', async () => {
+        const { hosts, session, last, events, turn, texts } = await steered();
+        const { send: takes } = session;
+        let confirm = (_id: string) => {};
+        session.send = () => new Promise((resolve) => (confirm = resolve));
+        const late = send(hosts, 'late', 'steer');
+        await tick();
+        session.send = takes;
+        turn.end();
+        await tick();
+        turn.start();
+        confirm('id-late');
+        await late;
+        session.interrupt = async () => events().state('idle');
+        await hosts.interrupt(ID);
+        events().dropped!(['id-late']);
+        expect(texts()).toEqual(['late']);
+        expect(last().queueHold).toBe('stopped');
+      });
+
+      it('goes on with them when nothing runs, not when the next message failed', async () => {
+        for (const fails of [false, true]) {
+          const { hosts, session, calls, last, events, turn } = await steered();
+          hosts.dequeue(ID, last().queue[0]!.id);
+          session.interrupt = async () => {};
+          await send(hosts, 'urgent', 'now');
+          const { send: takes } = session;
+          if (fails) session.send = async () => Promise.reject(new Error('offline'));
+          else hosts.dequeue(ID, last().queue[0]!.id);
+          turn.end();
+          await vi.waitFor(() => expect(last().state).toBe(fails ? 'error' : 'idle'));
+          await tick();
+          session.send = takes;
+          if (fails) hosts.dequeue(ID, last().queue[0]!.id);
+          events().dropped!(['id-a']);
+          await tick();
+          if (fails) expect(last()).toMatchObject({ queueHold: 'stopped', queue: [{ text: 'a' }] });
+          else expect(calls.at(-1)).toBe('send:a');
+        }
+      });
+
+      it('keeps one for you after a Stop, also when the provider confirmed it only then', async () => {
+        const { hosts, session, calls, last, events, turn, texts } = await steered();
+        let confirm = (_id: string) => {};
+        session.send = () => new Promise((resolve) => (confirm = resolve));
+        const late = send(hosts, 'late', 'steer');
+        await vi.waitFor(() => expect(last().promptedAt).not.toBeNull());
+        await tick();
+        session.interrupt = async () => events().state('idle');
+        await hosts.interrupt(ID);
+        confirm('id-late');
+        await late;
+        events().dropped!(['id-b', 'id-late']);
+        expect(texts()).toEqual(['b', 'late', 'waits']);
+        expect(last()).toMatchObject({ state: 'idle', queueHold: 'stopped' });
+        turn.start();
+        turn.end();
+        await tick();
+        expect(calls).not.toContain('send:b');
+      });
+
+      it('keeps them for you when nothing waited at a phone’s Stop, also while an agent’s turn runs', async () => {
+        const { hosts, session, last, events, turn, texts } = await steered();
+        hosts.dequeue(ID, last().queue[0]!.id);
+        session.interrupt = async () => events().state('idle');
+        await hosts.interrupt(ID, 'continue');
+        turn.start();
+        events().dropped!(['id-a']);
+        expect(texts()).toEqual(['a']);
+        expect(last().queueHold).toBe('stopped');
+      });
+    });
+
     it('waits for you too when the turn was stopped another way', async () => {
       const { calls, last, events, texts } = await steered();
       events().dropped!(['id-a']);
@@ -1037,15 +1145,23 @@ describe('ProviderHosts Up next', () => {
       expect(texts()).toEqual(['b']);
     });
 
-    it('knows only those of the turn under way', async () => {
-      const { events, turn, last, texts } = await steered();
+    it('knows only those of the turn under way and the one before', async () => {
+      const { hosts, events, turn, last, texts } = await steered();
       events().dropped!(['unknown']);
       expect(last().queueHold).toBeNull();
       turn.end();
-      await Promise.resolve();
+      await tick();
       expect(texts()).toEqual([]);
       events().dropped!(['id-a', 'unknown']);
+      expect(texts()).toEqual(['a']);
+      hosts.dequeue(ID, last().queue[0]!.id);
+      turn.end();
+      // Said twice: still one turn.
+      turn.end();
+      events().dropped!(['id-b']);
       expect(texts()).toEqual([]);
+      events().dropped!(['id-waits']);
+      expect(texts()).toEqual(['waits']);
     });
   });
 

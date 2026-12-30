@@ -152,6 +152,8 @@ interface Host {
   queue: StoredUpNext[];
   /** Messages handed over during the turn under way, by the id the driver gave them: one it drops unread goes back to Up next. */
   handed: Map<string, StoredUpNext>;
+  /** Those of the turn before, which a provider can still give back late, and whether Up next went on after it. */
+  lastTurn: { handed: Map<string, StoredUpNext>; goesOn: boolean };
   /** Only tools that read run (a pipeline's read-only step): every other request is denied before you are asked. */
   readOnly: boolean;
   /** An orchestrator (docs/orchestrator.md): it starts with Seshboard's `orchestrator` MCP server. */
@@ -342,8 +344,11 @@ export class ProviderHosts {
       return { sessionId: params.sessionId, messageUuid: message.id, queued: true };
     }
     const steers = host.inTurn;
+    // Of the turn under way now. When that is over by the time the provider confirms it, it can have joined the next: then of both.
+    const { handed } = host;
     try {
       const messageUuid = await this.deliver(host, params.text, params.attachments, steers, !agentSteer);
+      handed.set(messageUuid, message);
       host.handed.set(messageUuid, message);
       return { sessionId: params.sessionId, messageUuid, queued: false };
     } catch (error) {
@@ -1213,6 +1218,7 @@ export class ProviderHosts {
       stopping: false,
       queue: [],
       handed: new Map(),
+      lastTurn: { handed: new Map(), goesOn: false },
       readOnly: false,
       orchestrator: false,
       appendSystem: null,
@@ -1264,15 +1270,17 @@ export class ProviderHosts {
         host.limitStop = stop;
       },
       dropped: (ids: string[]) => {
-        const messages = ids.flatMap((messageId) => host.handed.get(messageId) ?? []);
+        const { stopping, lastTurn } = host;
+        const late = ids.some((messageId) => lastTurn.handed.has(messageId));
+        const messages = ids.flatMap((messageId) => host.handed.get(messageId) ?? lastTurn.handed.get(messageId) ?? []);
         if (!messages.length) return;
         if (!this.current(host)) return this.keep(id(), messages, true);
-        const { stopping } = host;
         // They wait for you, as after any Stop. Not when Up next goes on anyway: after Send now, or a phone's Stop with something waiting.
-        const goesOn = stopping === 'now' || (stopping === 'continue' && host.queue.length > 0);
+        const goesOn = late ? lastTurn.goesOn && host.info.state !== 'error' : stopping === 'now' || (stopping === 'continue' && host.queue.length > 0);
         host.queue.splice(stopping === 'now' ? 1 : 0, 0, ...messages);
         this.queueChanged(host);
         if (!goesOn) this.update(host, { queueHold: 'stopped' });
+        else void this.next(host);
       },
       state: (state: 'running' | 'idle' | 'error', error?: string) => {
         // Slow to close: the session can run again by now, with another host.
@@ -1286,7 +1294,10 @@ export class ProviderHosts {
         }
         const ended = host.inTurn;
         const stopped = host.stopping;
-        host.handed.clear();
+        if (ended) {
+          host.lastTurn = { handed: host.handed, goesOn: stopped === 'now' || (stopped === 'continue' && host.queue.length > 0) };
+          host.handed = new Map();
+        }
         const limitStop = state === 'error' ? host.limitStop : null;
         host.limitStop = null;
         host.inTurn = false;
