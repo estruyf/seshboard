@@ -2,6 +2,7 @@ import { isAbsolutePath, isWorktreeBase, toPlainText, type ContextItem, type Hos
 import { fillMessage, type FillState } from '../components/savedPrompts/fillModel.ts';
 import type { Choices } from '../components/newSession/choices.ts';
 import { addChips, chipsSummary, type ContextChip } from '../components/composer/contextItems.ts';
+import { trimText } from '../components/composer/tags.ts';
 import { spokenAge } from '../components/sidebar/rowLabel.ts';
 
 /** How long a draft has to stay put before it counts as unsent, so a stray keystroke doesn't mark a session. */
@@ -399,7 +400,7 @@ function intoNewSession<A>(existing: Draft<A> | undefined, prompt: Draft<A>): Dr
   const context = addChips(existing.context ?? [], back.context ?? []);
   return {
     ...existing,
-    text: [existing.text.trim(), back.text.trim()].filter(Boolean).join('\n\n'),
+    text: [trimText(existing.text), trimText(back.text)].filter(Boolean).join('\n\n'),
     attachments: [...existing.attachments, ...back.attachments],
     updatedAt: Math.max(existing.updatedAt, back.updatedAt),
     counted: true,

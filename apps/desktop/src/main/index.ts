@@ -13906,8 +13906,14 @@ async function runGithubNewSessionStep(win: BrowserWindow): Promise<string> {
   if (!root) return 'New session did not open on the throwaway GitHub checkout';
   const fail = async (why: string) => (await emptyNewSessionBox(win), why);
   await js(`${composer}.focus()`);
+  const first32 = `${list}?.querySelector('[role=option][aria-selected=true]')?.dataset.githubOption === 'issue:32'`;
   await win.webContents.insertText('#');
-  if (!(await waitInPage(win, `${list}?.querySelector('[role=option][aria-selected=true]')?.dataset.githubOption === 'issue:32'`, 8_000))) return fail('# opened no list with #32 first');
+  if (!(await waitInPage(win, first32, 8_000))) return fail('# opened no list with #32 first');
+  // With #32 as a pill in the box already: the new prompt takes that text's place, and still has its chip.
+  pressKey(win, 'Return');
+  if (!(await waitInPage(win, "!!document.querySelector('[data-new-session-view] [data-tag-kind=\"issue\"]')", 3_000))) return fail('↩ did not put #32 in the box as a pill');
+  await win.webContents.insertText('#');
+  if (!(await waitInPage(win, first32, 8_000))) return fail('a second # opened no list with #32 first');
   pressKey(win, 'Return', ['alt']);
   const prompt = 'Fix #32: Start a session from a GitHub issue or pull request';
   const name = 'issue-32-start-a-session-from-a-github-issue-or';
@@ -14381,6 +14387,95 @@ async function runCompanionStep(win: BrowserWindow): Promise<string> {
   } finally {
     client.dispose();
     socket.destroy();
+    if (smokeSessionId) await js(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
+  }
+}
+
+/**
+ * What you added to the message box stays with its text, in New session on a folder inside the throwaway profile: a
+ * pasted text comes back with your message after ↑ and ↓ through earlier ones, and stays when a prompt from the / menu
+ * goes over the text; two issues with the same number, from two repositories, both show. Nothing is sent.
+ */
+async function runTextKeepsChipsStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const folder = join(app.getPath('userData'), 'smoke-text-chips');
+  mkdirSync(folder, { recursive: true });
+  const key = `new:${folder}`;
+  const view = '[data-new-session-view]';
+  const box = `document.querySelector('${view} [data-composer]')`;
+  const plain = `${box}?.value.replace(/[\\u2004\\u2005]/g, '')`;
+  const pill = `document.querySelector('${view} [data-tag-kind="paste"]')`;
+  const open = async () => {
+    openDeepLink(`seshboard://new-session?cwd=${encodeURIComponent(folder)}`);
+    return waitInPage(win, `document.querySelector('[data-folder-select]')?.dataset.value === ${JSON.stringify(folder)} && ${box} && !${box}.disabled`, 8_000);
+  };
+  const paste = async () => {
+    await setFieldValue(win, `${view} [data-composer]`, 'see ');
+    await settle(win);
+    await js(`(() => {
+      const box = ${box};
+      box.focus();
+      box.setSelectionRange(4, 4);
+      const data = new DataTransfer();
+      data.setData('text/plain', Array.from({ length: 40 }, (_, i) => 'kept line ' + (i + 1)).join('\\n'));
+      box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    })()`);
+    await settle(win);
+    return waitInPage(win, `!!${pill} && ${plain} === 'see @Pasted text '`, 3_000);
+  };
+  const wrong: string[] = [];
+  try {
+    if (!(await open())) return 'New session did not open on the folder';
+    // ↑ goes to the start of the text first, then to the last message; ↓ from there brings the text back.
+    if (!(await paste())) return 'a long paste did not become a tag';
+    pressKey(win, 'Up');
+    await settle(win);
+    pressKey(win, 'Up');
+    if (!(await waitInPage(win, `!${pill} && ${plain} !== 'see @Pasted text '`, 3_000))) return '↑ did not bring back an earlier message';
+    await settle(win);
+    if (await js(`!!document.querySelector('${view} [data-context-tray] [data-context-chip]')`)) wrong.push('the pasted text stayed next to an earlier message');
+    pressKey(win, 'Down');
+    if (!(await waitInPage(win, `${plain} === 'see @Pasted text '`, 3_000))) return '↓ did not bring the text back';
+    await settle(win);
+    if (!(await js(`!!${pill}`))) wrong.push('↑ then ↓ lost the pasted text');
+
+    // A prompt from the / menu over a text that ends in the tag.
+    if (!(await paste())) return 'a second long paste did not become a tag';
+    await js(`${box}.setSelectionRange(0, 0)`);
+    await win.webContents.insertText('/');
+    const option = `document.querySelector('${view} [data-palette] [data-built-in-prompt]')`;
+    if (!(await waitInPage(win, `!!${option}`, 3_000))) return '/ did not list a built-in prompt';
+    await js(`${option}.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))`);
+    if (!(await waitInPage(win, `!!document.querySelector('${view} [data-saved-prompt-header]')`, 3_000))) return 'picking the prompt did not put it in the box';
+    await settle(win);
+    if (!(await js(`!!${pill}`))) wrong.push('a prompt from the / menu lost the pasted text');
+
+    // Two issues #148: the tag stands for one, the other shows under the box.
+    await js(`document.querySelector('[data-go-home]')?.click()`);
+    if (!(await waitInPage(win, `!document.querySelector('${view}')`, 3_000))) return 'New session did not close';
+    const issue = (repo: string) => ({ id: `smoke-${repo}`, kind: 'github', type: 'issue', repo: `smoke/${repo}`, number: 148, title: `Issue in ${repo}`, url: `https://github.com/smoke/${repo}/issues/148` });
+    const relay = (...repos: string[]) => win.webContents.send(IpcChannel.draftsRelayed, { [key]: { text: 'fix \u2005#\u2005148\u2004 ', attachments: [], updatedAt: Date.now(), counted: true, lostImages: 0, context: repos.map(issue) } });
+    const issuePill = `document.querySelector('${view} [data-tag-kind="issue"]')`;
+    const tray = async () => ((await js(`[...document.querySelectorAll('${view} [data-context-tray] [data-github-chip]')].map((chip) => chip.innerText.trim())`)) as string[]).join(', ');
+    relay('one');
+    await settle(win);
+    if (!(await open()) || !(await waitInPage(win, `!!${issuePill}`, 3_000))) return 'the issue did not show as a pill';
+    relay('one', 'two');
+    await settle(win);
+    const both = await tray();
+    if (!both.includes('Issue in one') || both.includes('Issue in two')) wrong.push(`of two issues #148 the tray shows "${both}"`);
+    // Backspace takes the pill out with its own issue, not the one under the box.
+    await js(`(() => { const box = ${box}; box.focus(); box.setSelectionRange(box.value.length, box.value.length); })()`);
+    pressKey(win, 'Backspace');
+    if (!(await waitInPage(win, `!${issuePill}`, 3_000))) return 'Backspace did not take the pill out';
+    await settle(win);
+    const after = await tray();
+    if (!after.includes('Issue in one') || after.includes('Issue in two')) wrong.push(`without the pill the tray shows "${after}"`);
+    return wrong.length ? wrong.join('; ') : 'ok: a pasted text came back with its message after ↑ and ↓, stayed under a prompt from the / menu, and of two issues #148 one is the pill and one is under the box';
+  } finally {
+    await js(`document.querySelector('[data-go-home]')?.click()`);
+    await waitInPage(win, `!document.querySelector('${view}')`, 3_000);
+    win.webContents.send(IpcChannel.draftsRelayed, { [key]: null });
     if (smokeSessionId) await js(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
   }
 }
@@ -23121,6 +23216,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('new session from an issue (⌥↩) and a pull request (palette), fork caution, not started', () => runGithubNewSessionStep(win), { timeoutMs: 45_000 });
   await step('link with an issue and autostart=1 fills in New session and never starts; another repository is refused', () => runGithubLinkStep(win), { timeoutMs: 45_000 });
   await step('VS Code companion', () => runCompanionStep(win));
+  await step('message box keeps its chips: a pasted text through ↑ and ↓ and under a / prompt, two issues with one number', () => runTextKeepsChipsStep(win));
   await step('browser extension', () => runBrowserExtensionStep(win));
   await step('queue', () => runQueueStep(win));
   await step('answer while working: under a message in Up next and in the conversation, waiting, then as text, gone with a removed message', () => runMidTurnReplyStep(win), { timeoutMs: 45_000 });

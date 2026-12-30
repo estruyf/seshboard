@@ -5,7 +5,7 @@ import { attachmentsAfterSend, blanksLeftText, blanksOf, githubUrl, joinPath, li
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { Button } from '../ui/Button.tsx';
 import { AttachmentThumbs, DropOverlay } from './Attachments.tsx';
-import { addChips, chipToken, longText, promptWithContext, tooLongReason, withPasteTag, type ContextChip } from './contextItems.ts';
+import { addChips, chipsForText, chipToken, longText, promptWithContext, tooLongReason, withPasteTag, type ContextChip } from './contextItems.ts';
 import { ContextTray } from './ContextTray.tsx';
 import { PastedTextDialog } from './PastedTextDialog.tsx';
 import { useComposerTargets } from '../../state/composerTargets.ts';
@@ -28,7 +28,7 @@ import { tokenAtCaret, tokenSpan } from './tokens.ts';
 import { ultrathinkSend } from './ultrathink.ts';
 import { UltrathinkMirror } from './UltrathinkMirror.tsx';
 import { hasMarks, splitMarks } from './messageMarks.ts';
-import { outsideTags, padTag, removeTag, stripTagPads, tagBeforeCaret, tagIndex, type TagLook } from './tags.ts';
+import { outsideTags, padTag, removeTag, stripTagPads, tagBeforeCaret, tagIndex, tagsInText, trimText, type TagLook } from './tags.ts';
 import { useUltrathink } from '../../state/ultrathinkStore.ts';
 import { focusHeld } from '../../lib/focusHeld.ts';
 import { branchOf, linkableSessions } from './sessionLinks.ts';
@@ -369,7 +369,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     }),
     [chips, props.cwd],
   );
-  const chipTagsInText = useMemo(() => chipTags.filter((tag) => tagIndex(text, tag.token) >= 0), [chipTags, text]);
+  const chipTagsInText = useMemo(() => tagsInText(text, chipTags), [chipTags, text]);
   const trayChips = useMemo(() => (chipTagsInText.length ? chips.filter((chip) => !chipTagsInText.some((tag) => tag.id === chip.id)) : chips), [chips, chipTagsInText]);
   const tagTokens = useMemo(() => [...(tagToken ? [tagToken] : []), ...chipTagsInText.map((tag) => tag.token)], [tagToken, chipTagsInText]);
   const tagRoot = tagNow?.root ?? null;
@@ -417,7 +417,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
       onTagRemoved.current?.();
       return;
     }
-    const ids = chipTags.filter((tag) => tag.token === token).map((tag) => tag.id);
+    const ids = chipTagsInText.filter((tag) => tag.token === token).map((tag) => tag.id);
     for (const id of ids) chipsSeen.current.delete(id);
     dropChips(ids);
   };
@@ -433,7 +433,9 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   useEffect(() => {
     const gone: string[] = [];
     for (const tag of chipTags) {
-      if (tagIndex(text, tag.token) >= 0) chipsSeen.current.add(tag.id);
+      if (chipTagsInText.includes(tag)) chipsSeen.current.add(tag.id);
+      // Another chip has its tag now: this one is in the tray, and stays when the tag goes.
+      else if (tagIndex(text, tag.token) >= 0) chipsSeen.current.delete(tag.id);
       else if (chipsSeen.current.has(tag.id)) {
         chipsSeen.current.delete(tag.id);
         gone.push(tag.id);
@@ -983,7 +985,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     // A saved prompt goes over the text, to be filled in; the / and what was typed after it go, the rest stays as what is sent after it.
     const prompt = item.prompt ?? item.builtIn;
     if (prompt) {
-      setText(`${text.slice(0, palette.start)}${text.slice(caret).replace(/^ /, '')}`.trim());
+      setText(trimText(`${text.slice(0, palette.start)}${text.slice(caret).replace(/^ /, '')}`));
       closePalette();
       startPrompt(prompt);
       return;
@@ -1178,6 +1180,9 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   /** Puts a recalled message (or the draft) in the box, caret where it says, and reads out where you are. */
   const applyRecall = (recall: Recall) => {
     const el = ref.current;
+    // The chips go and come back with the text their tags are in; those in the tray stay.
+    if (draftKey !== undefined) useDrafts.getState().replaceContext(draftKey, recall.text, recall.chips ?? [], props.cwd ?? null);
+    else setLocalChips((current) => chipsForText(current, text, recall.text, recall.chips ?? [], props.cwd ?? null));
     setText(recall.text);
     // A trailing no-break space makes a repeated message a change, so it's read out again.
     const said = recallAnnouncement(recall);
@@ -1246,7 +1251,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
         el.setSelectionRange(caret, caret);
         return;
       }
-      const recall = history.current!.recall(route.direction, el.value, el.selectionStart);
+      const recall = history.current!.recall(route.direction, el.value, el.selectionStart, chips.filter((chip) => chipTagsInText.some((tag) => tag.id === chip.id)));
       // At the oldest message ↑ does nothing; with no history at all it moves the caret as usual.
       if (recall || history.current!.browsing) event.preventDefault();
       if (recall) applyRecall(recall);

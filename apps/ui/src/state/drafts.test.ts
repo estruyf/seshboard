@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
+import { padTag } from '../components/composer/tags.ts';
 import {
   changedDrafts,
   countedPreview,
@@ -217,6 +218,12 @@ describe('first prompts', () => {
     expect(settled?.drafts).toEqual({ [newDraftKey('/work/app')]: { ...there, text: 'Add dark mode\n\nFix the login redirect', updatedAt: 2_000 } });
     // While the failed session is still here, it stays in its box.
     expect(settleFirstPrompts({ 's-1': failed }, {}, seen({ hosts: { 's-1': 'error' } }))).toBeNull();
+  });
+
+  it('keeps a tag in the prompt written there a tag when a message comes back next to it', () => {
+    const tag = padTag('@Pasted text');
+    const settled = settleFirstPrompts({ 's-1': draft('Fix it', { form, startIn: '/work/app' }), [newDraftKey('/work/app')]: draft(`${tag} `) }, {}, seen());
+    expect(settled?.drafts[newDraftKey('/work/app')]!.text).toBe(`${tag}\n\nFix it`);
   });
 
   it('keeps a message that did start after all as an ordinary one', () => {

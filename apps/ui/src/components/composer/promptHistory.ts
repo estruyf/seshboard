@@ -1,4 +1,4 @@
-import { parseCompanionReply, parseRunBriefs, type SessionSummary } from '@seshboard/protocol/client';
+import { parseCompanionReply, parseRunBriefs, type ContextItem, type SessionSummary } from '@seshboard/protocol/client';
 import type { DisplayItem } from '../transcript/displayItems.ts';
 import { matches } from '../../lib/shortcuts.ts';
 import { companionOfFolder } from '../../state/companions.ts';
@@ -13,6 +13,8 @@ export interface Recall {
   /** The message shown, 0 for the newest; -1 when it's your draft again. */
   index: number;
   total: number;
+  /** Your draft again: the chips whose tags its text has. An earlier message has none. */
+  chips?: readonly ContextItem[];
 }
 
 /**
@@ -26,6 +28,7 @@ export class PromptHistory {
   private index = -1;
   private draft = '';
   private draftCaret = 0;
+  private draftChips: readonly ContextItem[] = [];
   /** The text last put in the box, to tell whether you edited it since. */
   private shown = '';
 
@@ -47,18 +50,14 @@ export class PromptHistory {
     this.entries = entries;
   }
 
-  /** One step older or newer, from the box's current `text` and `caret`. Null when there is nowhere to go. */
-  recall(direction: HistoryDirection, text: string, caret: number): Recall | null {
+  /** One step older or newer, from the box's current `text`, `caret` and the `chips` whose tags the text has. Null when there is nowhere to go. */
+  recall(direction: HistoryDirection, text: string, caret: number, chips: readonly ContextItem[]): Recall | null {
     if (!this.browsing) {
       if (direction === 'newer' || this.entries.length === 0) return null;
-      this.draft = text;
-      this.draftCaret = caret;
+      this.keepDraft(text, caret, chips);
       return this.show(0);
     }
-    if (text !== this.shown) {
-      this.draft = text;
-      this.draftCaret = caret;
-    }
+    if (text !== this.shown) this.keepDraft(text, caret, chips);
     if (direction === 'older') return this.index + 1 < this.entries.length ? this.show(this.index + 1) : null;
     if (this.index > 0) return this.show(this.index - 1);
     return this.backToDraft();
@@ -91,9 +90,14 @@ export class PromptHistory {
   /** The box was emptied or filled from elsewhere (sent, a link's prompt): start over. */
   reset(): void {
     this.index = -1;
-    this.draft = '';
-    this.draftCaret = 0;
+    this.keepDraft('', 0, []);
     this.shown = '';
+  }
+
+  private keepDraft(text: string, caret: number, chips: readonly ContextItem[]): void {
+    this.draft = text;
+    this.draftCaret = caret;
+    this.draftChips = chips;
   }
 
   private show(index: number): Recall {
@@ -105,7 +109,7 @@ export class PromptHistory {
 
   private backToDraft(): Recall {
     this.index = -1;
-    return { text: this.draft, caret: Math.min(this.draftCaret, this.draft.length), index: -1, total: this.entries.length };
+    return { text: this.draft, caret: Math.min(this.draftCaret, this.draft.length), index: -1, total: this.entries.length, chips: this.draftChips };
   }
 }
 

@@ -17,6 +17,8 @@ vi.mock('./popoutsStore.ts', () => ({
 }));
 vi.mock('./toastStore.ts', () => ({ toast }));
 
+import { newDraftKey } from './drafts.ts';
+import { useDrafts } from './draftsStore.ts';
 import { startFromSelection, useStartUnder } from './startUnderStore.ts';
 
 const summary = (id: string, projectRoot: string, cwd = projectRoot) => sessions.set(id, { id, title: `Session ${id}`, projectRoot, cwd });
@@ -27,6 +29,7 @@ describe('startFromSelection', () => {
     sessions.clear();
     popout.session = null;
     useStartUnder.setState({ request: null, seq: 0 });
+    useDrafts.setState({ drafts: {} });
   });
 
   it('opens New session on the session’s project, filled in, and starts nothing', () => {
@@ -60,6 +63,19 @@ describe('startFromSelection', () => {
     startFromSelection('x\n'.repeat(60), { kind: 'session', sessionId: 's1' });
     expect(useStartUnder.getState().request?.long).toBe(true);
     expect(toast).toHaveBeenCalledWith('The selection is long, so it is in the message as Pasted text.');
+  });
+
+  it('says so and changes nothing when the box has no room for its text or link', () => {
+    summary('s1', '/work/shop');
+    const files = (count: number) => Array.from({ length: count }, (_, i) => ({ kind: 'file' as const, path: `/work/shop/${i}.ts`, directory: false }));
+    useDrafts.getState().addContext(newDraftKey('/work/shop'), files(99));
+    // Room for the link, not for the pasted text too.
+    startFromSelection('x\n'.repeat(60), { kind: 'session', sessionId: 's1' });
+    expect(toast).toHaveBeenCalledExactlyOnceWith('New session’s message box holds up to 100 items. Remove one, then try again.', { tone: 'error' });
+    expect(useStartUnder.getState().request).toBeNull();
+    expect(openNewSession).not.toHaveBeenCalled();
+    startFromSelection('Ship it.', { kind: 'session', sessionId: 's1' });
+    expect(openNewSession).toHaveBeenCalledOnce();
   });
 
   it('from a pop-out, asks the main window to do it', () => {

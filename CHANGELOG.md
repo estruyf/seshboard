@@ -146,6 +146,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 - **A session you close stays closed.** With Codex or another provider, a message that failed as you closed its session showed the session as failed. An agent's message or one from Up next was gone then. It now waits in Up next.
 - **A long text you drop in the message box becomes a tag.** More than 2,000 characters or 25 lines dropped in the box now goes in as a **Pasted text** tag, as when you paste it, instead of filling the box and making it slow. A text longer than a message can hold is refused, and the box says why. The same long text pasted or dropped twice now keeps both. Typing at the end of a message of thousands of lines is quicker too.
 - **A pasted text you no longer see isn't sent.** When New session from selection put its prompt over one that had a long pasted text, or a linked session with the same name, the old one stayed out of sight and went to Claude too. It now goes with the text it was in.
+- **What you add to a message stays with it.** A long pasted text, a linked session, a file or an issue in the message box could get lost, and Claude got only its name: when you pressed ↑ for an earlier message and ↓ to go back, took a message back from Up next, picked a saved prompt over your text, pasted while a message was being sent, or started from an issue that was already in the box. Two issues with the same number from different repositories now both show, and New session from selection says so when the box is full.
 
 ## [1.6.0] - 2026-12-16
 

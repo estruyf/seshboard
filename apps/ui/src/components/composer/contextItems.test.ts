@@ -204,6 +204,13 @@ describe('chipsForText: new text in place of the box’s', () => {
     expect(chips.filter((chip) => tagIndex(next, padTag(chipToken(chip, '/repo')!)) >= 0)).toHaveLength(2);
   });
 
+  it('names a chip from the tray apart from every new one, not only the one whose name it had', () => {
+    const current = addChips([], [paste('Pasted text', 'one'), session('s1', 'Shop')]);
+    const items = [paste('Pasted text', 'new'), paste('Pasted text 2', 'newer'), session('s2', 'Shop'), session('s3', 'Shop (2)')];
+    const next = items.map((item) => padTag(chipToken(item, '/repo')!)).join(' ');
+    expect(bare(chipsForText(current, '', next, items, '/repo'))).toEqual([paste('Pasted text 3', 'one'), session('s1', 'Shop (3)'), ...items]);
+  });
+
   it('keeps a chip whose tag the new text still has, and brings one from the tray back under the name the text uses', () => {
     const kept = addChips([], [paste('Pasted text', 'old')]);
     expect(chipsForText(kept, tag('Pasted text'), `${tag('Pasted text')} and more`, [], '/repo')).toEqual(kept);
