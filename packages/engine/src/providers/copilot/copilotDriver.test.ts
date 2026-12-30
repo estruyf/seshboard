@@ -473,7 +473,8 @@ describe('copilotDriver', () => {
       sdk.session.rpc.queue.withdrawMessage = async ({ messageId, expectedPrompt }) => (sdk.calls.push('withdraw'), { removed: expectedPrompt !== '' && lane.get(messageId) === expectedPrompt && lane.delete(messageId) });
       const { log, events } = recorder();
       events.dropped = (ids) => void log.states.push(`dropped ${ids.join(',')}`);
-      const session = await copilotDriver({ binary, env, createClient: sdk.createClient }).start({ cwd: '/work/demo', model: null, permissionMode: 'default' }, events);
+      const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
+      const session = await driver.start({ cwd: '/work/demo', model: null, permissionMode: 'default' }, events);
       await session.send('Go', []);
       sdk.emit({ type: 'assistant.turn_start', data: {} });
       const read = (id: string) => {
@@ -493,7 +494,7 @@ describe('copilotDriver', () => {
         };
         return answer;
       };
-      return { sdk, session, log, read, holdWithdraw };
+      return { sdk, driver, session, log, read, holdWithdraw };
     };
 
     it('says so before the turn ends, in the order they were sent, and leaves out one it read', async () => {
@@ -521,6 +522,18 @@ describe('copilotDriver', () => {
       await closed.session.close();
       expect(closed.log.states).toEqual(['running', `dropped ${last}`]);
       expect(closed.sdk.calls.slice(-2)).toEqual(['withdraw', 'disconnect']);
+    });
+
+    it('at once when the app quits, without asking Copilot, and leaves out one it read', async () => {
+      const { sdk, driver, session, log, read } = await running();
+      const ids = [await session.send('one', [], true), await session.send('two', [], true)];
+      read(ids[0]!);
+      const quit = driver.dispose();
+      // Before anything is awaited: Up next can't be saved once the database closed.
+      expect(log.states).toEqual(['running', `dropped ${ids[1]}`]);
+      await Promise.all([quit, session.close()]);
+      expect(log.states).toEqual(['running', `dropped ${ids[1]}`]);
+      expect(sdk.calls).not.toContain('withdraw');
     });
 
     it('says nothing when Copilot gives none back: it read it a moment ago, or is too old to', async () => {

@@ -512,6 +512,8 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
 
   /** The sessions running here, by id: an MCP App talks to its server through its session. */
   const running = new Map<string, CopilotSdkSession>();
+  /** For when the app quits: each open session says which steered messages Copilot hasn't read. */
+  const letGo = new Set<() => void>();
   const appsOf = (sessionId: string) => {
     const apps = running.get(sessionId)?.rpc.mcp.apps;
     if (!apps) throw new RpcError('NOT_RUNNING', 'Continue the session to use this.');
@@ -862,6 +864,13 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
         });
         return (takingBack = Promise.all([takingBack, withinTime(Promise.all(all).then(giveBack), TAKE_BACK_MS).then(giveBack)]));
       };
+      /** Copilot stops with the app and can't be asked for them, and what it says later can't be saved any more. */
+      const dropUnread = () => {
+        const ids = [...unread.values()].filter((id) => id !== null);
+        unread.clear();
+        if (ids.length) events.dropped?.(ids);
+      };
+      letGo.add(dropUnread);
       /** Stops under way: a steer sent meanwhile would be thrown away with the turn. */
       let stopping = 0;
       /** How many messages were sent to start a turn. */
@@ -1062,6 +1071,7 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
         },
         async close() {
           closed = true;
+          letGo.delete(dropUnread);
           dropAll();
           off();
           // A Stop that still waits for its messages leaves its abort to this: later it could reach the session opened again.
@@ -1081,6 +1091,10 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
       return gone;
     },
 
-    dispose: stop,
+    async dispose() {
+      for (const drop of letGo) drop();
+      letGo.clear();
+      await stop();
+    },
   };
 }
