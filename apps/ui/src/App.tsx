@@ -12,6 +12,7 @@ import { toggleDoNotDisturb } from './components/notifications/doNotDisturb.ts';
 import { useSessionShortcuts } from './components/session/useSessionShortcuts.ts';
 import { useOverlayShortcuts } from './components/palette/useOverlayShortcuts.ts';
 import { otherModalOpen, overlayOpen } from './lib/modalGuards.ts';
+import { CacheResetNotice } from './components/CacheResetNotice.tsx';
 import { LinkError } from './components/LinkError.tsx';
 import { QuitPrompt } from './components/QuitPrompt.tsx';
 import { ArchiveDraftDialog } from './components/drafts/ArchiveDraftDialog.tsx';
@@ -385,6 +386,7 @@ export function App() {
       )}
       <QuitPrompt />
       <WebPreviewHost />
+      <CacheResetNotice />
       <LinkError />
       {overlay === 'search' && <SearchDialog />}
       {overlay === 'palette' && <CommandPalette />}

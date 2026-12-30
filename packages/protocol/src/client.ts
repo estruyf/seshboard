@@ -6,6 +6,7 @@ export { createRpcClient, RpcError, type RpcClient, type ClientOptions, type Cal
 export { isWireMessage, messagePortTransport, type Transport, type WireMessage } from './wire.ts';
 export type * from './contract.ts';
 export * from './bridge.ts';
+export * from './cacheReset.ts';
 export type * from './sessions.ts';
 export type * from './host.ts';
 export type * from './git.ts';

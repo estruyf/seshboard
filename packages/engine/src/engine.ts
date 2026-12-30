@@ -171,7 +171,7 @@ import { ActionStore, expandCommand, suggestActions } from './actions/actionStor
 import { CanvasCalls } from './canvas/canvasCalls.ts';
 import { CanvasError, CanvasHost, canvasNameFromId, defaultMyFolder, findCanvases, myFolderProblem, type CanvasRunner } from './canvas/canvasHost.ts';
 import { githubRemotes, originRemote } from './canvas/originRemote.ts';
-import { blockedDetails, canvasIdleMs, isPaused, type BlockedReason, REMOTE_FEATURE_PAIR_BACK, type CanvasIdleMinutes, type CanvasPref } from '@seshboard/protocol';
+import { blockedDetails, CACHE_RESET_KEY, type CacheReset, canvasIdleMs, isPaused, type BlockedReason, REMOTE_FEATURE_PAIR_BACK, type CanvasIdleMinutes, type CanvasPref } from '@seshboard/protocol';
 import { SharedFileWatcher } from './actions/sharedFileWatcher.ts';
 import { PersonaStore } from './personas/personaStore.ts';
 import { SavedPromptStore } from './prompts/savedPromptStore.ts';
@@ -1338,7 +1338,10 @@ export function createEngine(options: EngineOptions): Engine {
     return map;
   };
 
-  if (cache.recovered) log('warn', 'Cache database was corrupt; it was moved aside and rebuilt');
+  if (cache.recovered) {
+    const { file, lost } = appState.get(CACHE_RESET_KEY) as unknown as CacheReset;
+    log('warn', `Cache database was corrupt; a new one was made with what could be read from ${file}${lost.length ? ` (not all of: ${lost.join(', ')})` : ''}`);
+  }
   if (cache.fallback) log('warn', `Cache database left untouched (${cache.fallback.reason}); this run uses ${cache.path}`);
 
   // Found again by the Claude Code updater (after an update, and on each check), so new sessions use the version installed now.
