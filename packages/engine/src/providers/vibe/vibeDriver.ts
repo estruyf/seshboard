@@ -850,7 +850,11 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
           }
           void conn.request('callback/result', { sessionId, result: { callbackId: str(open.callback.callbackId) ?? '', output } }).catch((error: Error) => log('warn', `Answering ${requestId}: ${error.message}`));
           events.permissionDone(requestId);
-          if (decision.behavior === 'deny' && decision.interrupt && turnId && loaded) void conn.request('turn/interrupt', { sessionId, expectedTurnId: turnId }).catch(() => {});
+          if (decision.behavior === 'deny' && decision.interrupt) {
+            // A Stop too: a message on its way into this turn mustn't start one of its own.
+            stops++;
+            if (turnId && loaded) void conn.request('turn/interrupt', { sessionId, expectedTurnId: turnId }).catch(() => {});
+          }
         },
         async rename(title: string) {
           // Vibe renames a session with or without it attached, so this goes through the session-less server: it works

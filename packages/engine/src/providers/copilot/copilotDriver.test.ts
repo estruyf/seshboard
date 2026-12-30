@@ -650,6 +650,8 @@ describe('copilotDriver', () => {
       expect(sdk.calls).not.toContain('abort');
       answer();
       await stop;
+      // The refused message started no turn, so the Stop still reaches the one it was for.
+      expect(sdk.calls).toContain('abort');
     });
 
     it('refuses one sent while the turn is being stopped, and takes messages again after', async () => {

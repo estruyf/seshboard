@@ -1,7 +1,7 @@
 import { NO_SCOPE } from '../../companions/lookGuard.ts';
 import { describe, expect, it, vi } from 'vitest';
 import type { PermissionDecision, PermissionRequest } from '@seshboard/protocol';
-import type { DriverEvents, DriverStatus } from '../provider.ts';
+import type { DriverEvents, DriverSession, DriverStatus } from '../provider.ts';
 import { ASK_TIMEOUT_MS, repoConfigRunsPrograms } from '../../host/sideQuestions.ts';
 import { plainRepo, promisesSettled, riskyRepo } from '../../system/testing.ts';
 import { fakeVibeServer, type FakeVibeServer } from './vibeFakes.ts';
@@ -990,6 +990,27 @@ describe('vibeDriver', () => {
     expect(await sent).toMatchObject([{ value: 't-1~e' }, { reason: { message: expect.stringContaining('was stopped before') } }]);
     expect(calls('turn/interrupt')).toMatchObject([{ expectedTurnId: 't-1' }]);
     expect(calls('turn/start')).toHaveLength(1);
+    await session.close();
+  });
+
+  it.each<[string, (session: DriverSession) => unknown]>([
+    ['a Stop', (session) => session.interrupt()],
+    ['a Deny that stops', (session) => session.respond(vibeCardId(S, 'cb-1'), { behavior: 'deny', interrupt: true })],
+  ])('starts no turn after %s for a message on its way into the turn it stopped', async (_, stop) => {
+    const { server, session, calls, starts } = await slowStart();
+    const first = session.send('one', []);
+    await vi.waitFor(() => expect(starts).toHaveLength(1));
+    starts[0]!.answer();
+    await first;
+    await server.ask(callbackRequest('cb-1') as never);
+    let refuse = () => {};
+    server.setHandler('turn/steer', () => new Promise((_resolve, reject) => (refuse = () => reject(notActive()))));
+    const second = session.send('two', [], true).catch((error: Error) => error.message);
+    await vi.waitFor(() => expect(calls('turn/steer')).toHaveLength(1));
+    void stop(session);
+    expect(calls('turn/interrupt')).toHaveLength(1);
+    refuse();
+    expect(await Promise.race([second, vi.waitFor(() => (expect(starts).toHaveLength(2), 'started a turn'))])).toMatch(/was stopped before/);
     await session.close();
   });
 
