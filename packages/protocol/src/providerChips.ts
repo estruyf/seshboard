@@ -1,8 +1,10 @@
-import type { Effort, RemoteModel, RemoteOptions, RemoteProfile, RemoteSession } from '@seshboard/protocol/remote-client';
+import type { Effort } from './host.ts';
+import type { RemoteModel, RemoteOptions, RemoteProfile, RemoteSession } from './remote.ts';
 
 /**
  * The chips of a running session of another provider (GitHub Copilot, Codex, ...): its model, effort and mode, with the
- * provider's own lists, as on the computer (`ProviderSessionControls`). Pure, with tests.
+ * provider's own lists, as on the computer (`ProviderSessionControls`): for the phone, and the app's session on a
+ * paired computer and command palette. Pure, with tests.
  */
 
 type Provider = NonNullable<RemoteProfile['provider']>;
@@ -25,10 +27,10 @@ export function providerProfileOf(options: RemoteOptions | null, session: Pick<R
  * `REMOTE_FEATURE_PROVIDER_EFFORT` in its `hello` features (a running session's `effort` is no sign: older computers
  * send it too); an older one doesn't send each model's levels, and then there is no chip rather than every level.
  */
-export function providerEffortLevels(provider: Provider, models: readonly RemoteModel[], model: string | null, all: readonly Effort[], sent = true): readonly Effort[] | null {
+export function providerEffortLevels(provider: { supports: readonly string[] }, models: readonly Pick<RemoteModel, 'value' | 'supportsEffort' | 'efforts'>[], model: string | null, all: readonly Effort[], sent = true): readonly Effort[] | null {
   if (!sent) return null;
   const current = model ? models.find((m) => m.value === model) : undefined;
-  if (!current?.supportsEffort || !(provider.supports as readonly string[]).includes('effort')) return null;
+  if (!current?.supportsEffort || !provider.supports.includes('effort')) return null;
   return current.efforts ?? all;
 }
 

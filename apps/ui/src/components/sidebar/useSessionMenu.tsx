@@ -140,13 +140,9 @@ export function useSessionMenu(order: readonly string[], onDeleted?: () => void,
   const setUnread = (rows: readonly SessionRowData[], unread: boolean) => {
     for (const { id, remote } of rows) {
       if (remote) setRemoteUnread(client, remote.computerId, remote.sessionId, unread);
-      else if (unread) {
-        keepUnread(id);
-        useSessions.getState().patchSummary(id, { unread: true });
-        void client?.call('sessions.markUnviewed', { sessionId: id }).catch(() => {});
-      } else {
-        useSessions.getState().patchSummary(id, { unread: false, viewedAt: Date.now() });
-        void client?.call('sessions.markViewed', { sessionId: id }).catch(() => {});
+      else {
+        if (unread) keepUnread(id);
+        useSessions.getState().markUnread(client, id, unread);
       }
     }
   };

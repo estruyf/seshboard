@@ -16,6 +16,11 @@ describe('textAfterSend', () => {
     expect(textAfterSend('fix the tests, and lint', 'fix the tests')).toBe(', and lint');
   });
 
+  it('keeps a tag added while sending whole, with its narrow spaces', () => {
+    const tag = '\u2005@\u2005Pasted text\u2004';
+    expect(textAfterSend(`fix the tests ${tag} `, 'fix the tests')).toBe(`${tag} `);
+  });
+
   it('leaves an edited prompt alone', () => {
     expect(textAfterSend('fix all tests', 'fix the tests')).toBe('fix all tests');
     expect(textAfterSend('', 'fix the tests')).toBe('');

@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { padTag } from './tags.ts';
 import { askFromBox, joinSideToken, SIDE_DESCRIPTION, sideKey, splitSideToken, withSideCommand } from './sideToken.ts';
 
 const item = (name: string) => ({ value: `/${name}`, label: `/${name}`, detail: '' });
@@ -61,13 +62,19 @@ describe('/btw in the slash menu', () => {
 
 describe('the Ask button', () => {
   it('asks what is in the box, and opens the panel when there is nothing to ask', () => {
-    expect(askFromBox('  Which files did it touch?\n')).toEqual({ kind: 'ask', question: 'Which files did it touch?' });
-    expect(askFromBox('')).toEqual({ kind: 'open' });
-    expect(askFromBox('   \n ')).toEqual({ kind: 'open' });
+    expect(askFromBox('  Which files did it touch?\n', [])).toEqual({ kind: 'ask', question: 'Which files did it touch?' });
+    expect(askFromBox('', [])).toEqual({ kind: 'open' });
+    expect(askFromBox('   \n ', [])).toEqual({ kind: 'open' });
+  });
+
+  it('asks with a pasted text in the place of its tag', () => {
+    const paste = { kind: 'text' as const, source: 'paste' as const, label: 'Pasted text', text: 'a log' };
+    const other = { ...paste, label: 'Pasted text 2', text: 'not in the question' };
+    expect(askFromBox(`why ${padTag('@Pasted text')} `, [paste, other])).toEqual({ kind: 'ask', question: 'why\n\n```\na log\n```' });
   });
 
   it('routes /btw and a question into the same ask, and a bare /btw to the panel', () => {
-    expect(askFromBox(splitSideToken('/btw What is left to do?').question)).toEqual({ kind: 'ask', question: 'What is left to do?' });
-    expect(askFromBox(splitSideToken('/btw ').question)).toEqual({ kind: 'open' });
+    expect(askFromBox(splitSideToken('/btw What is left to do?').question, [])).toEqual({ kind: 'ask', question: 'What is left to do?' });
+    expect(askFromBox(splitSideToken('/btw ').question, [])).toEqual({ kind: 'open' });
   });
 });

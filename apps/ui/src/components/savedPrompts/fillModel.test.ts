@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { padTag } from '../composer/tags.ts';
 import { blankAria, blanksLeft, chipLabel, fillMessage, fromSegments, insertBlank, promptMeta, removeBlank, replaceBlank, sameScope, slashScore, toSegments, withoutBlank } from './fillModel.ts';
 
 describe('segments', () => {
@@ -30,6 +31,8 @@ describe('filling', () => {
   it('sends the filled prompt, then what was added with a blank line between', () => {
     expect(fillMessage(state, '')).toBe('Fix https://github.com/o/r/pull/142.');
     expect(fillMessage(state, '  Keep the tests.  ')).toBe('Fix https://github.com/o/r/pull/142.\n\nKeep the tests.');
+    // A tag in it stays a tag, for a message that comes back from the queue.
+    expect(fillMessage(state, `${padTag('@Pasted text')} `)).toBe(`Fix https://github.com/o/r/pull/142.\n\n${padTag('@Pasted text')}`);
   });
 
   it('counts the required blanks left', () => {

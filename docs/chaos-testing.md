@@ -40,7 +40,7 @@ npm run chaos:round -- --seed 7000 --targeted --parallel 3     # a round: 4 monk
 | `window` | Sizes down to the minimum, maximise, full screen, zoom, blur and focus with overlays open, the built-in themes, theme imports. |
 | `edges` | Deep links of every kind, the companion socket (garbage, huge messages, wrong tokens, 400 connections), imports and exports of bad files. |
 | `persist` | Pins, a rename, an archive, a draft, the sidebar and the theme across a restart, a quit right after a rename, and a SIGKILL of the app. |
-| `corrupt` | The profile corrupted while the app is closed (preferences, window state, themes, the cache), each variant from the same good profile. |
+| `corrupt` | The profile corrupted while the app is closed (preferences, window state, themes, the cache), each variant from the same good profile. A cache that lost your choices for good (cut off, overwritten) must say so. |
 | `leak` | The heap after GC, DOM nodes, listeners and the engine's RSS over 200 cycles. |
 | `scale` | 3,000 sessions written while the app runs. |
 | `mix` | The monkey, with the world, the engine, git, `gh`, `claude`, links and the window changing under it at random moments. |

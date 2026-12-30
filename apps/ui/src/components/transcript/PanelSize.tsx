@@ -8,12 +8,6 @@ import { SegmentedControl } from '../ui/SegmentedControl.tsx';
 
 type PanelSizing = 'side' | 'half' | 'full';
 
-/** Side or Half for every panel on the right, Full for this one. */
-function choosePanelSize(value: PanelSizing, onChange: (full: boolean) => void): void {
-  if (value !== 'full') useRightPanel.getState().setSizing(value);
-  onChange(value === 'full');
-}
-
 /**
  * Set while the session view is too narrow for a panel beside the conversation (`NARROW_PANEL` in TranscriptView): the
  * panel is a sheet over the conversation, so Side, Half and Full mean nothing there. Each panel's size control then
@@ -28,15 +22,20 @@ const SIZE_LABEL: Record<PanelSizing, string> = { side: 'Side', half: 'Half', fu
  * for every panel on the right, `useRightPanel().sizing`), or the whole session area (Full, this panel). The same in
  * every panel's header: three segments, or one button that names the size and opens the three when the header (a
  * `@container/toolbar`) is narrow. `room` is how much the header needs for the segments: under 420px (`sm`), or
- * under 560px (`lg`) for a header with more in it (Changes, the terminal's tabs).
+ * under 560px (`lg`) for a header with more in it (Changes, the terminal's tabs). `own`: a Side or Half of its own, for
+ * what doesn't share the right side with those panels (a companion's thread).
  */
-export function PanelSize({ full, onChange, room = 'sm' }: { full: boolean; onChange(full: boolean): void; room?: 'sm' | 'lg' }) {
-  const sizing = useRightPanel((s) => s.sizing);
+export function PanelSize({ full, onChange, room = 'sm', own }: { full: boolean; onChange(full: boolean): void; room?: 'sm' | 'lg'; own?: { sizing: 'side' | 'half'; onSizing(sizing: 'side' | 'half'): void } }) {
+  const shared = useRightPanel((s) => s.sizing);
+  const sizing = own?.sizing ?? shared;
   const [menu, setMenu] = useState<{ x: number; y: number } | null>(null);
   const closeSheet = useContext(NarrowSheet);
   if (closeSheet) return <BackToConversation onClick={closeSheet} sheet />;
   const value: PanelSizing = full ? 'full' : sizing;
-  const pick = (next: PanelSizing) => choosePanelSize(next, onChange);
+  const pick = (next: PanelSizing) => {
+    if (next !== 'full') (own?.onSizing ?? useRightPanel.getState().setSizing)(next);
+    onChange(next === 'full');
+  };
   return (
     <>
       <span className={room === 'lg' ? 'contents @max-[560px]/toolbar:hidden' : 'contents @max-[420px]/toolbar:hidden'}>

@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
-import { chatNews, chatRowOf, COMPANION_TABS, doneKey, followsThread, freshReplies, isQueuedJob, newsMarks, nextNews, placeOfWaiting, replyingIn, REMOTE_FEATURE_COMPANION_OWN_ANSWER, REMOTE_FEATURE_COMPANION_SEEN, REMOTE_FEATURE_COMPANION_THREADS, REMOTE_FEATURE_MARK_UNREAD, type ChatNews, type CompanionTab, type NewsMarks, type PermissionDecision, type QuestionAction, type QuestionReply, type RemoteCompanionCard, type RemotePrompt, type RemoteSessions, type ThreadJob, type WaitingItem, type WaitingList } from '@seshboard/protocol/remote-client';
+import { askedInThreads, chatNews, chatRowOf, COMPANION_TABS, doneKey, followsThread, freshReplies, isQueuedJob, newsMarks, nextNews, placeOfWaiting, replyingIn, REMOTE_FEATURE_COMPANION_OWN_ANSWER, REMOTE_FEATURE_COMPANION_SEEN, REMOTE_FEATURE_COMPANION_THREADS, REMOTE_FEATURE_MARK_UNREAD, type AskedHere, type ChatNews, type CompanionTab, type NewsMarks, type PermissionDecision, type QuestionAction, type QuestionReply, type RemoteCompanionCard, type RemotePrompt, type RemoteSessions, type ThreadJob, type WaitingItem, type WaitingList } from '@seshboard/protocol/remote-client';
 import { threadJobs, type Results } from '../lib/chatItems.ts';
 import type { ListedCompanion } from '../lib/companions.ts';
 import { companionJobs, companionWaiting, type CompanionJob } from '../lib/companionWork.ts';
@@ -32,6 +32,12 @@ export interface PhoneDetailed {
   /** The same as the shared model names them, for the names in a text. */
   threadJobs: readonly ThreadJob[];
   waiting: WaitingList;
+  /** The thread each request of its own chat belongs to, by the prompt's id; one without is in the chat only. */
+  ownPlaces: ReadonlyMap<string, string>;
+  /** Its questions that wait in a thread. `key`: the row they were asked on. */
+  threadQuestions: ReadonlyArray<{ asked: AskedHere; root: string; key: string }>;
+  /** The threads where the companion itself waits for your answer. */
+  asking: ReadonlySet<string>;
   /** Everything the computer's sessions ask you. */
   prompts: readonly RemotePrompt[];
   cards: readonly RemoteCompanionCard[];
@@ -162,6 +168,11 @@ export function usePhoneDetailed({ client, features, companion, sessions, rows, 
     return { call: here(list.call), look: here(list.look), later: { overdue: here(list.later.overdue), upcoming: here(list.later.upcoming), aside: here(list.later.aside) } };
   }, [companion, sessions, now, cards, dismissed]);
 
+  const own = sessions.prompts.filter((p) => companion?.sessionId && p.sessionId === companion.sessionId);
+  const ownPlaces = new Map(model ? own.flatMap((prompt) => ((at) => (at === null ? [] : [[prompt.requestId, at] as const]))(model.placePrompt(prompt))) : []);
+  /** The model with where its own requests are, for what goes to them. */
+  const placed = model && { ...model, requests: ownPlaces };
+
   // The first look at a chat with threads: what is there counts as seen.
   const known = loaded && model !== null && seen !== null;
   const lastAt = model?.lastAt;
@@ -201,7 +212,7 @@ export function usePhoneDetailed({ client, features, companion, sessions, rows, 
   const arrive = useRef<(item: WaitingItem) => void>(() => {});
   useEffect(() => {
     if (!looking || !model || !loaded) return;
-    if (hasMore && !placeOfWaiting(model, looking)) {
+    if (hasMore && !placeOfWaiting(placed!, looking)) {
       if (!client) return void (setLooking(null), toast('Not connected', { tone: 'error' }));
       // One part at a time, also when a message comes in meanwhile.
       if (loadingOlder.current) return;
@@ -287,7 +298,7 @@ export function usePhoneDetailed({ client, features, companion, sessions, rows, 
     const thread = model.asks.threads.get(key);
     return thread && seen && THREADS_SEEN in seen && follows(key) ? freshReplies(thread, threadSeen(key, seen)) : 0;
   };
-  const news = simple || !known ? [] : chatNews({ ...model, waiting, seenAt: (key) => (THREADS_SEEN in seen! && follows(key) ? threadSeen(key, seen!) : Infinity), complete: !hasMore });
+  const news = simple || !known ? [] : chatNews({ ...model, requests: ownPlaces, waiting, seenAt: (key) => (THREADS_SEEN in seen! && follows(key) ? threadSeen(key, seen!) : Infinity), complete: !hasMore });
   const setMarks = (next: typeof marks) => {
     NEWS_MARKS.set(companion.key, next);
     setMarksState(next);
@@ -303,7 +314,7 @@ export function usePhoneDetailed({ client, features, companion, sessions, rows, 
   };
   const hasMessage = (item: WaitingItem) => item.kind !== 'own' && item.kind !== 'suggestion';
   const goTo = (item: WaitingItem) => {
-    const place = placeOfWaiting(model, item);
+    const place = placeOfWaiting(placed!, item);
     if (place) return show(place, item);
     if (hasMore && hasMessage(item)) {
       setTab('messages');
@@ -313,6 +324,7 @@ export function usePhoneDetailed({ client, features, companion, sessions, rows, 
     toast('That message is no longer in this chat');
   };
   arrive.current = goTo;
+  const threadQuestions = askedInThreads(model);
   return {
     companion,
     client,
@@ -323,6 +335,9 @@ export function usePhoneDetailed({ client, features, companion, sessions, rows, 
     jobs,
     threadJobs: named,
     waiting,
+    ownPlaces,
+    threadQuestions,
+    asking: new Set([...ownPlaces.values(), ...threadQuestions.map((one) => one.root)]),
     prompts: sessions.prompts,
     cards,
     tab,
@@ -369,7 +384,7 @@ export function usePhoneDetailed({ client, features, companion, sessions, rows, 
     },
     goTo,
     placeOf: (item) => {
-      const place = placeOfWaiting(model, item);
+      const place = placeOfWaiting(placed!, item);
       return place ? (place.thread === null ? 'message' : 'thread') : hasMore && hasMessage(item) ? 'message' : null;
     },
     finding: looking !== null,

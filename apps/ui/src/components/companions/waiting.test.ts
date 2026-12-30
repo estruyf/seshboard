@@ -36,6 +36,7 @@ describe('one count for the tab, the rail and the sidebar', () => {
   it('adds what the companion’s own session asks, and nothing of another one', () => {
     expect(ownRequests([request({ sessionId: 'chat' }), request({ requestId: 'r2', sessionId: 'other' })], 'chat').map((one) => one.id)).toEqual(['r1']);
     expect(ownRequests([request()], null)).toEqual([]);
+    expect(ownRequests([request({ sessionId: 'chat', toolUseId: 'call', agentId: null })], 'chat')[0]!.call).toEqual({ toolUseId: 'call', subagent: false, createdAt: 5 });
   });
 });
 

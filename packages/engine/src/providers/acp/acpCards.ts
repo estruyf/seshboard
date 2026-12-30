@@ -9,10 +9,16 @@ const str = (v: unknown): string | null => (typeof v === 'string' && v ? v : nul
 /** The first web address in a text (a fetch's title names it). */
 const firstUrl = (text: string | null): string | null => (text ? (/https?:\/\/[^\s"'<>)]+/.exec(text)?.[0] ?? null) : null);
 
+/** The first file or folder a tool call names. Read loosely, as the agent's other fields are: one of another shape names none. */
+export function acpPath(call: AcpToolCall): string | null {
+  const locations: unknown = call.locations;
+  return (Array.isArray(locations) ? locations : []).map((l: { path?: unknown } | null) => l?.path).find((path) => typeof path === 'string') ?? null;
+}
+
 /** The first diff a tool call shows (an edit's). */
 function diffOf(call: AcpToolCall): { path: string; oldText: string; newText: string; added: boolean } | null {
-  for (const item of call.content ?? []) {
-    if (item.type !== 'diff' || typeof item.path !== 'string') continue;
+  for (const item of Array.isArray(call.content) ? call.content : []) {
+    if (item?.type !== 'diff' || typeof item.path !== 'string') continue;
     const oldText = typeof item.oldText === 'string' ? item.oldText : '';
     const meta = item._meta && typeof item._meta === 'object' ? (item._meta as Record<string, unknown>) : {};
     return { path: item.path, oldText, newText: typeof item.newText === 'string' ? item.newText : '', added: meta.kind === 'add' || item.oldText === null || item.oldText === undefined };
@@ -29,7 +35,7 @@ function diffOf(call: AcpToolCall): { path: string; oldText: string; newText: st
  */
 export function acpToolCard(call: AcpToolCall, name: string | null = null): { toolName: string; input: Record<string, unknown> } {
   const title = str(call.title);
-  const path = call.locations?.find((l) => typeof l.path === 'string')?.path ?? null;
+  const path = acpPath(call);
   const raw = call.rawInput && typeof call.rawInput === 'object' && !Array.isArray(call.rawInput) ? (call.rawInput as Record<string, unknown>) : null;
   switch (call.kind) {
     case 'execute':

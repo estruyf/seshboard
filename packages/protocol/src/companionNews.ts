@@ -35,6 +35,8 @@ export interface ChatNewsInput {
   /** Its questions, by the row they show on. */
   asked: ReadonlyMap<string, readonly Pick<AskedHere, 'open'>[]>;
   waiting: Pick<WaitingList, 'call'>;
+  /** The thread each request of its own chat belongs to, by its id (`threadOfRequest`); one without is in the chat only. */
+  requests?: ReadonlyMap<string, string>;
   /** Up to when you have seen a thread you follow; Infinity for one that never counts as new. */
   seenAt(root: string): number;
   /** The whole conversation is loaded. Until then, what has no message here is in the part above it. */
@@ -45,7 +47,7 @@ export interface ChatNewsInput {
 const cardRow = (id: string) => `companion-card:${id}`;
 
 /** Where an item of Waiting on you is: its message, the thread it is in, and its row in the chat. Null when it has no message here. */
-export function placeOfWaiting(model: Pick<ChatNewsInput, 'asks' | 'main' | 'rowOf' | 'asked'>, item: Pick<WaitingItem, 'kind' | 'id' | 'job'>): { key: string; thread: string | null } | null {
+export function placeOfWaiting(model: Pick<ChatNewsInput, 'asks' | 'main' | 'rowOf' | 'asked' | 'requests'>, item: Pick<WaitingItem, 'kind' | 'id' | 'job'>): { key: string; thread: string | null } | null {
   const { asks, rowOf } = model;
   // A run of steps is one row: the thread is by one of its steps.
   const inside = (row: string) => [row, ...[...rowOf].flatMap(([key, of]) => (of === row && key !== row ? [key] : []))];
@@ -62,8 +64,22 @@ export function placeOfWaiting(model: Pick<ChatNewsInput, 'asks' | 'main' | 'row
     const row = cardRow(item.id);
     return model.main.some((one) => one.key === row) ? { key: row, thread: asks.threads.has(row) ? row : null } : null;
   }
+  if (item.kind === 'own') {
+    const thread = model.requests?.get(item.id);
+    return thread === undefined ? null : { key: thread, thread };
+  }
   const root = item.job === null ? undefined : asks.rootOf.get(item.job);
   return root === undefined ? null : { key: root, thread: root };
+}
+
+/** Its questions that wait in a thread, with the thread and the row they were asked on: each shows there and in Messages. */
+export function askedInThreads<A extends Pick<AskedHere, 'open'>>(model: Pick<ChatNewsInput, 'asks' | 'main' | 'rowOf'> & { asked: ReadonlyMap<string, readonly A[]> }): Array<{ asked: A; root: string; key: string }> {
+  return [...model.asked].flatMap(([key, list]) =>
+    list.flatMap((asked) => {
+      const thread = asked.open && !asked.open.later ? placeOfWaiting(model, { kind: 'question', id: asked.open.id, job: null })?.thread : null;
+      return thread ? [{ asked, root: thread, key }] : [];
+    }),
+  );
 }
 
 /** The row of the chat a thread shows under. A thread can hang off a message that is in another thread itself. */
@@ -89,9 +105,9 @@ export function chatNews(input: ChatNewsInput): ChatNews[] {
     news.set(key, { ...now, needs: now.needs + (add.needs ?? 0), fresh: now.fresh + (add.fresh ?? 0), at: Math.max(now.at, add.at), waits: now.waits ?? add.waits ?? null });
   };
   for (const item of input.waiting.call) {
-    // A request of its own chat has its card over the message box, always in sight.
-    if (item.kind === 'own') continue;
     const place = placeOfWaiting(input, item);
+    // A request of the chat itself has its card at the end of it, by the message box.
+    if (item.kind === 'own' && !place) continue;
     if (place) put(place.thread ?? place.key, place.thread, { needs: 1, at: item.at, waits: item });
     else if (!input.complete) news.set(`waiting:${item.key}`, { key: `waiting:${item.key}`, row: null, thread: null, needs: 1, fresh: 0, at: item.at, waits: item });
   }

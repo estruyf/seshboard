@@ -65,6 +65,7 @@ describe('createVibeAppServer', () => {
     expect(error).toBeInstanceOf(VibeServerError);
     expect(error).toMatchObject({ code: 'rpc', rpcCode: -32601 });
     expect((error as Error).message).toContain('boom');
+    await expect(server.request('broken' as 'setup/status', {})).rejects.toMatchObject({ code: 'rpc', rpcCode: 'internal_error' });
   });
 
   it('rejects what it has no answer for with notInstalled when the binary is missing', async () => {

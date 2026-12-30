@@ -1,4 +1,4 @@
-import type { NamedCompanion, PermissionRequest, WaitingInput, WaitingJob } from '@seshboard/protocol/client';
+import type { NamedCompanion, ChatRequest, PermissionRequest, RemotePrompt, WaitingInput, WaitingJob } from '@seshboard/protocol/client';
 import type { RowStatus } from '../../state/sidebarRows.ts';
 import { parseRemoteRowId } from '../../state/remoteSelection.ts';
 import { toolLabel } from '../computers/computerPrompts.ts';
@@ -23,13 +23,19 @@ export function waitingAsk(ask: JobAsk | null): WaitingJob['ask'] {
   return { id: jobAskId(ask) ?? 'there', text, want: kind ? WANT[kind] : 'Needs you', at };
 }
 
+/** A request of the companion's own chat, with what says which thread it belongs to. */
+export type OwnAsk = NonNullable<WaitingInput['own']>[number] & { call: ChatRequest };
+
+/** What a request's place in the conversation is read from, here and on a paired computer. */
+export const callOf = (request: PermissionRequest | RemotePrompt): ChatRequest => ({ toolUseId: request.toolUseId, subagent: 'agentId' in request ? request.agentId !== null : 'subagent' in request && request.subagent === true, createdAt: request.createdAt });
+
 /** The companion's own requests: a permission or a question of its chat's session. */
-export const ownRequests = (requests: Iterable<PermissionRequest>, chat: string | null): NonNullable<WaitingInput['own']> =>
+export const ownRequests = (requests: Iterable<PermissionRequest>, chat: string | null): OwnAsk[] =>
   [...requests]
     .filter((r) => chat !== null && r.sessionId === chat)
     .map((request) => {
       const ask = waitingAsk({ kind: 'local', request })!;
-      return { id: request.requestId, text: ask.text || toolLabel(request.toolName), want: ask.want, at: request.createdAt };
+      return { id: request.requestId, text: ask.text || toolLabel(request.toolName), want: ask.want, at: request.createdAt, call: callOf(request) };
     });
 
 /** A session in the chat's words, for the list. A session on another computer goes by its own id there in what Later keeps. */

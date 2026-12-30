@@ -1,15 +1,19 @@
+/** The longest token looked for: `files.search` takes no longer query. */
+const MAX_TOKEN = 500;
+
 /**
  * Finds the `/command`, `@path` or `#issue` token the caret is in; each starts the text or follows whitespace. A `#`
  * in the middle of a word (`C#`, a URL's `#fragment`) or after another `#` (a Markdown heading) is plain text.
+ * Runs on every key, so it reads only the word before the caret, never the whole text.
  */
 export function tokenAtCaret(text: string, caret: number): { kind: 'slash' | 'file' | 'issue'; start: number; query: string } | null {
-  const before = text.slice(0, caret);
-  const slash = /(^|\s)\/([\w:.-]*)$/.exec(before);
-  if (slash) return { kind: 'slash', start: caret - slash[2]!.length - 1, query: slash[2]! };
-  const at = /(^|\s)@([^\s@]*)$/.exec(before);
-  if (at) return { kind: 'file', start: caret - at[2]!.length - 1, query: at[2]! };
-  const hash = /(^|\s)#([^\s#]*)$/.exec(before);
-  if (hash) return { kind: 'issue', start: caret - hash[2]!.length - 1, query: hash[2]! };
+  let start = caret;
+  while (start > 0 && !/\s/.test(text[start - 1]!)) if (caret - --start > MAX_TOKEN + 1) return null;
+  const word = text.slice(start, caret);
+  const query = word.slice(1);
+  if (/^\/[\w:.-]*$/.test(word)) return { kind: 'slash', start, query };
+  if (/^@[^@]*$/.test(word)) return { kind: 'file', start, query };
+  if (/^#[^#]*$/.test(word)) return { kind: 'issue', start, query };
   return null;
 }
 

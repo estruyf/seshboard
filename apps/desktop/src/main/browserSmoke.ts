@@ -872,6 +872,158 @@ export async function runBrowserWindowStep(win: BrowserWindow, deps: BrowserSmok
   }
 }
 
+/** Makes a browser profile in Settings › Browser, which is open; its id, or what went wrong. */
+async function makeProfile(win: BrowserWindow, name: string): Promise<{ id: string } | { wrong: string }> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const id = `[...document.querySelectorAll('[data-browser-profile] [data-browser-profile-name]')].find((input) => input.value === ${JSON.stringify(name)})?.closest('[data-browser-profile]')?.dataset.browserProfile`;
+  await js(`${q('[data-new-browser-profile]')}.click()`);
+  if (!(await waitInPage(win, q('[data-new-browser-profile-name]'), 2_000))) return { wrong: 'New profile showed no form' };
+  await setFieldValue(win, '[data-new-browser-profile-name]', name);
+  await js(`${q('[data-new-browser-profile-create]')}.click()`);
+  if (!(await waitInPage(win, `!${q('[data-new-browser-profile-form]')} && !!(${id})`, 5_000))) return { wrong: `${name} was not created` };
+  return { id: String(await js(id)) };
+}
+
+/**
+ * "browser profiles in a pop-out": with two browser profiles and a session's tab in the first, the session in a window of
+ * its own keeps that tab in the first (its page sees that profile's data), and its toolbar's menu lists both and marks
+ * the one in use. A profile made in the main window shows there at once, and goes when it is deleted. Choosing another,
+ * Reset profile… and Browser profiles… (Settings in the main window) work there. Move back keeps the profile chosen
+ * there, and Reset profile… asks in the browser's own window too. The profiles are deleted again.
+ */
+export async function runPopoutProfilesStep(win: BrowserWindow, deps: BrowserSmokeDeps & { popoutOf(sessionId: string): BrowserWindow | undefined; browserWindowOf(sessionId: string): BrowserWindow | undefined; shotOf(win: BrowserWindow, name: string): Promise<void> }): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const url = `${await site()}profile`;
+  deps.setBrowser(true);
+  const settings = async (): Promise<boolean> => {
+    if (!(await js(`!!${q('[data-settings]')}`))) await js(`${q('[data-open-settings]')}.click()`);
+    if (!(await waitInPage(win, q('[data-settings-section="browser"]'), 3_000))) return false;
+    await js(`${q('[data-settings-section="browser"]')}.click()`);
+    return waitInPage(win, q('[data-settings-page="browser"] [data-new-browser-profile]'), 3_000);
+  };
+  const closeSettings = async () => {
+    await js(`${q('[data-close-settings]')}?.click()`);
+    return waitInPage(win, `!${q('[data-settings]')}`, 3_000);
+  };
+  const remove = async (id: string): Promise<boolean> => {
+    if (!(await waitInPage(win, q(`[data-browser-profile-delete="${id}"]`), 3_000))) return false;
+    await js(`${q(`[data-browser-profile-delete="${id}"]`)}.click()`);
+    if (!(await waitInPage(win, q(`[data-delete-browser-profile-dialog="${id}"] [data-confirm]`), 2_000))) return false;
+    await js(`${q(`[data-delete-browser-profile-dialog="${id}"] [data-confirm]`)}.click()`);
+    return waitInPage(win, `!${q(`[data-browser-profile="${id}"]`)}`, 8_000);
+  };
+  const made: string[] = [];
+  let sessionId = '';
+  try {
+    if (!(await settings())) return 'Settings › Browser did not open';
+    for (const name of ['Pop A', 'Pop B']) {
+      const profile = await makeProfile(win, name);
+      if ('wrong' in profile) return profile.wrong;
+      made.push(profile.id);
+    }
+    const [a, b] = made as [string, string];
+    if (!(await closeSettings())) return 'Settings did not close';
+
+    // A session's tab, moved to the first profile, with something of its own in it.
+    await js(`${q('[data-nav="home"]')}.click()`);
+    const row = `[...document.querySelectorAll('[data-session-list] [data-session-id]')].find((r) => r.textContent.includes('Fix the cart button typo'))`;
+    if (!(await waitInPage(win, row, 5_000))) return 'the demo session "Fix the cart button typo" is not in the sidebar';
+    sessionId = (await js(`${row}.dataset.sessionId`)) as string;
+    await js(`${row}.click()`);
+    const S = `[data-current-session="${sessionId}"]`;
+    const P = `${S} [data-web-preview]`;
+    const rail = q(`${S} [data-tool-rail] [data-toggle-web]`);
+    if (!(await waitInPage(win, rail, 5_000))) return 'the session has no Browser button on its rail';
+    if (!(await js(`!!${q(P)}`))) await js(`${rail}.click()`);
+    if (!(await waitInPage(win, q(`${P} [data-browser-address]`), 3_000))) return 'the Browser button did not open the panel';
+    await setFieldValue(win, `${P} [data-browser-address]`, url.replace('http://', ''));
+    await js(`${q(`${P} [data-browser-address]`)}.form.requestSubmit()`);
+    const pageIn = (host: BrowserWindow, id: string) =>
+      webContents.getAllWebContents().find((c) => c.getType() === 'webview' && !c.isDestroyed() && c.hostWebContents === host.webContents && c.session === session.fromPartition(`persist:browser-${id}`) && c.getURL().startsWith(url) && c.getTitle() === 'Smoke profile');
+    const stored = async (page: WebContents | undefined) => (page ? String(await page.executeJavaScript("localStorage.getItem('smoke-popout')").catch(() => '?')) : '?');
+    // A toolbar's profile menu, opened; and a pick in it.
+    const menu = async (target: BrowserWindow, wait: string): Promise<boolean> => {
+      if (!(await waitInPage(target, q('[data-web-preview-toolbar] [data-browser-profile-switch]'), 5_000))) return false;
+      if (!(await target.webContents.executeJavaScript(`!!${q('[data-browser-profile-switch-to="default"]')}`))) await target.webContents.executeJavaScript(`${q('[data-web-preview-toolbar] [data-browser-profile-switch]')}.click()`);
+      return waitInPage(target, wait, 3_000);
+    };
+    const to = (id: string) => q(`[data-browser-profile-switch-to="${id}"]`);
+    const using = (id: string) => q(`[data-web-preview-toolbar] [data-browser-profile-switch="${id}"]`);
+    if (!(await menu(win, to(a)))) return "the panel's profile menu in the main window does not list the first profile";
+    await js(`${to(a)}.click()`);
+    if (!(await until(() => pageIn(win, a) !== undefined, 10_000))) return "the page did not load in the first profile";
+    await pageIn(win, a)!.executeJavaScript("localStorage.setItem('smoke-popout', 'A'); true");
+
+    await js(`${q(`${S} [data-open-in-new-window]`)}.click()`);
+    if (!(await until(() => deps.popoutOf(sessionId) !== undefined, 5_000))) return 'the pop-out did not open';
+    const pop = deps.popoutOf(sessionId)!;
+    const popJs = (code: string) => pop.webContents.executeJavaScript(code);
+    if (!(await waitInPage(pop, q('[data-web-preview-toolbar] [data-browser-profile-switch]'), 20_000))) return 'the pop-out does not show the Browser panel';
+    // Both profiles in its menu, the tab's own marked.
+    if (!(await menu(pop, `${to(a)} && ${to(b)}`))) return `the pop-out's profile menu does not list both profiles (${String(await popJs(`[...document.querySelectorAll('[data-browser-profile-switch-to]')].map((e) => e.textContent.trim()).join(', ')`))})`;
+    if (!(await popJs(`(${to(a)}.closest('[aria-checked]') ?? ${to(a)}).getAttribute('aria-checked') === 'true'`))) return 'the tab left its browser profile when its session moved to a window of its own';
+    await deps.shotOf(pop, 'popout-browser-profiles.png');
+    if (!(await until(() => pageIn(pop, a) !== undefined, 10_000)) || (await stored(pageIn(pop, a))) !== 'A') return "the pop-out's page is not in the tab's browser profile";
+    await popJs(`${to(a)}.click()`);
+
+    // One made in the main window shows in the pop-out, and goes when it is deleted.
+    if (!(await settings())) return 'Settings did not open again';
+    const late = await makeProfile(win, 'Pop C');
+    if ('wrong' in late) return late.wrong;
+    made.push(late.id);
+    if (!(await menu(pop, to(late.id)))) return 'a profile made in the main window does not show in the pop-out';
+    if (!(await remove(late.id))) return 'the third profile was not deleted';
+    made.pop();
+    if (!(await waitInPage(pop, `!${to(late.id)}`, 3_000))) return 'a profile deleted in the main window stays in the pop-out';
+    if (!(await closeSettings())) return 'Settings did not close again';
+
+    // Choosing another, and Reset profile…, there.
+    if (!(await menu(pop, to(b)))) return "the pop-out's profile menu did not open again";
+    await popJs(`${to(b)}.click()`);
+    if (!(await waitInPage(pop, `!!${using(b)}`, 3_000)) || !(await until(() => pageIn(pop, b) !== undefined, 10_000))) return 'choosing the second profile in the pop-out did not load the page in it';
+    await pageIn(pop, b)!.executeJavaScript("localStorage.setItem('smoke-popout', 'B'); true");
+    const reset = `[data-reset-browser-profile-dialog="${b}"]`;
+    await menu(pop, q('[data-browser-profile-switch-reset]'));
+    await popJs(`${q('[data-browser-profile-switch-reset]')}.click()`);
+    if (!(await waitInPage(pop, `${q(reset)}?.textContent.includes('Reset Pop B?')`, 3_000))) return 'Reset profile… in the pop-out did not ask, or does not name the profile';
+    await popJs(`${q(`${reset} [data-confirm]`)}.click()`);
+    if (!(await waitInPage(pop, `!${q(reset)}`, 8_000))) return 'the Reset dialog stayed in the pop-out';
+    let left = '';
+    for (const end = Date.now() + 8_000; left !== 'null' && Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 100))) left = await stored(pageIn(pop, b));
+    if (left !== 'null') return `after Reset in the pop-out the profile still has its data (${left})`;
+
+    // Browser profiles… opens Settings in the main window, at the profiles.
+    await menu(pop, q('[data-browser-manage-profiles]'));
+    await popJs(`${q('[data-browser-manage-profiles]')}.click()`);
+    if (!(await waitInPage(win, q('[data-settings-page="browser"] [data-setting-flash="browser-profiles"]'), 5_000))) return 'Browser profiles… in the pop-out did not open Settings › Browser at its profiles in the main window';
+    if (!(await closeSettings())) return 'Settings did not close after Browser profiles…';
+
+    // Back in the main window the tab is in the profile chosen there.
+    await popJs(`${q('[data-move-to-main-window]')}.click()`);
+    if (!(await until(() => deps.popoutOf(sessionId) === undefined, 5_000))) return 'Move back did not close the pop-out';
+    if (!(await waitInPage(win, `!!${q(`${P} [data-browser-profile-switch="${b}"]`)}`, 8_000)) || !(await until(() => pageIn(win, b) !== undefined, 10_000))) return 'after Move back the tab is not in the profile chosen in the pop-out';
+
+    // The browser in a window of its own: the same menu, and its dialog.
+    await js(`${q(`${P} [data-browser-pop-out]`)}.click()`);
+    if (!(await until(() => deps.browserWindowOf(sessionId) !== undefined, 5_000))) return 'the browser window did not open';
+    const browser = deps.browserWindowOf(sessionId)!;
+    if (!(await waitInPage(browser, `!!${using(b)}`, 20_000))) return 'the browser window does not show the tab in its profile';
+    if (!(await menu(browser, `${to(a)} && ${to(b)}`))) return "the browser window's profile menu does not list both profiles";
+    await browser.webContents.executeJavaScript(`${q('[data-browser-profile-switch-reset]')}.click()`);
+    if (!(await waitInPage(browser, q(reset), 3_000))) return 'Reset profile… in the browser window showed no dialog';
+    return 'ok: the tab kept its browser profile and its data in the pop-out, whose menu lists both and marks it; one made and deleted in the main window came and went there; choosing another, Reset and Browser profiles… worked there; Move back kept the profile chosen; the browser window lists both and asks before Reset';
+  } finally {
+    for (const open of [deps.popoutOf(sessionId), deps.browserWindowOf(sessionId)]) if (open && !open.isDestroyed()) open.close();
+    await until(() => !deps.popoutOf(sessionId) && !deps.browserWindowOf(sessionId), 5_000);
+    // Deleting the profiles closes their tabs.
+    if (await settings()) for (const id of made) await remove(id);
+    await closeSettings();
+    if (sessionId) await js(`${q(`[data-session-list] [data-session-id="${sessionId}"]`)}?.click()`);
+    await waitInPage(win, q(`[data-current-session="${sessionId}"]`), 3_000);
+    await js(`${q('[data-current-session] [data-web-preview-close]')}?.click()`);
+  }
+}
+
 /**
  * "browser pick": a session's page is marked as one (its menu sends to the message). Pick an element outlines what the
  * pointer is over, Esc stops it, and a click puts the element in the message as a chip with its picture, without the
@@ -1307,7 +1459,10 @@ export async function runBrowserProfilesStep(win: BrowserWindow, deps: BrowserSm
   await waitInPage(win, q('[data-new-browser-profile-name]'), 2_000);
   await setFieldValue(win, '[data-new-browser-profile-name]', 'smoke a');
   await js(`${q('[data-new-browser-profile-create]')}.click()`);
-  if (!(await waitInPage(win, `${q('[data-new-browser-profile-form] [role=alert]')}?.textContent.includes('already there')`, 3_000))) return 'a second profile called smoke a was not refused';
+  if (!(await waitInPage(win, `${q('[data-new-browser-profile-form] [role=alert]')}?.textContent.includes('already there')`, 3_000))) {
+    // Seen once, not again in 300 tries: say what the form showed.
+    return `a second profile called smoke a was not refused (the form: ${String(await js(`${q('[data-new-browser-profile-form]')}?.innerText ?? 'gone'`))})`;
+  }
   await js(`[...document.querySelectorAll('[data-new-browser-profile-form] button')].find((b) => b.textContent.trim() === 'Cancel').click()`);
   await deps.shot('browser-profiles-settings');
   await js(`${q('[data-close-settings]')}.click()`);
@@ -1420,7 +1575,8 @@ export async function runBrowserProfilesStep(win: BrowserWindow, deps: BrowserSm
     await js(`${q(`[data-browser-profile-delete="${id}"]`)}.click()`);
     if (!(await waitInPage(win, q(`[data-delete-browser-profile-dialog="${id}"] [data-confirm]`), 2_000))) return 'Delete profile did not ask first';
     await js(`${q(`[data-delete-browser-profile-dialog="${id}"] [data-confirm]`)}.click()`);
-    if (!(await waitInPage(win, `!${q(`[data-browser-profile="${id}"]`)}`, 8_000))) return 'a deleted profile stayed in the list';
+    // The list hears of it before the dialog, which would close the next one's in its place.
+    if (!(await waitInPage(win, `!${q(`[data-browser-profile="${id}"]`)} && !${q('[data-delete-browser-profile-dialog]')}`, 8_000))) return 'a deleted profile stayed in the list, or its dialog did';
   }
   await js(`${q('[data-close-settings]')}.click()`);
   if (!(await waitInPage(win, `!${q('[data-browser-tab-profile]')}`, 3_000))) return "a deleted profile's tab is still open";

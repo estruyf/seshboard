@@ -23,7 +23,7 @@ import { tildify } from '../../lib/format.ts';
 import { useHomeFolder } from '../../state/homeStore.ts';
 import { cardKeyAction, OVERLAY_SELECTOR, waitingLabel, type CardKind, type KeyTarget } from './permissionKeys.ts';
 import { nextOpenQuestion, toggleAnswer } from './questionFlow.ts';
-import { EMPTY_QUESTION_DRAFT, usePermissionDrafts } from '../../state/permissionDraftsStore.ts';
+import { EMPTY_QUESTION_DRAFT, usePermissionDrafts, useRequestField } from '../../state/permissionDraftsStore.ts';
 
 /** Sends the answer; resolves to whether the engine took it (a failure shows under the card). */
 type Respond = (decision: PermissionDecision) => Promise<boolean>;
@@ -54,18 +54,19 @@ function useFeedbackDraft(requestId: string): [string, (text: string) => void] {
 function useRespond(request: PermissionRequest): { respond: Respond; busy: boolean; error: string | null } {
   const connection = useEngineConnection();
   const look = useContext(CardLookContext);
-  const [busy, setBusy] = useState(false);
+  // Shared by every card of the request: one in a companion's thread and one in its chat send one answer.
+  const busy = usePermissionDrafts((s) => s.answering.has(request.requestId));
   const [error, setError] = useState<string | null>(null);
   const respond: Respond = async (decision) => {
-    if (connection.status !== 'connected') return false;
-    setBusy(true);
+    if (connection.status !== 'connected' || !usePermissionDrafts.getState().begin(request.requestId, decision.behavior === 'deny')) return false;
+    setError(null);
     try {
       await connection.client.call('session.respond', { requestId: request.requestId, decision });
       look.onAnswered?.(decision);
       return true;
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
-      setBusy(false);
+      usePermissionDrafts.getState().failed(request.requestId);
       return false;
     }
   };
@@ -89,7 +90,7 @@ function keyTarget(el: Element | null, card: HTMLElement): KeyTarget {
 
 /**
  * Shortcuts belong to the first pending card in the session you are looking at: with two panes,
- * the other pane's cards stay quiet, and with several requests only the top one answers.
+ * the other pane's cards stay quiet, and with several requests only the top one answers, or the one you are in.
  */
 function ownsShortcuts(card: HTMLElement): boolean {
   // A session hidden behind another view (Settings makes it inert) can't be answered from the keyboard.
@@ -97,7 +98,12 @@ function ownsShortcuts(card: HTMLElement): boolean {
   if (card.closest('[data-pane-active="false"]')) return false;
   const session = card.closest('[data-current-session]');
   if (session?.querySelector('[data-pane-active="false"]')) return false;
-  return (session ?? document).querySelector('[data-permission-request]') === card;
+  // The card you are in answers; in a companion's thread, the first one there. Its chat, beside it, can have others.
+  const active = document.activeElement;
+  const within = active?.closest('[data-permission-request]');
+  if (within && (session ?? document).contains(within)) return within === card;
+  const thread = active?.closest('[data-companion-thread]')?.querySelector('[data-permission-request]');
+  return (thread ?? (session ?? document).querySelector('[data-permission-request]')) === card;
 }
 
 export interface Shortcuts {
@@ -649,8 +655,8 @@ function ApprovalPermission({ request, card, titleId, cardRef }: CardProps & { c
   const plain = useCardTitle(request, null, agent);
   const title = simple ? plain : asks;
   const [feedback, setFeedback] = useFeedbackDraft(request.requestId);
-  const [ticked, setTicked] = useState<Record<string, boolean>>(() => Object.fromEntries(card.options.map((o) => [o.key, o.checked])));
-  const [picked, setPicked] = useState<Record<string, string>>(() => initialChoices(card));
+  const [ticked, setTicked] = useRequestField<Record<string, boolean>>(request.requestId, 'ticked', () => Object.fromEntries(card.options.map((o) => [o.key, o.checked])));
+  const [picked, setPicked] = useRequestField<Record<string, string>>(request.requestId, 'picked', () => initialChoices(card));
   const editing = useApprovalEditor((s) => s.open?.requestId === request.requestId);
   const allowRef = useFocusIfIdle();
   const allow = () => void respond({ behavior: 'allow', updatedInput: approvalInput(ticked, picked) });
@@ -742,7 +748,7 @@ function PlanApproval({ request, titleId, cardRef }: CardProps) {
  */
 function ElicitationPermission({ request, card, titleId, cardRef }: CardProps & { card: ElicitationCard }) {
   const { respond, busy, error } = useRespond(request);
-  const [values, setValues] = useState<FormValues>(() => initialValues(card.fields));
+  const [values, setValues] = useRequestField<FormValues>(request.requestId, 'values', () => initialValues(card.fields));
   const [problem, setProblem] = useState<string | null>(null);
   const primaryRef = useFocusIfIdle();
   const decline = () => void respond({ behavior: 'deny', message: DECLINED });

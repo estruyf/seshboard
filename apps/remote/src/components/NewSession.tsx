@@ -9,7 +9,7 @@ import { projectStatus, recentProjects, suggestedProject, type TileTone } from '
 import { useFinePointer, useWide } from '../lib/media.ts';
 import { autoOn, changedFrom, defaultChoice, EFFORT_LABEL, MODE_SHORT, modelLabel, profilesOf, projectProfile, takesEffort, type Choice } from '../lib/options.ts';
 import { continueListKey } from '../lib/listEdit.ts';
-import { providerEffortLevels } from '../lib/providerChips.ts';
+import { providerEffortLevels } from '@seshboard/protocol/remote-client';
 import { optionsSummary, providerSummary, startState, type SummaryPart } from '../lib/newOptions.ts';
 import { lastProject, rememberProject, rememberRunOn } from '../lib/storage.ts';
 import type { ConnectionState } from '../lib/connection.ts';
