@@ -956,6 +956,13 @@ describe('HostManager', () => {
     expect(t.permissions[2]!.alwaysLabel).toBeNull();
     t.manager.respond(t.permissions[2]!.requestId, { behavior: 'allow', always: true });
     await expect(plain).resolves.toBe(true);
+    // The same for a start on this computer.
+    const here = t.manager.askStart(id, { title: 'Smoke', prompt: 'Run it.', agent: null, workspace: null, mode: 'Accept edits', offerAlwaysHere: { project: 'app', profile: 'Work' } });
+    await until(() => t.permissions.length === 4);
+    expect(t.permissions[3]).toMatchObject({ alwaysLabel: 'Allow starts in app with Work', input: { title: 'Smoke', prompt: 'Run it.', agent: null, workspace: null } });
+    expect(t.permissions[3]!.input).toEqual({ title: 'Smoke', prompt: 'Run it.', agent: null, workspace: null });
+    t.manager.respond(t.permissions[3]!.requestId, { behavior: 'allow', always: true });
+    await expect(here).resolves.toBe('always');
     t.manager.closeAll();
   });
 

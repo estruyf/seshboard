@@ -7,8 +7,12 @@ export * from './providerConstants.ts';
 export const SessionProviderSchema = z.enum(SESSION_PROVIDERS);
 export const OptionalProviderSchema = z.enum(OPTIONAL_PROVIDERS);
 
-/** One of Seshboard's permission modes as a provider has it: its label, and what it does there, in the provider's words. */
-export const ProviderMode = z.object({ value: PermissionMode, label: z.string(), description: z.string() });
+/**
+ * One of Seshboard's permission modes as a provider has it: its label, and what it does there, in the provider's words.
+ * `neverAsks`: it changes things, also outside the folder (an MCP tool), without asking you and without a check of its
+ * own, so Always allow on a start card never covers it. Bypass permissions counts as such without it.
+ */
+export const ProviderMode = z.object({ value: PermissionMode, label: z.string(), description: z.string(), neverAsks: z.boolean().optional() });
 export type ProviderMode = z.infer<typeof ProviderMode>;
 
 /**

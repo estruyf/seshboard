@@ -6317,6 +6317,11 @@
       "page": "sessions/seshboard-tools"
     },
     {
+      "id": "feature:start-session-always-allow",
+      "name": "Always allow on an agent's card to start a session on this computer, per project and profile, listed under Starts without asking in the project's settings to ask again; the card names the new session's permission mode, and comes back while 6 sessions started this way still work, for a start in a mode that never asks and from a session in Plan mode",
+      "page": "sessions/seshboard-tools"
+    },
+    {
       "id": "feature:start-session-on-computer",
       "name": "Ask a session to start a session on another computer: a session lists the paired computers and which have its project, and asks on a card that names the computer (\"start a session on mystic: seshboard\"); the project there is found by its GitHub repository, or cloned there first; that computer's own limits apply, and the session shows under the one that asked; an orchestrator spreads its tasks across computers the same way",
       "page": "sessions/seshboard-tools"

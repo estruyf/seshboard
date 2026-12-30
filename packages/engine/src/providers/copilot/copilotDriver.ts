@@ -235,7 +235,7 @@ export const COPILOT_MODES: ProviderMode[] = [
   { value: 'default', label: 'Ask before edits', description: 'Approve every edit and command' },
   { value: 'acceptEdits', label: 'Accept edits', description: 'File edits apply, commands still ask' },
   { value: 'plan', label: 'Plan mode', description: 'Copilot plans before it changes anything' },
-  { value: 'auto', label: 'Auto mode', description: 'Copilot keeps going until the task is done, without asking' },
+  { value: 'auto', label: 'Auto mode', description: 'Copilot keeps going until the task is done, without asking', neverAsks: true },
   { value: 'dontAsk', label: "Don't ask", description: 'Reads run, the rest is refused' },
 ];
 

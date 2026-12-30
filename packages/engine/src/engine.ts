@@ -91,6 +91,7 @@ import {
   type KeepReason,
   AUTO_MODEL,
   DEFAULT_AUTO_MODEL,
+  MODE_WORDS,
   type AutoModelPrefs,
   type HelperModel,
   type PermissionMode,
@@ -267,7 +268,7 @@ import { copilotHome } from './providers/copilot/copilotSource.ts';
 import { ProviderProfiles } from './providers/providerProfiles.ts';
 import { createProvider, createProviderUpdater, detectProvider, providerCatalog, type ProviderOptions } from './providers/registry.ts';
 import { providerStatus, type ProviderDriver } from './providers/provider.ts';
-import { ProviderHosts } from './providers/providerHosts.ts';
+import { ProviderHosts, startedMode } from './providers/providerHosts.ts';
 import { ProviderNotes } from './providers/providerNotes.ts';
 import { ProviderForks } from './providers/providerForks.ts';
 import { BrowserFavorites } from './browser/favorites.ts';
@@ -278,6 +279,7 @@ import { BrowserProfileError, BrowserProfiles } from './browser/profiles.ts';
 import { PinnedTabs } from './browser/pinnedTabs.ts';
 import { ContinuedSessions, moveSessionRows } from './sessions/sessionIdMove.ts';
 import { AddedFolders, type FolderScope } from './access/addedFolders.ts';
+import { LocalStartAllows } from './orchestrator/localStartAllows.ts';
 import { parseLiveAccess, readFolderAccess } from './access/sessionAccess.ts';
 import { BrowserBridge } from './browser/browserBridge.ts';
 import { RoutedHostManager } from './providers/routedHosts.ts';
@@ -597,7 +599,7 @@ export interface Engine {
   /** The smoke test (`stubQueueStarts` only): Always allow for agents' starts in this project, and for approvals they pass on, on every paired computer, as the cards' buttons do. */
   smokeAllowStart(root: string, name: string): void;
   /** The smoke test (`stubQueueStarts` only): adds a throwaway folder as a project, or removes it again. For quick start. */
-  smokeProject(path: string, add: boolean): void;
+  smokeProject(path: string, add: boolean, tell?: boolean): void;
   /**
    * The smoke test (`stubQueueStarts` only): adds a Mistral Vibe profile named "Smoke Vibe" on a throwaway folder (the
    * demo's made-up Vibe answers for it), or removes the profile on that folder again. For a companion on another agent.
@@ -1003,6 +1005,8 @@ function startEngine(options: EngineOptions, cache: CacheDatabase): Engine {
   /** Where sessions moved to: their own folder was removed, or their agent moved them (switch_folder). */
   const sessionFolders = new SessionFolders(cache.db);
   const addedFolders = new AddedFolders(cache.db);
+  /** Where agents here start sessions on this computer without a card (Always allow, `start_allows`). */
+  const localStartAllows = new LocalStartAllows(cache.db);
   /** What `providers.detect` found, kept (asking starts each provider's CLI for a moment) until Check again, or the login shell answers late. */
   let detected: Promise<ProviderDetection[]> | null = null;
   const detectProviders = async (refresh: boolean): Promise<ProviderDetection[]> => {
@@ -1958,7 +1962,10 @@ function startEngine(options: EngineOptions, cache: CacheDatabase): Engine {
   };
   // Which project a session is in changes with the list of projects, whoever changes it.
   projects.onAdded = (root, added) => {
-    if (!added) addedFolders.forget('project', root);
+    if (!added) {
+      addedFolders.forget('project', root);
+      localStartAllows.forgetProject(root);
+    }
     // Once a settings import is done or rolled back, which are both synchronous.
     queueMicrotask(() => {
       void hosts.refreshFolders(null);
@@ -2190,6 +2197,24 @@ function startEngine(options: EngineOptions, cache: CacheDatabase): Engine {
     agentsOut: (computerId) => ({ enabled: remote?.status().settings.agents !== false, ...agentAccess.get('out', computerId) }),
     // The hub's own methods, their arguments passed as they come: nothing here to get out of order.
     startAllows: { has: (...args) => computers?.startAllowed(...args) ?? false, add: (...args) => computers?.allowStarts(...args) },
+    localStartAllows: {
+      projectName: (root) => listProjects().find((p) => p.added && p.root === root)?.name ?? null,
+      has: (root, profileId) => localStartAllows.has(root, profileId),
+      add: (root, profileId) => {
+        // The card may have been open a while: an allow for what is gone would be there when it comes back.
+        if (!projects.addedEntries().some((p) => p.root === root) || !profiles.has(profileId)) return log('info', `Always allow for starts in ${root} not kept: the project or the profile was removed`);
+        localStartAllows.add(root, profileId);
+        log('info', `Agents start sessions in ${root} on profile ${profileId} without asking (Always allow)`);
+        broadcast('session.accessChanged', { sessionId: null });
+      },
+    },
+    startMode: (profileId, asked) => {
+      const provider = profiles.providerOf(profileId);
+      const own = startedMode(providerCatalog(providerOptions).find((p) => p.id === provider)?.modes ?? [], asked);
+      const mode = own?.value ?? asked;
+      return { label: own?.label ?? MODE_WORDS[mode], neverAsks: mode === 'bypassPermissions' || own?.neverAsks === true };
+    },
+    modeOf: (id) => (hosts.list().hosts.find((h) => h.sessionId === id) ?? smokeHosts.get(id))?.permissionMode ?? null,
     relayAllows: { has: (...args) => computers?.relayAllowed(...args) ?? false, add: (...args) => computers?.allowRelays(...args) },
     // A companion's calls carry its name to the other computer: "Started by Nova on mystic" there (#424).
     agentTitle: (id) => companions.ofSession(id)?.name ?? null,
@@ -2792,7 +2817,7 @@ function startEngine(options: EngineOptions, cache: CacheDatabase): Engine {
     return orchestratorBridge.serverFor(orchestratorBase, sessionId, 'session', cwd ? (projects.defaultsOf(addedProjectOfCwd(cwd) ?? resolver.resolve(cwd).root).sessionTools ?? 'all') : 'all');
   };
   const hostSession = (id: string) => {
-    const cwd = hosts.list().hosts.find((h) => h.sessionId === id)?.cwd;
+    const cwd = (hosts.list().hosts.find((h) => h.sessionId === id) ?? smokeHosts.get(id))?.cwd;
     if (!cwd) return null;
     const projectRoot = resolver.resolve(cwd).root;
     return { projectRoot, profileId: providerProfileOf(id) ?? profiles.forProject(projectRoot) };
@@ -6230,7 +6255,7 @@ function startEngine(options: EngineOptions, cache: CacheDatabase): Engine {
       sessions.markUnviewed(sessionId);
       return {};
     },
-    'projects.list': () => ({ projects: listProjects() }),
+    'projects.list': () => ({ projects: listProjects().map((p) => (p.added ? { ...p, startsAllowed: localStartAllows.list(p.root) } : p)) }),
     'projects.findByRepo': async ({ repo }) => {
       const folders = listProjects().filter((p) => p.exists).map((p) => p.root);
       return { root: await findCheckout(folders, repo) };
@@ -6278,6 +6303,12 @@ function startEngine(options: EngineOptions, cache: CacheDatabase): Engine {
     'projects.setProfile': ({ root, profileId }) => {
       questions.assertNotProject(root);
       profiles.linkProject(root, profileId);
+      return {};
+    },
+    'projects.askStartsAgain': ({ root, profileId }) => {
+      localStartAllows.remove(root, profileId);
+      log('info', `Agents' starts in ${root} on profile ${profileId} ask again`);
+      broadcast('session.accessChanged', { sessionId: null });
       return {};
     },
     'profiles.list': () => profiles.snapshot(),
@@ -8677,10 +8708,13 @@ function startEngine(options: EngineOptions, cache: CacheDatabase): Engine {
         log('warn', `Smoke Vibe profile: ${(error as Error).message}`);
       }
     },
-    smokeProject: (path, add) => {
+    smokeProject: (path, add, tell) => {
       if (!options.stubQueueStarts) return;
-      if (add) return void projects.add(path);
-      projects.remove(path);
+      if (add) projects.add(path);
+      else projects.remove(path);
+      // For a step that opens the project's page: the windows read their projects again, as after an import.
+      if (tell) broadcast('settings.imported', {});
+      if (add) return;
       // New session reopens on the last folder it had (`DEFAULTS_KEY` in the UI): a throwaway one must not follow the next steps.
       const remembered = appState.get('newSession.defaults') as { cwd?: unknown } | null;
       if (remembered?.cwd === path) appState.set('newSession.defaults', { cwd: null });

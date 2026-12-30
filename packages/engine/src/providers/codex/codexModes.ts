@@ -10,7 +10,8 @@ export const CODEX_MODES: ProviderMode[] = [
   { value: 'default', label: 'Ask before edits', description: 'Approve every edit, and commands that leave the sandbox' },
   { value: 'acceptEdits', label: 'Accept edits', description: 'Edits in the folder apply, commands outside it still ask' },
   { value: 'plan', label: 'Plan mode', description: 'Codex plans before it changes anything' },
-  { value: 'auto', label: 'Auto mode', description: "Codex keeps going in the folder's sandbox, without asking" },
+  // With approval `never` Codex calls MCP tools without asking, and its sandbox does not reach those (`noMcpConfig`).
+  { value: 'auto', label: 'Auto mode', description: "Codex keeps going in the folder's sandbox, without asking", neverAsks: true },
   { value: 'dontAsk', label: "Don't ask", description: 'Sandbox reads run, the rest is refused' },
 ];
 

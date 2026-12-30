@@ -207,8 +207,8 @@ process.parentPort.on('message', (event) => {
     return;
   }
   if (data?.type === 'smokeProject') {
-    const { path, add } = data as { path?: unknown; add?: unknown };
-    if (typeof path === 'string') engine.smokeProject(path, add === true);
+    const { path, add, tell } = data as { path?: unknown; add?: unknown; tell?: unknown };
+    if (typeof path === 'string') engine.smokeProject(path, add === true, tell === true);
     return;
   }
   // The smoke run's queue step: a stand-in session for queued items to start after.

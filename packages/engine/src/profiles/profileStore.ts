@@ -121,6 +121,7 @@ export class ProfileStore {
       setDefaults: db.prepare('UPDATE claude_profiles SET defaults_json = ? WHERE id = ?'),
       remove: db.prepare('DELETE FROM claude_profiles WHERE id = ?'),
       unlinkProjects: db.prepare('UPDATE project_settings SET profile_id = NULL WHERE profile_id = ?'),
+      forgetStarts: db.prepare('DELETE FROM start_allows WHERE profile_id = ?'),
       linkProject: db.prepare(
         'INSERT INTO project_settings (root, profile_id) VALUES (?, ?) ON CONFLICT (root) DO UPDATE SET profile_id = excluded.profile_id',
       ),
@@ -294,6 +295,8 @@ export class ProfileStore {
     if (row.config_dir === null) throw new RpcError('BUILTIN', 'The built-in profile uses Claude Code’s own folder and can’t be removed');
     this.statements.remove.run(id);
     this.statements.unlinkProjects.run(id);
+    // Always allow for agents' starts on it goes too (`LocalStartAllows`).
+    this.statements.forgetStarts.run(id);
     if (this.appState.get(DEFAULT_KEY) === id) this.appState.set(DEFAULT_KEY, BUILTIN_PROFILE_ID);
     this.changed();
   }

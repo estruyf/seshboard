@@ -1,6 +1,6 @@
-import { Check, FolderOpen, GitBranch, Image, Plus, RotateCcw, Settings2 } from 'lucide-react';
+import { Check, FolderOpen, GitBranch, Image, Plus, RotateCcw, Settings2, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
-import { anyFactsPending, MAX_ORCHESTRATOR_INSTRUCTIONS, MAX_PLAN_MODE_INSTRUCTIONS, type ListedAction, type ProjectDefaults, type ProjectInfo } from '@seshboard/protocol/client';
+import { anyFactsPending, MAX_ORCHESTRATOR_INSTRUCTIONS, MAX_PLAN_MODE_INSTRUCTIONS, ORCHESTRATOR_MAX_WORKING, type ListedAction, type ProjectDefaults, type ProjectInfo } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { Switch } from '../ui/Toggle.tsx';
 import { formatShortcut } from '../../lib/shortcuts.ts';
@@ -450,6 +450,8 @@ export function ProjectSettingsTab({ project, isGitRepo }: { project: ProjectInf
   useEffect(() => reload(), [reload]);
   // And while it is open: every save here sends all the defaults, and a site you took back in a session's Access must stay gone.
   useEffect(() => client?.on('session.accessChanged', ({ sessionId }) => sessionId === null && reload()), [client, reload]);
+  // A removed profile's allow is gone in the engine too: the list just hasn't been read again.
+  const startsAllowed = profiles.filter((p) => project.startsAllowed?.includes(p.id));
   const browserOn = usePreferences((s) => s.prefs.browserEnabled && s.prefs.browserControl);
   const scriptsOn = usePreferences((s) => s.prefs.browserScripts);
   const save = async (defaults: ProjectDefaults) => {
@@ -549,6 +551,25 @@ export function ProjectSettingsTab({ project, isGitRepo }: { project: ProjectInf
               reload();
             }}
           />
+        </SettingRow>
+      )}
+      {/* Always allow on an agent's start_session card: a click on one takes it back. */}
+      {startsAllowed.length > 0 && (
+        <SettingRow label="Starts without asking" hint={`Agents in this project start sessions here with these profiles without asking. Click one to be asked again. While ${ORCHESTRATOR_MAX_WORKING} sessions started this way still work, the next one asks. So does a start in a mode that never asks, or from a session in Plan mode.`} data-project-starts-allowed>
+          {startsAllowed.map((p) => (
+            <Button
+              key={p.id}
+              size="sm"
+              variant="quiet"
+              icon={<X size={12} aria-hidden />}
+              aria-label={`Ask again before agents start sessions in ${project.name} with ${p.name}`}
+              data-tooltip={`Ask again before agents start sessions in ${project.name} with ${p.name}`}
+              onClick={() => void client?.call('projects.askStartsAgain', { root: project.root, profileId: p.id }).catch(() => {})}
+              data-project-starts-allowed-profile={p.id}
+            >
+              {p.name}
+            </Button>
+          ))}
         </SettingRow>
       )}
       <SettingRow

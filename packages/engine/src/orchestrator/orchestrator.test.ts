@@ -2,13 +2,14 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { isSessionUpdate, parseAgentMessage, ORCHESTRATOR_MAX_WORKING, ORCHESTRATOR_PROMPT, RpcError, WORKER_JUDGMENT, type CatchUp, type LaterDraft, type ProfileDefaults, type ProjectDefaults, type RemoteAgentPolicy, type SessionStartAnswer, type SessionStartAsk, type WorkerStatus } from '@seshboard/protocol';
+import { isSessionUpdate, MODE_WORDS, parseAgentMessage, ORCHESTRATOR_MAX_WORKING, ORCHESTRATOR_PROMPT, RpcError, WORKER_JUDGMENT, type CatchUp, type LaterDraft, type PermissionMode, type ProfileDefaults, type ProjectDefaults, type RemoteAgentPolicy, type SessionStartAnswer, type SessionStartAsk, type WorkerStatus } from '@seshboard/protocol';
 import { openCacheDatabase } from '../db/database.ts';
 import { Orchestrator, type OrchestratorDeps } from './orchestrator.ts';
 import { OrchestratorBridge } from './orchestratorBridge.ts';
 import { OrchestratorStore } from './orchestratorStore.ts';
 import { AgentOutbox } from './agentOutbox.ts';
 import { AgentLinks } from './agentLinks.ts';
+import { LocalStartAllows } from './localStartAllows.ts';
 
 const cleanups: Array<() => void> = [];
 afterEach(() => cleanups.splice(0).forEach((fn) => fn()));
@@ -58,6 +59,8 @@ function setup(overrides: Partial<OrchestratorDeps> = {}) {
     start: async (draft, title, instructions) => (started.push({ draft, title, instructions }), `worker-${started.length}`),
     setParent: (sessionId, parent) => void parents.set(sessionId, parent),
     askStart: async (sessionId, ask) => (asks.push({ sessionId, ask }), answer),
+    startMode: (_profileId, mode) => ({ label: MODE_WORDS[mode], neverAsks: mode === 'bypassPermissions' }),
+    modeOf: () => 'default',
     status: (id) => status.get(id) ?? 'working',
     info: async () => ({ gone: false, branch: 'fix-login', pr: null }),
     pr: () => null,
@@ -427,7 +430,7 @@ describe('Orchestrator: a session that asks to start another', () => {
   it('asks on a card, then starts the session under the one that asked, without instructions, and reports its turns', async () => {
     const { orchestrator, started, parents, asks, store, sent } = setup({ session: (id) => ({ projectRoot: ROOT, profileId: id === 'plain' ? 'copilot-1' : 'default' }) });
     const result = await orchestrator.startChild('plain', { title: 'Fix lint', prompt: 'Fix the lint errors.' });
-    expect(asks).toEqual([{ sessionId: 'plain', ask: { title: 'Fix lint', prompt: 'Fix the lint errors.', agent: 'Copilot', workspace: 'worktree', reportBack: true } }]);
+    expect(asks).toEqual([{ sessionId: 'plain', ask: { title: 'Fix lint', prompt: 'Fix the lint errors.', agent: 'Copilot', workspace: 'worktree', mode: 'Accept edits', reportBack: true } }]);
     expect(result).toEqual({ text: expect.stringContaining('The user allowed it. Started "Fix lint" as session worker-1, in its own worktree, with Copilot') });
     expect(started[0]).toMatchObject({ title: 'Fix lint', instructions: null, draft: { cwd: ROOT, workspace: 'worktree', profileId: 'copilot-1', permissionMode: 'acceptEdits' } });
     expect(parents.get('worker-1')).toBe('plain');
@@ -480,6 +483,189 @@ describe('Orchestrator: a session that asks to start another', () => {
     await orchestrator.startChild('plain', { title: 'Notes', prompt: 'Write notes.' });
     expect(asks[0]!.ask).toMatchObject({ agent: null, workspace: 'current' });
     expect(started[0]!.draft.workspace).toBe('current');
+  });
+});
+
+describe('Orchestrator: Always allow for starts on this computer', () => {
+  /** start_session's own start: the one Always allow covers. */
+  const OWN = { allows: true };
+  const start = (title: string, more: Record<string, unknown> = {}) => ({ title, prompt: 'Do it.', ...more });
+
+  function withAllows(overrides: Partial<OrchestratorDeps> = {}) {
+    const allows = new LocalStartAllows(tempStore().cache.db);
+    const localStartAllows = { projectName: (root: string) => (root === '/not/added' ? null : 'Work app'), has: allows.has.bind(allows), add: allows.add.bind(allows) };
+    return { allows, ...setup({ localStartAllows, ...overrides }) };
+  }
+
+  it('offers it by name, keeps it by profile id, then starts without a card from any session in the project', async () => {
+    const { orchestrator, allows, asks, answer, started, parents } = withAllows();
+    expect((await orchestrator.startChild('plain', start('A'), OWN)).text).toMatch(/^The user allowed it\. Started "A"/);
+    expect(asks[0]!.ask.offerAlwaysHere).toEqual({ project: 'Work app', profile: 'Work' });
+    // A plain Allow keeps nothing.
+    expect(allows.list(ROOT)).toEqual([]);
+    answer('always');
+    expect((await orchestrator.startChild('plain', start('B'), OWN)).text).toMatch(/^The user allowed it\. Started "B"/);
+    expect(allows.list(ROOT)).toEqual(['default']);
+    answer(false);
+    const result = await orchestrator.startChild('another', start('C'), OWN);
+    expect(result.text).toMatch(/^The user picked Always allow for starts in this project with this profile, so no card asked\. Started "C" as session worker-3/);
+    expect(result.text).not.toContain('The user allowed it');
+    // Its profile by name is the same profile, and the start is the same as after a card.
+    await orchestrator.startChild('another', start('D', { agent: 'work' }), OWN);
+    expect(asks).toHaveLength(2);
+    expect(started[2]!.draft).toEqual(started[0]!.draft);
+    expect(parents.get('worker-3')).toBe('another');
+  });
+
+  it('asks for another profile, also one it runs on without naming it, for another project, and after you take it back', async () => {
+    const at = { root: ROOT, profileId: 'default' };
+    const { orchestrator, allows, asks, answer } = withAllows({ session: () => ({ projectRoot: at.root, profileId: at.profileId }) });
+    allows.add(ROOT, 'default');
+    answer(false);
+    await orchestrator.startChild('plain', start('Named', { agent: 'Copilot' }), OWN);
+    expect(asks.at(-1)!.ask.offerAlwaysHere).toEqual({ project: 'Work app', profile: 'Copilot' });
+    at.profileId = 'copilot-1';
+    await orchestrator.startChild('plain', start('Own'), OWN);
+    expect(asks).toHaveLength(2);
+    Object.assign(at, { root: '/work/other', profileId: 'default' });
+    await orchestrator.startChild('plain', start('Elsewhere'), OWN);
+    expect(asks).toHaveLength(3);
+    // A folder that is no added project has no settings to take it back in: no offer.
+    at.root = '/not/added';
+    allows.add('/not/added', 'default');
+    await orchestrator.startChild('plain', start('Loose'), OWN);
+    expect(asks).toHaveLength(4);
+    expect(asks[3]!.ask.offerAlwaysHere).toBeUndefined();
+    at.root = ROOT;
+    allows.remove(ROOT, 'default');
+    await orchestrator.startChild('plain', start('Again'), OWN);
+    expect(asks).toHaveLength(5);
+  });
+
+  it('asks without the offer for a start that never asks, and from a session in Plan mode or an unknown one, and keeps the allow', async () => {
+    let own: PermissionMode | null = 'default';
+    const { orchestrator, allows, asks, answer, setDefaults, started } = withAllows({ modeOf: () => own });
+    const go = () => orchestrator.startChild('plain', start('A'), OWN);
+    answer('always');
+    const uncovered = async (notCovered: string, mode = 'Accept edits') => {
+      const before = asks.length;
+      await go();
+      expect(asks).toHaveLength(before + 1);
+      expect(asks.at(-1)!.ask).toMatchObject({ mode, notCovered });
+      expect(asks.at(-1)!.ask.offerAlwaysHere).toBeUndefined();
+    };
+    for (const allowed of [[], ['default']]) {
+      if (allowed.length) allows.add(ROOT, 'default');
+      setDefaults({ permissionMode: 'bypassPermissions' });
+      await uncovered('neverAsks', 'Bypass permissions');
+      setDefaults({});
+      own = 'plan';
+      await uncovered('plan');
+      own = null;
+      await uncovered('unknownMode');
+      own = 'default';
+      // `always` on such a card keeps nothing, and an allow you gave before stays.
+      expect(allows.list(ROOT)).toEqual(allowed);
+    }
+    await go();
+    expect(asks).toHaveLength(6);
+    expect(started).toHaveLength(7);
+  });
+
+  it('covers start_session alone: any other caller asks without the offer, and an orchestrator’s own path never looks at it', async () => {
+    const { orchestrator, allows, asks, answer, started } = withAllows();
+    allows.add(ROOT, 'default');
+    answer('always');
+    await orchestrator.startChild('plain', start('Handed'));
+    expect(asks).toHaveLength(1);
+    expect(asks[0]!.ask.offerAlwaysHere).toBeUndefined();
+    allows.remove(ROOT, 'default');
+    await orchestrator.startChild('plain', start('Handed'));
+    expect(allows.list(ROOT)).toEqual([]);
+    await orchestrator.run('orc', 'start_session', start('Worker'));
+    expect(asks).toHaveLength(2);
+    expect(started).toHaveLength(3);
+  });
+
+  it('skips only the card: a limit still queues the start, and one that fails says no card asked', async () => {
+    const held = withAllows({ hold: () => ({ reason: 'focus', detail: 'The focus limit is reached.' }) });
+    held.allows.add(ROOT, 'default');
+    expect((await held.orchestrator.startChild('plain', start('A'), OWN)).text).toMatch(/so no card asked\. "A" waits in the queue: The focus limit is reached\./);
+    expect([held.asks, held.started, held.queued.length]).toEqual([[], [], 1]);
+    const failing = withAllows({ start: async () => { throw new Error('no login'); } });
+    failing.allows.add(ROOT, 'default');
+    expect(await failing.orchestrator.startChild('plain', start('A'), OWN)).toMatchObject({ error: true, text: 'No card asked (Always allow), but "A" could not start: no login' });
+  });
+
+  it('asks again while the most sessions started without a card still work, also for calls made at once', async () => {
+    const { orchestrator, allows, asks, answer, started, status } = withAllows();
+    allows.add(ROOT, 'default');
+    answer(false);
+    await Promise.all(Array.from({ length: ORCHESTRATOR_MAX_WORKING + 2 }, (_, i) => orchestrator.startChild(`s${i}`, start(`T${i}`), OWN)));
+    expect(started).toHaveLength(ORCHESTRATOR_MAX_WORKING);
+    expect(asks).toHaveLength(2);
+    expect(asks[0]!.ask).toMatchObject({ stillWorking: ORCHESTRATOR_MAX_WORKING });
+    expect(asks[0]!.ask.offerAlwaysHere).toBeUndefined();
+    // One that waits for you, or went on under another id (/clear), still counts; one that is done makes room.
+    status.set('worker-1', 'needsYou');
+    status.set('worker-2', 'idle');
+    orchestrator.sessionIdChanged('worker-2', 'worker-2b');
+    await orchestrator.startChild('plain', start('Full'), OWN);
+    expect(asks).toHaveLength(3);
+    status.set('worker-2b', 'idle');
+    await orchestrator.startChild('plain', start('Room'), OWN);
+    expect(asks).toHaveLength(3);
+    expect(started.at(-1)!.title).toBe('Room');
+  });
+
+  it('counts per project: a full project does not bring the card back in another', async () => {
+    let root = ROOT;
+    const { orchestrator, allows, asks, answer } = withAllows({ session: () => ({ projectRoot: root, profileId: 'default' }) });
+    allows.add(ROOT, 'default');
+    allows.add('/work/other', 'default');
+    answer(false);
+    for (let i = 0; i < ORCHESTRATOR_MAX_WORKING; i++) await orchestrator.startChild('plain', start(`T${i}`), OWN);
+    root = '/work/other';
+    await orchestrator.startChild('plain', start('Elsewhere'), OWN);
+    expect(asks).toEqual([]);
+    root = ROOT;
+    await orchestrator.startChild('plain', start('Full'), OWN);
+    expect(asks).toHaveLength(1);
+  });
+
+  it('counts queued starts too, until they leave the queue or finish, and forgets one that failed', async () => {
+    let hold: { reason: string; detail: string } | null = { reason: 'focus', detail: 'Full.' };
+    let broken = false;
+    let count = 0;
+    const { orchestrator, allows, asks, answer, status } = withAllows({
+      hold: () => hold,
+      start: async () => {
+        if (broken) throw new Error('no login');
+        return `n${++count}`;
+      },
+    });
+    allows.add(ROOT, 'default');
+    answer(false);
+    const go = () => orchestrator.startChild('plain', start('Q'), OWN);
+    for (let i = 0; i < ORCHESTRATOR_MAX_WORKING; i++) await go();
+    await go();
+    expect(asks).toHaveLength(1);
+    orchestrator.itemRemoved('item-1');
+    await go();
+    expect(asks).toHaveLength(1);
+    // Started from the queue, it still counts while it works.
+    orchestrator.itemStarted('item-2', 'later-2');
+    await go();
+    expect(asks).toHaveLength(2);
+    status.set('later-2', 'idle');
+    hold = null;
+    broken = true;
+    await go();
+    broken = false;
+    await go();
+    expect(asks).toHaveLength(2);
+    await go();
+    expect(asks).toHaveLength(3);
   });
 });
 

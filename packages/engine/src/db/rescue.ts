@@ -29,7 +29,7 @@ export const RESCUED: Record<string, readonly string[]> = {
     'companion_event_fires', 'companion_looks', 'companion_asks', 'companion_relays', 'companion_seen', 'companion_later', 'companion_follows', 'personas',
   ],
   'paired devices and computers': [
-    'remote_devices', 'remote_computers', 'agent_access', 'remote_start_allows', 'remote_relay_allows', 'remote_started_sessions', 'remote_session_origins', 'remote_session_assignees', 'agent_outbox',
+    'remote_devices', 'remote_computers', 'agent_access', 'start_allows', 'remote_start_allows', 'remote_relay_allows', 'remote_started_sessions', 'remote_session_origins', 'remote_session_assignees', 'agent_outbox',
   ],
   sync: ['sync_settings', 'sync_projects', 'sync_activity'],
   'worktree clean-up': ['worktree_cleanup_settings', 'worktree_cleanup_runs'],

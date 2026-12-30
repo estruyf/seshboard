@@ -20,7 +20,7 @@ export interface RunView<S extends RunViewStep = RunViewStep> {
 }
 
 /** A permission mode in a few words, as the mode chip names it. */
-const MODE_WORDS: Record<PermissionMode, string> = {
+export const MODE_WORDS: Record<PermissionMode, string> = {
   default: 'Ask before edits',
   acceptEdits: 'Accept edits',
   plan: 'Plan mode',

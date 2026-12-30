@@ -14,6 +14,7 @@ import {
   type PermissionDecision,
   type PermissionMode,
   type PermissionRequest,
+  type ProviderMode,
   type QueuedMessage,
   type RewindResult,
   type SendMode,
@@ -173,6 +174,9 @@ interface Host {
   /** A usage limit the turn under way is about to end on (`DriverEvents.limit`), taken when its state arrives. */
   limitStop: LimitStop | null;
 }
+
+/** The mode a session starts in: the one asked for when the provider has it, else the provider's first. */
+export const startedMode = (modes: readonly ProviderMode[], asked: PermissionMode | null | undefined): ProviderMode | undefined => modes.find((m) => m.value === asked) ?? modes[0];
 
 /** Something on its way to a session (a message, Up next going on), from the call until the provider has it. Any Stop meanwhile marks it, and what is marked starts no turn. */
 interface Coming {
@@ -893,13 +897,13 @@ export class ProviderHosts {
 
   /**
    * The session asks to start another (start_session): asks in its permission card, with Allow and Deny, and Always
-   * allow for another computer. True when you allowed it, `always` only when the card showed Always allow and you picked it.
+   * allow where the ask offers it. True when you allowed it, `always` only when the card showed Always allow and you picked it.
    */
   async askStart(sessionId: string, ask: SessionStartAsk): Promise<SessionStartAnswer> {
     const host = this.hosts.get(sessionId);
     if (!host) return false;
     const agent = this.deps.askerFor?.(sessionId) ?? PROVIDER_NAMES[host.adapter.id] ?? 'The agent';
-    const { offerAlways: _offer, ...input } = ask;
+    const { offerAlways: _offer, offerAlwaysHere: _here, stillWorking: _working, mode: _mode, notCovered: _why, ...input } = ask;
     const text = sessionStartPromptText(agent, ask);
     const answer = await this.askOwn(host, sessionId, `${SESSION_TOOL_PREFIX}start_session`, input, { ...text, sessionAllow: false });
     return answer === 'deny' ? false : text.alwaysLabel !== null && answer === 'always' ? 'always' : true;
@@ -1360,10 +1364,9 @@ export class ProviderHosts {
     this.update(host, { queue, ...(host.queue.length ? {} : { queueHold: null }) });
   }
 
-  /** The mode a session starts in: the one asked for when the provider has it, else the provider's first. */
+  /** The mode a session starts in (`startedMode`). */
   private modeFor(adapter: ProviderAdapter, mode: PermissionMode | null | undefined): PermissionMode {
-    const modes = adapter.driver?.modes ?? [];
-    return mode && modes.some((m) => m.value === mode) ? mode : (modes[0]?.value ?? 'default');
+    return startedMode(adapter.driver?.modes ?? [], mode)?.value ?? 'default';
   }
 
   /** A host that is reported from now on. */

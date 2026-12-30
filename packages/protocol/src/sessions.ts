@@ -229,6 +229,8 @@ export const ProjectInfo = z.object({
   /** Claude Code sessions in this folder (from every app) and when the newest one was active. */
   sessionCount: z.number(),
   lastActivity: z.number().nullable(),
+  /** The profiles (by id) agents here start sessions on without a card: Always allow on a start_session card. */
+  startsAllowed: z.array(z.string()).optional(),
 });
 export type ProjectInfo = z.infer<typeof ProjectInfo>;
 

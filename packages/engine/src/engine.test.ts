@@ -9,7 +9,7 @@ import { openCacheDatabase } from './db/database.ts';
 import { once } from 'node:events';
 import { connect as connectSocket, createServer } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type AgentPageInput, CACHE_RESET_KEY, type RemoteStatus, createRpcClient, generateKeyPair, mergeFacts, messagePortTransport, ProfileDefaults, ProjectDefaults, type BrowserToolResult, type WorktreeFacts, type Contract, type DomLikePort, type ComputerMethod, type LogEntry, type PermissionRequest, type AskEvent, type TranscriptUpdate, type RpcClient, type TerminalInfo } from '@seshboard/protocol';
+import { type AgentPageInput, CACHE_RESET_KEY, type RemoteStatus, createRpcClient, generateKeyPair, mergeFacts, messagePortTransport, ProfileDefaults, ProjectDefaults, type BrowserToolResult, type WorktreeFacts, type Contract, type DomLikePort, type ComputerMethod, type LogEntry, type PermissionDecision, type PermissionRequest, type AskEvent, type TranscriptUpdate, type RpcClient, type TerminalInfo } from '@seshboard/protocol';
 import type { SessionSource } from './claude/sessionSource.ts';
 import { createEngine, type EngineOptions, type TrashScope } from './engine.ts';
 import { fakeAppServer, thread } from './providers/codex/codexFakes.ts';
@@ -3575,6 +3575,118 @@ describe('an approval an agent passes on to its session on another computer, end
     db.prepare("INSERT INTO remote_relay_allows (computer_id, project_root, remote_project_id, project_name, allowed_at) VALUES (?, ?, 'p', 'app', 1)").run(computerId, appHere);
     await mine.client.call('projects.remove', { root: appHere });
     expect(db.prepare('SELECT COUNT(*) AS n FROM remote_relay_allows').get()).toEqual({ n: 0 });
+    db.close();
+  }, 120_000);
+});
+
+describe('Always allow for starts on this computer, end to end', () => {
+  it('starts without a card after it, still asks for the rest, and goes with the project, the profile or your click', async () => {
+    const copilot = copilotSessions();
+    const { client, engine, dataDir } = connect({ path: process.env.PATH ?? '', sdk: fakeSdk([]), copilot: { createClient: async () => copilot.client, binary: async () => ({ path: '/fake/copilot', version: '1.0.125' }) } });
+    engine.setOrchestratorServer({ command: '/Apps/Seshboard', args: ['/Apps/orchestrator-mcp.js'], env: {} });
+    const repo = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-allow-here-')));
+    cleanups.push(() => removeLater(repo));
+    await git(repo, ['init', '-q', '-b', 'main']);
+    await client.call('projects.add', { path: repo });
+    // An older session in the folder, which keeps it listed once it is no added project.
+    const older = join(dataDir, 'copilot', 'session-state', 'cccccccc-0000-4000-8000-000000000001');
+    mkdirSync(older, { recursive: true });
+    writeFileSync(join(older, 'events.jsonl'), [{ type: 'session.start', id: 'e1', data: { context: { cwd: repo } } }, { type: 'user.message', id: 'u1', data: { content: 'Hi' } }].map((e) => JSON.stringify(e)).join('\n') + '\n');
+    const { id: profileId } = await client.call('profiles.add', { name: 'Copilot', color: 'purple', configDir: join(dataDir, 'copilot'), provider: 'copilot' });
+    const { sessionId } = await client.call('session.create', { cwd: repo, prompt: 'Hi', profileId });
+    const env = copilot.started.find((s) => s.id === sessionId)!.options.mcpServers!.seshboard!.env;
+    const card = async () => {
+      let found: PermissionRequest | undefined;
+      await until(async () => !!(found = (await client.call('hosts.list', {})).permissions[0]), WAIT);
+      return found!;
+    };
+    const answer = async (decision: PermissionDecision) => {
+      const request = await card();
+      await client.call('session.respond', { requestId: request.requestId, decision });
+      return request;
+    };
+    const deny = () => answer({ behavior: 'deny', message: 'No' });
+    const start = (title: string, more: object = {}, from = env) => bridgeCall(from, 'start_session', { title, prompt: 'Do it.', workspace: 'current', ...more });
+    const allowed = async () => (await client.call('projects.list', {})).projects.find((p) => p.root === repo)?.startsAllowed;
+    expect(await allowed()).toEqual([]);
+    const db = new DatabaseSync(join(dataDir, 'cache.sqlite'));
+    const rows = () => db.prepare('SELECT project_root, profile_id FROM start_allows ORDER BY project_root, profile_id').all().map((r) => Object.values(r));
+
+    const first = start('One');
+    expect((await answer({ behavior: 'allow', always: true })).alwaysLabel).toBe(`Allow starts in ${basename(repo)} with Copilot`);
+    expect((await first).text).toMatch(/^The user allowed it\. Started "One"/);
+    expect(await allowed()).toEqual([profileId]);
+    // From the session that asked and from the one it started.
+    expect((await start('Two')).text).toContain('so no card asked. Started "Two"');
+    expect((await start('Three', {}, copilot.started.at(-1)!.options.mcpServers!.seshboard!.env)).text).toContain('so no card asked. Started "Three"');
+
+    // Another profile, hand_off and start_later ask as before.
+    const claude = (await client.call('profiles.list', {})).profiles.find((p) => p.provider === 'claude')!.name;
+    for (const call of [() => start('Four', { agent: claude }), () => bridgeCall(env, 'hand_off', { brief: 'Go on.' }), () => bridgeCall(env, 'start_later', { title: 'Later', prompt: 'x', when: 'reset' })]) {
+      const asked = call();
+      await deny();
+      await asked;
+    }
+
+    // The card names the mode the start runs in, by the profile's own label. Copilot's Auto mode never asks, so it is
+    // not covered, nor is a start from a session in Plan mode. The allow stays, and works again after.
+    const described = async (title: string, more: object = {}) => {
+      const asked = start(title, more);
+      const { description, alwaysLabel } = await deny();
+      await asked;
+      return { description, alwaysLabel };
+    };
+    const uncovered = (mode: string, why: string) => ({ description: expect.stringMatching(new RegExp(`Its permission mode is ${mode}\\..*${why}`)), alwaysLabel: null });
+    await client.call('projects.setDefaults', { root: repo, defaults: { permissionMode: 'auto' } });
+    expect(await described('Auto')).toEqual(uncovered('Auto mode', 'never asks before it acts'));
+    // Codex's neither: its sandbox does not reach the MCP tools it calls without asking.
+    await client.call('profiles.add', { name: 'Codex', color: 'green', configDir: join(dataDir, 'codex'), provider: 'codex' });
+    expect(await described('Sandboxed', { agent: 'Codex' })).toEqual(uncovered('Auto mode', 'never asks before it acts'));
+    // Claude Code's Auto mode checks each action, so its card offers the allow. Copilot has no Bypass permissions.
+    expect(await described('Checked', { agent: claude })).toMatchObject({ description: expect.stringContaining('Its permission mode is Auto mode.'), alwaysLabel: `Allow starts in ${basename(repo)} with ${claude}` });
+    await client.call('projects.setDefaults', { root: repo, defaults: { permissionMode: 'bypassPermissions' } });
+    expect(await described('Bypass', { agent: claude })).toEqual(uncovered('Bypass permissions', 'never asks before it acts'));
+    expect((await start('First mode')).text).toContain('so no card asked');
+    await client.call('projects.setDefaults', { root: repo, defaults: {} });
+    await client.call('session.setPermissionMode', { sessionId, mode: 'plan' });
+    expect(await described('Planned')).toEqual(uncovered('Accept edits', 'from a session in Plan mode'));
+    await client.call('session.setPermissionMode', { sessionId, mode: 'default' });
+    expect((await start('Covered')).text).toContain('so no card asked');
+    expect(await allowed()).toEqual([profileId]);
+
+    // Answered after its profile went, a card keeps nothing.
+    const { id: spare } = await client.call('profiles.add', { name: 'Spare', color: 'green', configDir: join(dataDir, 'spare'), provider: 'copilot' });
+    const orphan = start('Orphan', { agent: 'Spare' });
+    await card();
+    await client.call('profiles.remove', { id: spare });
+    await answer({ behavior: 'allow', always: true });
+    await orphan;
+    expect(rows()).toEqual([[repo, profileId]]);
+
+    // Taken back: a card again. Answered after the project went, it keeps nothing.
+    await client.call('projects.askStartsAgain', { root: repo, profileId });
+    expect(await allowed()).toEqual([]);
+    const late = start('Late');
+    await card();
+    await client.call('projects.remove', { root: repo });
+    await answer({ behavior: 'allow', always: true });
+    await late;
+    // Still listed for its sessions, but no added project: nothing to take an allow back in, so no offer.
+    await until(async () => (await client.call('projects.list', {})).projects.find((p) => p.root === repo)?.added === false, WAIT);
+    expect((await described('Loose')).alwaysLabel).toBeNull();
+    await client.call('projects.add', { path: repo });
+    expect(await allowed()).toEqual([]);
+
+    // Removing the project clears it, and so does removing the profile. Neither touches another's.
+    const add = db.prepare('INSERT INTO start_allows (project_root, profile_id, allowed_at) VALUES (?, ?, 1)');
+    add.run(repo, profileId);
+    add.run('/other', 'default');
+    await client.call('projects.remove', { root: repo });
+    expect(rows()).toEqual([['/other', 'default']]);
+    add.run('/other', profileId);
+    await client.call('profiles.remove', { id: profileId });
+    expect(rows()).toEqual([['/other', 'default']]);
+    // Before the folder goes: Windows does not remove one with an open file in it.
     db.close();
   }, 120_000);
 });
