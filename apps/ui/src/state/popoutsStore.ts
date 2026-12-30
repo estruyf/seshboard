@@ -81,11 +81,11 @@ export function shownElsewhere(id: string): boolean {
 }
 
 /**
- * In a pop-out, asks the main window to show a view this window doesn't have (Settings, Usage, a project, New
+ * In a pop-out or a browser window, asks the main window to show a view this window doesn't have (Settings, Usage, a project, New
  * session) and returns true, so the caller stops. In the main window it does nothing and returns false.
  */
 export function showInMain(request: MainWindowRequest): boolean {
-  if (!popoutSession) return false;
+  if (!popoutSession && !browserPopoutSession) return false;
   window.seshboard?.showInMain(request);
   return true;
 }

@@ -1,4 +1,4 @@
-import { answeredQuestion, askedWith, chatDays, mainStream, parseAgentMessage, parseCompanionReply, parsePeerMessage, parseSessionUpdate, readThreads, replyPreviews, requestLines, stepsUnderWords, withoutContext, writeCompanionReply, type AskedHere, type ChatItem, type ChatThread, type ChatThreads, type RemoteCompanion, type RemoteCompanionAsk, type RemoteCompanionCard, type RemoteCompanionRelay, type RemoteMessage, type ReplyPreview, type ThreadLink } from '@seshboard/protocol/remote-client';
+import { answeredQuestion, askedWith, chatDays, mainStream, parseAgentMessage, parseCompanionReply, parsePeerMessage, parseSessionUpdate, readThreads, replyPreviews, requestLines, stepsUnderWords, threadOfRequest, withoutContext, writeCompanionReply, type AskedHere, type ChatItem, type ChatThread, type ChatThreads, type RemoteCompanion, type RemoteCompanionAsk, type RemoteCompanionCard, type RemoteCompanionRelay, type RemoteMessage, type RemotePrompt, type ReplyPreview, type ThreadLink } from '@seshboard/protocol/remote-client';
 import { chatItems, stepKey, threadJobs, threadKey, type Results } from './chatItems.ts';
 import type { TranscriptItem } from './steps.ts';
 
@@ -57,6 +57,8 @@ export interface DetailedChat {
   inThread(root: string): readonly PhoneRow[];
   /** The row a thread hangs off, or would; null when this conversation no longer has it. */
   rootRow(root: string): PhoneRow | null;
+  /** The thread a prompt of its own chat belongs to; null: the chat. */
+  placePrompt(prompt: Pick<RemotePrompt, 'toolUseId' | 'subagent' | 'createdAt'>): string | null;
   /** The thread the last turn is in, where what it writes now goes; null: the chat. */
   live: string | null;
   /** Its questions, by the key of the row they show at the end of. `''`: none here holds it. */
@@ -143,6 +145,7 @@ export function detailedChat(input: { rows: readonly PhoneRow[]; results: Result
     main,
     inThread: (root) => threads.get(root) ?? [],
     rootRow: (root) => byKey.get(rowOf.get(root) ?? '') ?? null,
+    placePrompt: (prompt) => threadOfRequest(items, asks, prompt),
     live: asks.live,
     asked,
     under,
