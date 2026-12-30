@@ -99,6 +99,11 @@ for await (const line of createInterface({ input: process.stdin })) {
     setTimeout(() => reply(message.id, {}), 300);
     continue;
   }
+  if (message.method === 'broken') {
+    // Vibe's own codes are words (`ProtocolErrorCode`, 3.2.9).
+    fail(message.id, 'internal_error', 'Internal error');
+    continue;
+  }
   if (message.method === 'boom') {
     fail(message.id, -32601, `Method not found: ${message.method}`);
     continue;

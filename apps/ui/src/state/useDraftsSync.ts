@@ -1,7 +1,7 @@
 import { useEffect } from 'react';
 import type { EngineClient } from '../engine/connection.ts';
 import { useEngineConnection } from '../engine/useEngine.ts';
-import { changedDrafts, parseDrafts, parseFirstPrompts, serializeDrafts } from './drafts.ts';
+import { changedDrafts, ownDraft, parseDrafts, parseFirstPrompts, serializeDrafts } from './drafts.ts';
 import { useDrafts, type ComposerDraft } from './draftsStore.ts';
 import { useHosts } from './hostsStore.ts';
 import { useSessions } from './sessionsStore.ts';
@@ -112,10 +112,12 @@ function useDraftsRelay(): void {
     let applying = false;
     let pending: Record<string, ComposerDraft | null> = {};
     let timer: ReturnType<typeof setTimeout> | undefined;
+    // What you were writing, not the earlier message ↑ shows: this window may close with it in the box.
+    const relay = (drafts: Record<string, ComposerDraft | null>) => bridge.relayDrafts(Object.fromEntries(Object.entries(drafts).map(([key, draft]) => [key, draft && ownDraft(draft)])));
     const flush = () => {
       clearTimeout(timer);
       timer = undefined;
-      if (Object.keys(pending).length > 0) bridge.relayDrafts(pending);
+      if (Object.keys(pending).length > 0) relay(pending);
       pending = {};
     };
     const offStore = useDrafts.subscribe((state, previous) => {
@@ -137,7 +139,7 @@ function useDraftsRelay(): void {
     });
     const offRequested = bridge.onDraftsRequested(() => {
       flush();
-      bridge.relayDrafts(useDrafts.getState().drafts);
+      relay(useDrafts.getState().drafts);
     });
     if (popout) bridge.requestDrafts();
     window.addEventListener('pagehide', flush);

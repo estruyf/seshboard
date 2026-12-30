@@ -127,8 +127,7 @@ function markThere(job: string, read: boolean): boolean {
 export function reviewJobLater(job: string): void {
   keepUnread(job);
   if (markThere(job, false)) return;
-  useSessions.getState().patchSummary(job, { unread: true });
-  void client()?.call('sessions.markUnviewed', { sessionId: job }).catch(() => {});
+  useSessions.getState().markUnread(client(), job, true);
 }
 
 /** Mark the session read without dismissing any follow-up. */
@@ -137,10 +136,7 @@ export function markJobReviewed(job: string): void {
   releaseUnread(job);
   const summary = useSessions.getState().sessions.get(job);
   // A job on a paired computer is read there; one here, here.
-  if (!markThere(job, true) && summary?.unread) {
-    useSessions.getState().patchSummary(job, { unread: false, viewedAt: Date.now() });
-    void client()?.call('sessions.markViewed', { sessionId: job }).catch(() => {});
-  }
+  if (!markThere(job, true) && summary?.unread) useSessions.getState().markUnread(client(), job, false);
 }
 
 /** Done also closes the pending work until something new happens. */

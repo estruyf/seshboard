@@ -819,6 +819,11 @@ export const contract = {
          * Left out when that session no longer exists.
          */
         parentSessionId: SessionId.optional(),
+        /**
+         * The session this one replaces: it ended before it wrote a transcript, and its message is sent again. It gets the
+         * worktree that one left, or one with another name when that one is in use.
+         */
+        restartOf: SessionId.optional(),
       }),
       result: z.object({ sessionId: z.string() }),
     },
@@ -2705,6 +2710,8 @@ export const contract = {
   },
   events: {
     'engine.log': LogEntry,
+    /** The cache turned out damaged while Seshboard runs: the notice (`CacheReset`) asks for a restart. */
+    'cache.damaged': z.object({}),
     /** You checked in (Settings › Attention): the title bar's chip says when you last looked. */
     'attention.checkedIn': z.object({ at: z.number() }),
     'sessions.changed': SessionsChanged,

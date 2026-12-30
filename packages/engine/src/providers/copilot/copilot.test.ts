@@ -91,12 +91,15 @@ describe('copilotMessages', () => {
       { type: 'user.message', id: 'u1', data: { content: 'What is this?', attachments: [blob({ data: png }), { type: 'file', path: '/w/a.ts', displayName: 'a.ts' }] } },
       { type: 'session.binary_asset', id: 'b1', data: { assetId: 'sha256:abc', byteLength: 8, data: png } },
       { type: 'user.message', id: 'u2', data: { content: '', attachments: [blob({ assetId: 'sha256:abc' })] } },
+      // Steered in with no text: Seshboard sends a space.
+      { type: 'user.message', id: 'u2b', data: { content: ' ', attachments: [blob({ data: png })] } },
       { type: 'user.message', id: 'u3', data: { content: 'And this?', attachments: [blob({ assetId: 'sha256:gone', omittedReason: 'too_large' })] } },
     ]);
     const image = { type: 'image', source: { type: 'base64', media_type: 'image/png', data: png } };
     expect(raw.map((m) => [m.uuid, (m.message as { content: unknown }).content])).toEqual([
       ['u1', [image, { type: 'text', text: 'What is this?' }]],
       ['u2', [image]],
+      ['u2b', [image]],
       ['u3', [{ type: 'text', text: '[Image: shot.png]' }, { type: 'text', text: 'And this?' }]],
     ]);
     // The transcript keeps the image as one it can show.

@@ -292,7 +292,7 @@ describe('read-only tools', () => {
   });
 
   // Real repositories: seconds of git on a busy computer.
-  describe('in a repository', { timeout: 30_000 }, () => {
+  describe('in a repository', () => {
     // The user's own config stays out: a global file of the test's, and no system file.
     let global: string;
     beforeEach(() => {

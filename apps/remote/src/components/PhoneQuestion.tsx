@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { ArrowUpRight, LoaderCircle } from 'lucide-react';
 import { MAX_OWN_ANSWER, type AskedHere, type QuestionReply } from '@seshboard/protocol/remote-client';
+import { dropAskDraft, useAskDraft } from './askDrafts.ts';
 import { LaterButton } from './PhoneLater.tsx';
 import { Button } from './ui.tsx';
 import { useDetailedChat } from './usePhoneDetailed.ts';
@@ -39,18 +40,22 @@ export function PhoneQuestion({ asked }: { asked: AskedHere }) {
 /** The ask: the question, a row per choice, a note, Send and Later. */
 function AskCard({ asked, id, later = false, edit = false, onDone }: { asked: AskedHere; id: string; later?: boolean; edit?: boolean; onDone?: () => void }) {
   const chat = useDetailedChat();
-  const [picked, setPicked] = useState<number | null>(() => {
+  const draft = `${edit ? 'edit' : 'question'}:${id}`;
+  const [picked, setPicked] = useAskDraft<number | null>(draft, 'picked', () => {
     const before = edit && asked.answer ? asked.choices.findIndex((choice) => asked.answer!.startsWith(choice)) : -1;
     return before < 0 ? null : before;
   });
-  const [note, setNote] = useState<string | null>(null);
+  const [note, setNote] = useAskDraft<string | null>(draft, 'note', () => null);
   const [busy, setBusy] = useState<'send' | 'later' | null>(null);
   const words = note?.trim() ?? '';
   const ready = (picked !== null || words !== '') && chat.client !== null;
   const act = async (what: 'send' | 'later', run: () => Promise<boolean>) => {
     if (busy) return;
     setBusy(what);
-    if (await run()) onDone?.();
+    if (await run()) {
+      if (what === 'send') dropAskDraft(draft);
+      onDone?.();
+    }
     setBusy(null);
   };
   const send = () => {
@@ -99,7 +104,7 @@ function AskCard({ asked, id, later = false, edit = false, onDone }: { asked: As
           Send
         </Button>
         {edit ? (
-          <Button size="md" variant="quiet" className="px-3!" onClick={onDone}>
+          <Button size="md" variant="quiet" className="px-3!" onClick={() => (dropAskDraft(draft), onDone?.())}>
             Cancel
           </Button>
         ) : (

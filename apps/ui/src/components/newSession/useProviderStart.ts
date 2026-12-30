@@ -22,7 +22,7 @@ export const NO_PICKS: ProviderPicks = { model: null, effort: null, permissionMo
  * (`layeredDefaults`), `mode` the one New session starts in. With a Claude Code profile, `runWith` is null and none of
  * the rest applies.
  */
-export function useProviderStart({ profileId, defaults, mode }: { profileId: string; defaults: ProjectDefaults | null; mode: PermissionMode }) {
+export function useProviderStart({ profileId, defaults, mode }: { profileId: string; defaults: Pick<ProjectDefaults, 'model' | 'effort'> | null; mode: PermissionMode }) {
   const chosenProvider = useProfiles((s) => s.profiles.find((p) => p.id === profileId)?.provider ?? 'claude');
   const runWith: OptionalProvider | null = chosenProvider === 'claude' ? null : chosenProvider;
   const info = useProvider(runWith);
@@ -81,6 +81,8 @@ export function useProviderStart({ profileId, defaults, mode }: { profileId: str
     picks,
     setPicks,
     ...shown,
+    /** What `startNewSession` takes as `provider`: null with Claude Code. */
+    start: runWith ? { model: shown.model || null, effort: shown.effort || null, permissionMode: shown.permissionMode } : null,
     blocked,
     checking,
     signInTo,

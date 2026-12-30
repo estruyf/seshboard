@@ -44,6 +44,7 @@ import { remoteSimpleChatCheck, runSimpleChatStep } from './simpleChatSmoke.ts';
 import { runCompanionAppStep, type RemoteSwitch } from './companionAppSmoke.ts';
 import { runRemoteCanvasStep } from './remoteCanvasSmoke.ts';
 import { runThreadsStep } from './threadsSmoke.ts';
+import { runThreadAsksStep } from './threadAsksSmoke.ts';
 import { runCompanionNewsStep } from './companionNewsSmoke.ts';
 import { runSetupAgainStep, runSetupAgentsStep, runSetupLookStep, runSetupNotifyStep, runSetupReadyStep, runSetupSessionsStep, runSetupShellStep, type SetupSmoke } from './setupSmoke.ts';
 import { runDiffCommentsStep } from './diffCommentsSmoke.ts';
@@ -57,17 +58,19 @@ import { QuitGuard } from './quitGuard.ts';
 import { ReloadLimiter } from './reloadLimiter.ts';
 import { isVisualFrameUrl, McpAppDocuments, visualFrameResponse } from './visualFrame.ts';
 import { LocalFilePages, localFilePagesSecret } from './localFilePages.ts';
-import { installWebPreviewGuards } from './webPreview.ts';
+import { refusePages } from './ipcSenders.ts';
+import { installWebPreviewGuards, isBrowserSession } from './webPreview.ts';
 import { runWebPreviewStep } from './webPreviewSmoke.ts';
 import { installBrowserAgent } from './browserAgent.ts';
 import { runSessionBlockedStep } from './blockedSmoke.ts';
-import { runBrowserAgentStep, runBrowserBlockedStep, runBrowserFileStep, runBrowserFullScreenStep, runBrowserScriptsStep, runBrowserServerStep, type BlockedSmokeDeps } from './browserAgentSmoke.ts';
+import { runBrowserAgentStep, runBrowserBlockedStep, runBrowserFileStep, runBrowserFullScreenStep, runBrowserScriptsStep, runBrowserServerStep, runBrowserTypingStep, type BlockedSmokeDeps } from './browserAgentSmoke.ts';
 import { runAccessPanelStep, runPanelLauncherStep, runToolRailAppsStep, runToolRailBadgesStep, runToolRailOrderStep, runToolRailStep } from './toolRailSmoke.ts';
+import { runCacheResetStep } from './cacheResetSmoke.ts';
 import { runNavRailCustomizeStep, runNavRailHeadersStep, runNavRailLayoutStep, runNavRailMinimalStep, runNavRailPanelStep, runNavRailPeekStep, runNavRailStateStep, runTitleBarStep, type NavRailSmoke } from './navRailSmoke.ts';
 import { runAttentionChipStep, runAttentionListStep, runAttentionPrefsStep, runAttentionPushStep, runAttentionSettingsStep, runAttentionWaitingStep, runAttentionWizardStep, type AttentionSmokeDeps } from './attentionSmoke.ts';
 import { checkCompactedLine, runCompactedStep } from './compactedSmoke.ts';
 import { runSidebarCompactStep, runSidebarFoldProjectStep, runSidebarGroupByComputerStep, runSidebarGroupByProjectStep, type SidebarGroupSmokeDeps } from './sidebarGroupSmoke.ts';
-import { paletteCommand, pressSide, runBrowserDownloadStep, runBrowserFavoritesStep, runBrowserIntroStep, runBrowserLastTabStep, runBrowserLinkStep, runBrowserPaletteStep, runBrowserProfilesStep, runBrowserOutsideLinkStep, runBrowserSearchStep, runBrowserPickStep, runSideButtonsStep, runBrowserPinStep, runBrowserStopStep, runBrowserSuggestionsStep, runBrowserHistoryStep, runBrowserTextPageStep, runBrowserViewStep, runBrowserWindowStep, runSessionBrowserStep, type BrowserSmokeDeps } from './browserSmoke.ts';
+import { paletteCommand, pressSide, runBrowserDownloadStep, runBrowserFavoritesStep, runBrowserIntroStep, runBrowserLastTabStep, runBrowserLinkStep, runBrowserPaletteStep, runBrowserPasskeysStep, runBrowserProfilesStep, runBrowserOutsideLinkStep, runBrowserSearchStep, runBrowserPickStep, runSideButtonsStep, runBrowserPinStep, runBrowserStopStep, runBrowserSuggestionsStep, runBrowserHistoryStep, runBrowserTextPageStep, runBrowserViewStep, runBrowserWindowStep, runPopoutProfilesStep, runSessionBrowserStep, type BrowserSmokeDeps } from './browserSmoke.ts';
 import { RendererQueue } from './rendererQueue.ts';
 import { runScreenshotTour } from './screenshotTour.ts';
 import { SmokeRun } from './smokeRunner.ts';
@@ -123,6 +126,9 @@ if (process.argv.includes('--version')) {
   process.stdout.write(`${app.getVersion()}\n`);
   app.exit(0);
 }
+
+// Before the first handler: a page of the browser never reaches one.
+refusePages(ipcMain, (sender) => isBrowserSession(sender.session));
 
 /** The running build. The commit is baked in at build time (electron.vite.config.ts). */
 const appInfo: AppInfo = { version: app.getVersion(), commit: __SESHBOARD_COMMIT__ || null, dev: !app.isPackaged, fromSwitchboard: false };
@@ -1963,7 +1969,8 @@ function loadRenderer(win: BrowserWindow, popout?: string, panelPage: 'menubar' 
 
   // The renderer is a local app: links open in the browser, never inside the window.
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//.test(url)) void shell.openExternal(url);
+    // A scripted run never opens your browser: its steps read what would have gone there.
+    if (/^https?:\/\//.test(url)) scripted ? webPreviewOutside.push(url) : void shell.openExternal(url);
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', (event, url) => {
@@ -2252,9 +2259,10 @@ ipcMain.on(IpcChannel.forwardKeys, (_event, keys: unknown) => {
   sendToWindow(showWindow(), IpcChannel.keysForwarded, keys);
 });
 // A view a pop-out doesn't have (Settings, Usage, a project, New session, Go to, Search) opens in the main window, which comes to the front.
-const MAIN_REQUESTS = new Set(['settings', 'usage', 'project', 'new-session', 'go-to', 'search', 'navigate', 'upcoming', 'activity', 'browser', 'companion']);
+// A record by kind, so the typecheck fails when a request is added and not let through here: main drops it without a word.
+const MAIN_REQUESTS: Record<MainWindowRequest['kind'], true> = { settings: true, usage: true, project: true, 'new-session': true, 'new-session-from': true, 'go-to': true, search: true, navigate: true, upcoming: true, triggers: true, activity: true, browser: true, companion: true };
 ipcMain.on(IpcChannel.showInMain, (_event, request: unknown) => {
-  if (!request || typeof request !== 'object' || !MAIN_REQUESTS.has((request as { kind?: unknown }).kind as string)) return;
+  if (!request || typeof request !== 'object' || !Object.hasOwn(MAIN_REQUESTS, String((request as { kind?: unknown }).kind))) return;
   sendToWindow(showWindow(), IpcChannel.mainRequested, request);
 });
 ipcMain.on(IpcChannel.startFromPage, (_event, request: unknown) => {
@@ -3732,6 +3740,12 @@ async function runPopoutStep(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, `${PALETTE_MODE} === 'goto'`, 5_000))) return 'failed: Go to session… in the pop-out did not open Go to in the main window';
     if (!(await inPop("!document.querySelector('[data-command-palette]')", 3_000))) return "failed: the pop-out's palette stayed open after Go to session…";
     if (!(await closePalette(win))) return "failed: Esc did not close the main window's Go to";
+    // So is New session from text selected here: it opens there, with the text.
+    await popJs(`window.seshboard.showInMain({ kind: 'new-session-from', text: 'Smoke selection', origin: { kind: 'session', sessionId: ${JSON.stringify(id)} } })`);
+    const box = "document.querySelector('[data-new-session-view] [data-composer]')";
+    if (!(await waitInPage(win, `document.querySelector('[data-new-session-view]')?.innerText.includes('Smoke selection') || ${box}?.value.includes('Smoke selection')`, 5_000))) return 'failed: New session from selection in the pop-out did nothing in the main window';
+    await js("document.querySelector('[data-new-session-view] [data-context-chip-remove]')?.click()");
+    await setFieldValue(win, '[data-new-session-view] [data-composer]', '');
     // The shortcuts sheet opens in the pop-out too.
     pressKey(pop, '/', ['meta']);
     if (!(await inPop("document.querySelector('[data-shortcuts-sheet]')", 5_000))) return "failed: the shortcuts key did not open the shortcuts sheet in the pop-out";
@@ -5038,6 +5052,21 @@ async function runAntigravityStep(win: BrowserWindow): Promise<string> {
   }
 }
 
+/** The processes whose command line names `text`, for a smoke step's log. */
+async function processesNaming(text: string): Promise<string> {
+  // `[x]` keeps PowerShell, whose own command line holds the pattern, out of its answer.
+  const [file, args] =
+    process.platform === 'win32'
+      ? ['powershell', ['-NoProfile', '-Command', `Get-CimInstance Win32_Process | Where-Object CommandLine -like '*${text.slice(0, -1)}[${text.slice(-1)}]*' | ForEach-Object { "$($_.ProcessId) $($_.CommandLine)" }`]]
+      : ['ps', ['-A', '-o', 'pid=,command=']];
+  return new Promise((resolve) => {
+    execFile(file as string, args as string[], { maxBuffer: 10_000_000 }, (error, stdout) => {
+      const lines = stdout.split(/\r?\n/).filter((line) => line.includes(text));
+      resolve(error ? error.message : lines.join(' | ') || 'none');
+    });
+  });
+}
+
 /**
  * Mistral Vibe. Settings › Profiles offers Mistral Vibe found on this computer; Add profile on it uses `~/.vibe` and,
  * signed in there already, skips the sign in: Vibe is ready. Its session in the sidebar has Mistral's mark, its tool
@@ -5068,6 +5097,7 @@ async function runVibeStep(win: BrowserWindow): Promise<string> {
   let addedProject: string | null = null;
   const nsv = '[data-new-session-view]';
   const box = `document.querySelector('${nsv} [data-composer]')`;
+  const canvasDir = join(seshboardDir(), 'canvases', 'smoke-vibe');
   try {
     // 1. The offer, and Add profile on its own folder, signed in there already.
     if (!(await openPage('profiles'))) return 'no Profiles page in Settings';
@@ -5164,8 +5194,100 @@ async function runVibeStep(win: BrowserWindow): Promise<string> {
     const said = refused ? '' : String(await js("[...document.querySelectorAll('[role=alert], [role=status], [data-toast]')].map((e) => e.textContent).join(' | ')"));
     await setFieldValue(win, `${nsv} [data-composer]`, '');
     if (!refused) return `Start with the demo's Vibe didn't say it has no Vibe to run sessions (${said || 'nothing said'})`;
-    return `ok: offered, added without a sign in, Vibe is ready; its session has Mistral's mark, its steps, a message box, Ask, Tools, Rename and Open in Vibe's CLI; New session on it with its models (${models.filter(Boolean).join(', ')}), thinking levels and modes, and Start said the demo has no Vibe`;
+
+    let canvasChecked = false;
+    // 4. The message box beside a canvas that runs its sessions on Vibe: Vibe's modes, and ⇧Tab keeps to them.
+    const canvasFixture = process.env.SESHBOARD_SMOKE_CANVAS;
+    if (canvasFixture && existsSync(canvasFixture)) {
+      mkdirSync(canvasDir, { recursive: true });
+      copyFileSync(canvasFixture, join(canvasDir, 'canvas.mjs'));
+      writeFileSync(join(canvasDir, 'settings.json'), JSON.stringify({ projects: 'none', session: { profileId } }));
+      await js("window.dispatchEvent(new Event('focus'))");
+      const item = "document.querySelector('[data-nav-rail] [data-nav=\"canvases\"]')";
+      if (!(await waitInPage(win, `!!${item}`, 5_000))) return 'no Canvases item with a canvas on';
+      await js(`${item}.click()`);
+      const row = "document.querySelector('[data-panel-canvases] [data-canvas-list-row=\"~smoke-vibe\"]')";
+      if (!(await waitInPage(win, `!!${row}`, 5_000))) return 'the canvas is not in the Canvases list';
+      await js(`${row}.querySelector('button').click()`);
+      const canvasView = "document.querySelector('[data-canvas-panel=\"~smoke-vibe\"][data-canvas-variant=\"view\"]')";
+      if (!(await waitInPage(win, `!!${canvasView}?.querySelector('[data-canvas-trust]')`, 5_000))) return 'the canvas did not ask for trust';
+      await js(`${canvasView}.querySelector('[data-canvas-trust]').click()`);
+      const pane = "document.querySelector('[data-canvas-chat-pane=\"~smoke-vibe\"]')";
+      const modeChip = `${pane}?.querySelector('[data-canvas-mode-select]')`;
+      if (!(await waitInPage(win, `!!${modeChip} && !${pane}.querySelector('textarea[data-composer]').disabled`, 20_000))) return 'no message box with a mode beside the Vibe canvas';
+      await js(`${modeChip}.click()`);
+      if (!(await waitInPage(win, `!!document.querySelector('[data-menu="canvas-mode"]')`, 3_000))) return "the canvas box's mode menu did not open";
+      const offered = (await js(`[...document.querySelectorAll('[data-menu="canvas-mode"] [data-choice]')].map((b) => b.dataset.choice).join()`)) as string;
+      pressKey(win, 'Escape');
+      await waitInPage(win, `!document.querySelector('[data-menu="canvas-mode"]')`, 2_000);
+      if (offered !== 'default,acceptEdits,auto,dontAsk,bypassPermissions') return `the canvas box's mode menu with Vibe lists ${offered}`;
+      const cycled: string[] = [];
+      for (let i = 0; i < 5; i++) {
+        const before = (await js(`${modeChip}.dataset.value`)) as string;
+        await js(`${pane}.querySelector('textarea[data-composer]').focus()`);
+        pressKey(win, 'Tab', ['shift']);
+        await waitInPage(win, `${modeChip}.dataset.value !== ${JSON.stringify(before)}`, 2_000);
+        cycled.push((await js(`${modeChip}.dataset.value`)) as string);
+      }
+      if (cycled.join() !== 'acceptEdits,auto,dontAsk,default,acceptEdits') return `⇧Tab beside the Vibe canvas went ${cycled.join()}`;
+      // Configure lists Vibe's models and its modes without Bypass permissions. Another agent and back clears what the box had picked.
+      const dialog = '[data-canvas-configure-dialog="~smoke-vibe"]';
+      const configure = async () => {
+        await js(`${canvasView}.querySelector('[data-canvas-configure]').click()`);
+        return waitInPage(win, `!!document.querySelector('${dialog} [data-canvas-setting-mode]')`, 5_000);
+      };
+      const options = async (hook: string) => {
+        await js(`document.querySelector('${dialog} [${hook}]').click()`);
+        // The provider's lists come in a moment after the form opens.
+        await waitInPage(win, "document.querySelectorAll('[data-select-list] [role=option]').length > 1", 5_000);
+        return (await js("[...document.querySelectorAll('[data-select-list] [role=option]')].map((o) => o.dataset.optionValue)")) as string[];
+      };
+      const choose = async (value: string) => {
+        await js(`document.querySelector(${JSON.stringify(`[data-select-list] [data-option-value=${JSON.stringify(value)}]`)}).click()`);
+        await waitInPage(win, "!document.querySelector('[data-select-list]')", 2_000);
+      };
+      const save = async () => {
+        await js(`[...document.querySelectorAll('${dialog} button')].find((b) => b.textContent.trim() === 'Save').click()`);
+        return waitInPage(win, `!document.querySelector('${dialog}')`, 5_000);
+      };
+      if (!(await configure())) return 'Configure did not open the Vibe canvas\'s settings';
+      const modes = await options('data-canvas-setting-mode');
+      await choose('');
+      if (modes.join() !== ',default,acceptEdits,auto,dontAsk') return `Configure's mode list with Vibe is ${modes.join()}`;
+      const models = await options('data-canvas-setting-model');
+      await choose('');
+      if (models.join() !== ',mistral-large-latest,mistral-small-latest') return `Configure's model list with Vibe is ${models.join()}`;
+      const other = (await options('data-canvas-setting-agent')).find((v) => v !== '' && v !== profileId);
+      if (!other) return 'Configure offers no other agent';
+      await choose(other);
+      if (!(await save()) || !(await waitInPage(win, `!${pane}.querySelector('[data-chip-provider="vibe"]')`, 5_000))) return 'saving another agent did not change the box';
+      if (!(await configure())) return 'Configure did not open again';
+      await options('data-canvas-setting-agent');
+      await choose(profileId!);
+      if (!(await save()) || !(await waitInPage(win, `!!${pane}.querySelector('[data-chip-provider="vibe"]')`, 5_000))) return 'saving Vibe again did not change the box';
+      if (!(await waitInPage(win, `${modeChip}?.dataset.value === 'default'`, 3_000))) return `the box kept the mode picked before the agent changed (${String(await js(`${modeChip}?.dataset.value`))})`;
+      canvasChecked = true;
+    }
+    return `ok: offered, added without a sign in, Vibe is ready; its session has Mistral's mark, its steps, a message box, Ask, Tools, Rename and Open in Vibe's CLI; New session on it with its models (${models.filter(Boolean).join(', ')}), thinking levels and modes, and Start said the demo has no Vibe; ${canvasChecked ? 'the box beside a canvas and Configure keep to Vibe\'s modes' : 'the canvas part was skipped, it has no demo canvas'}`;
   } finally {
+    // Nothing of the canvas may reach later steps, whatever its view shows and when Windows keeps its folder. Turned off
+    // first: the engine then stops its process, which a removed folder doesn't.
+    const view = String(await js(`document.querySelector('[data-canvas-panel="~smoke-vibe"]')?.dataset.canvasView ?? 'no panel'`));
+    const prefs = preferences.get().canvasPrefs;
+    updatePreferences({ canvasPrefs: { ...prefs, '~smoke-vibe': { ...prefs['~smoke-vibe'], on: false } } });
+    try {
+      // canvas.mjs by itself first: Node's rm gives up on a held folder before it gets to the files in it.
+      await rm(join(canvasDir, 'canvas.mjs'), { force: true });
+      // Not rmSync, which would keep main from hearing that a process ended.
+      await rm(canvasDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    } catch (error) {
+      console.log(`[smoke] could not remove ${canvasDir}: ${(error as Error).message}`);
+      console.log(`[smoke] vibe left: the canvas view was "${view}", files [${readdirSync(canvasDir).join(', ')}], processes: ${await processesNaming(join(canvasDir, 'canvas.mjs'))}`);
+    }
+    // The view keeps its page, also for a canvas that was turned off.
+    await js(`document.querySelectorAll('webview[data-canvas-page="~smoke-vibe"]').forEach((page) => page.remove())`);
+    updatePreferences({ canvasPrefs: prefs });
+    await js("window.dispatchEvent(new Event('focus'))");
     if (profileId) {
       await openPage('profiles');
       await js(`document.querySelector('[data-profile-ready-done]')?.click()`);
@@ -5849,6 +5971,7 @@ async function runProjectsStep(win: BrowserWindow): Promise<string> {
   const pageResult = await smokeRun.step('project page and worktrees', () => runProjectPageStep(win, root), { cleanup: false });
   await smokeRun.step('project branches', () => runProjectBranchesStep(win, root), { cleanup: false });
   await smokeRun.step('project memory and share dialog', () => runProjectMemoryStep(win, root), { cleanup: false });
+  await smokeRun.step('memory compare: a slow Keep leaves the next Compare open', () => runMemoryCompareStep(win, root), { cleanup: false });
   await smokeRun.step('settings › memory', () => runMemorySettingsStep(win, root), { cleanup: false });
   await smokeRun.step('projects view: a row opens its Overview, the gear its Settings, ⌥↓ the next project on Settings, the switcher, ⌥⇧↑ and drag to reorder', () => runProjectsViewStep(win, root), { cleanup: false });
 
@@ -6294,6 +6417,60 @@ async function runProjectMemoryStep(win: BrowserWindow, root: string): Promise<s
     return await checkShareDialog(win, root, `${listed} (+1 in a sandbox profile)`);
   } finally {
     await removeSmokeProfile(win, profile.slice(3));
+  }
+}
+
+/**
+ * Keep in Compare still works when you close it and open another Compare: that one stays open. The two pairs are made
+ * up and the removal is held in the page, so no memory is read or removed.
+ */
+async function runMemoryCompareStep(win: BrowserWindow, root: string): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const pageSelector = `[data-project-page=${JSON.stringify(root)}]`;
+  const q = (selector: string) => `document.querySelector(${JSON.stringify(`${pageSelector} ${selector}`)})`;
+  if (!(await js('window.__smoke?.enginePort !== undefined'))) return app.isPackaged ? 'ok (skipped: the packaged app has no engine port to hold a call on)' : 'failed: the build has no engine port (run it through npm run smoke)';
+  const compare = (n: number) => js(`document.querySelectorAll(${JSON.stringify(`${pageSelector} [data-memory-health-compare]`)})[${n}].click()`);
+  const shows = (name: string) => `document.querySelector('[data-memory-compare]')?.innerText.includes(${JSON.stringify(name)})`;
+  const escape = () => win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+  await js(`${q('[data-project-tab="overview"]')}.click()`);
+  await js(`(() => {
+    const port = window.__smoke.enginePort;
+    const send = port.postMessage.bind(port);
+    const answer = (id, result) => port.dispatchEvent(new MessageEvent('message', { data: { kind: 'response', id, ok: true, result } }));
+    const pair = (n) => ({ kind: 'duplicate', detail: 'Smoke pair ' + n, memoryPaths: ['/smoke/left-' + n + '.md', '/smoke/right-' + n + '.md'] });
+    port.postMessage = (message) => {
+      if (message.method === 'memory.health') setTimeout(() => answer(message.id, { findings: [pair(1), pair(2)] }));
+      else if (message.method === 'memory.remove') window.__smoke.release = () => answer(message.id, { undoToken: 'smoke' });
+      else send(message);
+    };
+  })()`);
+  try {
+    await js(`${q('[data-project-tab="memory"]')}.click()`);
+    if (!(await waitInPage(win, q('[data-memory-health-show]'), 5_000))) return 'the Memory tab has no Health line';
+    if (!(await js(`!!${q('[data-memory-health]')}`))) await js(`${q('[data-memory-health-show]')}.click()`);
+    if (!(await waitInPage(win, `document.querySelectorAll(${JSON.stringify(`${pageSelector} [data-memory-health-compare]`)}).length === 2`, 5_000))) return 'Health did not list the two made-up pairs';
+    await compare(0);
+    if (!(await waitInPage(win, shows('left-1'), 3_000))) return 'Compare did not open';
+    await js("document.querySelector('[data-memory-keep-left]').click()");
+    if (!(await waitInPage(win, "document.querySelector('[data-confirm]')", 3_000))) return 'Keep left did not ask';
+    await js("document.querySelector('[data-confirm]').click()");
+    if (!(await waitInPage(win, 'window.__smoke.release', 3_000))) return 'Keep it did not remove the other memory';
+    escape();
+    if (!(await waitInPage(win, "!document.querySelector('[data-confirm]')", 3_000))) return 'Escape did not close the question';
+    escape();
+    if (!(await waitInPage(win, "!document.querySelector('[data-memory-compare]')", 3_000))) return 'Escape did not close Compare';
+    await compare(1);
+    if (!(await waitInPage(win, shows('left-2'), 3_000))) return 'the second Compare did not open';
+    await js('window.__smoke.release()');
+    // The toast comes with the end of Keep: what it closes is closed by then.
+    if (!(await waitInPage(win, "document.body.innerText.includes('Kept left-1')", 3_000))) return 'Keep did not say it was done';
+    await settle(win);
+    if (!(await js(`!!${shows('left-2')}`))) return 'the end of the first Keep closed the second Compare';
+    escape();
+    if (!(await waitInPage(win, "!document.querySelector('[data-memory-compare]')", 3_000))) return 'Escape did not close the second Compare';
+    return 'ok: the second Compare stayed open when the first Keep was done, and closed with Escape';
+  } finally {
+    await js('delete window.__smoke.enginePort.postMessage; delete window.__smoke.release');
   }
 }
 
@@ -11407,6 +11584,57 @@ async function runStartFromSelectionStep(win: BrowserWindow): Promise<string> {
 }
 
 /**
+ * New session from a long selection, over a box that holds one already: each goes in as "Pasted text", and only the last,
+ * the one you see, goes out. Once with New session still open and once after leaving it. Started with a stand-in, as above.
+ */
+async function runLongSelectionTwiceStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  if (!smokeSessionId) return 'ok: no session open to select from';
+  const parentId = smokeSessionId;
+  const view = '[data-new-session-view]';
+  const createdLog = join(app.getPath('userData'), 'smoke-created.jsonl');
+  const created = () => (existsSync(createdLog) ? readFileSync(createdLog, 'utf8').split('\n').filter(Boolean) : []);
+  const before = created().length;
+  const back = async () => {
+    await js(`document.querySelector('[data-session-id="${parentId}"]')?.click()`);
+    return waitInPage(win, `!!document.querySelector('[data-current-session="${parentId}"]') && !document.querySelector('${view}')`, 5_000);
+  };
+  const select = async (what: string) => {
+    const text = Array.from({ length: 40 }, (_, i) => `${what} line ${i + 1}`).join('\n');
+    sendToWindow(win, IpcChannel.mainRequested, { kind: 'new-session-from', text, origin: { kind: 'session', sessionId: parentId } } satisfies MainWindowRequest);
+    const pill = `document.querySelector('${view} [data-tag-kind="paste"]')`;
+    if (!(await waitInPage(win, `!!${pill}`, 5_000))) return `the ${what} selection did not go in as a Pasted text tag`;
+    await settle(win);
+    return null;
+  };
+  let started = '';
+  let cwd = '';
+  try {
+    const first = await select('first');
+    cwd = (await js(`document.querySelector('${view} [data-folder-select]')?.dataset.value ?? ''`)) as string;
+    const failed = first ?? (await select('second')) ?? ((await back()) ? null : 'New session did not close') ?? (await select('third'));
+    if (failed) return failed;
+    engine.send({ type: 'smokeStubCreate', on: true });
+    await js(`document.querySelector('${view} [data-composer]').focus()`);
+    pressKey(win, 'Return', ['meta']);
+    if (!(await until(() => created().length > before, 8_000))) return 'Start did not create a session';
+    const made = JSON.parse(created().at(-1)!) as { sessionId: string; prompt: string };
+    started = made.sessionId;
+    if (!(await waitInPage(win, `!!document.querySelector('[data-current-session="${started}"]')`, 10_000))) return 'the new session did not open';
+    const sent = ['first', 'second', 'third'].filter((what) => made.prompt.includes(`${what} line 40`));
+    return sent.join() === 'third' ? 'ok: only the last of three long selections went out' : `sent the ${sent.join(' and the ')} selection, and the box showed only the third`;
+  } finally {
+    engine.send({ type: 'smokeStubCreate', on: false });
+    if (started) {
+      engine.send({ type: 'smokeQueueHost', sessionId: started, cwd, state: 'closed' });
+      await waitInPage(win, `!document.querySelector('[data-session-list] [data-session-id="${started}"]')`, 5_000);
+    }
+    win.webContents.send(IpcChannel.draftsRelayed, { ...(started ? { [started]: null } : {}), ...(cwd ? { [`new:${cwd}`]: null } : {}) });
+    await back();
+  }
+}
+
+/**
  * New session from selection's menu entry and key, without starting anything: right-click on selected text in a reply
  * offers New session (with ⌥⌘N as its hint), right-click with nothing selected does not; then ⌥⌘N on a selection opens
  * New session with the text quoted. Nothing is sent; New session's box is emptied and the session shown again after.
@@ -13900,8 +14128,14 @@ async function runGithubNewSessionStep(win: BrowserWindow): Promise<string> {
   if (!root) return 'New session did not open on the throwaway GitHub checkout';
   const fail = async (why: string) => (await emptyNewSessionBox(win), why);
   await js(`${composer}.focus()`);
+  const first32 = `${list}?.querySelector('[role=option][aria-selected=true]')?.dataset.githubOption === 'issue:32'`;
   await win.webContents.insertText('#');
-  if (!(await waitInPage(win, `${list}?.querySelector('[role=option][aria-selected=true]')?.dataset.githubOption === 'issue:32'`, 8_000))) return fail('# opened no list with #32 first');
+  if (!(await waitInPage(win, first32, 8_000))) return fail('# opened no list with #32 first');
+  // With #32 as a pill in the box already: the new prompt takes that text's place, and still has its chip.
+  pressKey(win, 'Return');
+  if (!(await waitInPage(win, "!!document.querySelector('[data-new-session-view] [data-tag-kind=\"issue\"]')", 3_000))) return fail('↩ did not put #32 in the box as a pill');
+  await win.webContents.insertText('#');
+  if (!(await waitInPage(win, first32, 8_000))) return fail('a second # opened no list with #32 first');
   pressKey(win, 'Return', ['alt']);
   const prompt = 'Fix #32: Start a session from a GitHub issue or pull request';
   const name = 'issue-32-start-a-session-from-a-github-issue-or';
@@ -14263,6 +14497,92 @@ async function runCompanionStep(win: BrowserWindow): Promise<string> {
     await js("document.querySelector('[data-pasted-text-remove]').click()");
     if (!(await waitInPage(win, `!document.querySelector('[data-pasted-text-dialog]') && !${pill} && ${box}.value === '' && ${chips} === 3`, 2_000))) return 'Remove did not take the Pasted text tag out of the box';
 
+    // Pasted over a selection, its tag takes the place of what was selected.
+    const longText = (what: string) => Array.from({ length: 40 }, (_, i) => `${what} line ${i + 1}`).join('\r\n');
+    const plain = `${box}.value.replace(/[\\u2004\\u2005]/g, '')`;
+    await setFieldValue(win, '[data-new-session-view] [data-composer]', 'fix this now');
+    await js(`(() => {
+      const box = ${box};
+      box.focus();
+      box.setSelectionRange(4, 8);
+      const data = new DataTransfer();
+      data.setData('text/plain', ${JSON.stringify(longText('over'))});
+      box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    })()`);
+    if (!(await waitInPage(win, `!!${pill} && ${plain} === 'fix @Pasted text now'`, 3_000))) return `a long paste did not take the place of the selected text (box: ${JSON.stringify(await js(plain))})`;
+    await setFieldValue(win, '[data-new-session-view] [data-composer]', '');
+    if (!(await waitInPage(win, `!${pill}`, 2_000))) return 'emptying the box did not take the pasted text out';
+
+    // A long text dropped in the box goes in the same way, at the pointer and not over the selection; the same one dropped
+    // on the first's pill goes after it, with its own text. A short one, and text dragged from the box itself, is left to
+    // the browser. `text` is code, so a very long one is made in the page. With a file, the drop is the drop zone's.
+    const dropText = (text: string, at: string, withFile = false) => js(`(() => {
+      const box = ${box};
+      const r = (${at}).getBoundingClientRect();
+      const data = new DataTransfer();
+      data.setData('text/plain', ${text});
+      if (${withFile}) data.items.add(new File(['x'], 'smoke.bin', { type: 'application/octet-stream' }));
+      return box.dispatchEvent(new DragEvent('drop', { dataTransfer: data, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true }));
+    })()`);
+    const dropped = JSON.stringify(longText('dropped'));
+    await setFieldValue(win, '[data-new-session-view] [data-composer]', 'fix this');
+    await js(`(() => { const box = ${box}; box.focus(); box.setSelectionRange(0, 8); })()`);
+    if (!(await dropText("'a short text'", box))) return 'a short text dropped in the box was not left to the browser';
+    await js(`${box}.dispatchEvent(new DragEvent('dragstart', { bubbles: true }))`);
+    const ownLeft = await dropText(dropped, box);
+    await js(`${box}.dispatchEvent(new DragEvent('dragend', { bubbles: true }))`);
+    if (!ownLeft) return 'text dragged inside the box was not left to the browser';
+    if (await dropText("'x'.repeat(1000001)", box)) return 'a text longer than a message went in the box';
+    if (!(await waitInPage(win, "document.querySelector('[data-new-session-view] [role=alert]')?.textContent.startsWith('Not added: 1,000,001 characters')", 2_000))) return 'the box did not say why it refused a text longer than a message';
+    await dropText(dropped, box, true);
+    await settle(win);
+    if ((await js(plain)) !== 'fix this' || (await js(`!!${pill}`))) return `a drop with a file put its text in the box too (box: ${JSON.stringify(await js(plain))})`;
+    if (await dropText(dropped, box)) return 'a long text dropped in the box went in as text';
+    if (!(await waitInPage(win, `!!${pill} && ${chips} === 3 && ${plain} === 'fix this @Pasted text '`, 3_000))) return `a long text dropped in the box did not become a Pasted text tag next to what was selected (box: ${JSON.stringify(await js(plain))})`;
+    if (await dropText(dropped, pill)) return 'a second long text went in as text';
+    if (!(await waitInPage(win, `document.querySelectorAll('[data-new-session-view] [data-tag-kind="paste"]').length === 2 && ${plain}.trim() === 'fix this @Pasted text @Pasted text 2'`, 3_000))) return `a long text dropped on a Pasted text tag did not go after it (box: ${JSON.stringify(await js(plain))})`;
+    await setFieldValue(win, '[data-new-session-view] [data-composer]', '');
+    if (!(await waitInPage(win, `!${pill} && ${chips} === 3`, 2_000))) return 'emptying the box did not take the dropped texts out';
+    // Into a scrolled box without the focus, its caret still at the start: at the pointer, and the box stays where it is.
+    await setFieldValue(win, '[data-new-session-view] [data-composer]', Array.from({ length: 300 }, (_, i) => `row ${i}`).join('\n'));
+    // The change scrolls to the caret in the next frame: past that, so it can't undo the scroll below.
+    await settle(win);
+    const scrolled = (await js(`(() => { const box = ${box}; box.setSelectionRange(0, 0); box.blur(); box.scrollTop = 3000; return box.scrollTop; })()`)) as number;
+    if (await dropText(dropped, box)) return 'a long text dropped in a scrolled box went in as text';
+    if (!(await waitInPage(win, `!!${pill} && document.activeElement === ${box} && ${box}.selectionStart > 0 && ${box}.selectionStart < ${box}.value.length`, 3_000))) return 'a long text dropped in a scrolled box did not go in at the pointer';
+    await settle(win);
+    const now = (await js(`${box}.scrollTop`)) as number;
+    if (scrolled < 1000 || Math.abs(now - scrolled) > 60) return `a long text dropped in a scrolled box moved it from ${scrolled} to ${now}px`;
+    await setFieldValue(win, '[data-new-session-view] [data-composer]', '');
+    if (!(await waitInPage(win, `!${pill} && ${chips} === 3`, 2_000))) return 'emptying the scrolled box did not take the dropped text out';
+    // The tag's row, with the caret after it, is in view: dropped at the end of the last row you see, where it wraps onto
+    // the next, and pasted at a caret you had scrolled away from.
+    const inView = `(() => { const box = ${box}.getBoundingClientRect(); const tag = [...(${pill}?.getClientRects() ?? [])].at(-1); return !!tag && tag.top >= box.top - 2 && tag.bottom <= box.bottom + 2; })()`;
+    await setFieldValue(win, '[data-new-session-view] [data-composer]', 'word '.repeat(4000));
+    await settle(win);
+    await js(`(() => { const box = ${box}; box.setSelectionRange(0, 0); box.scrollTop = 1000; })()`);
+    await dropText(dropped, '{ getBoundingClientRect: () => { const r = box.getBoundingClientRect(); return { left: r.right - 24, top: r.bottom - 12, width: 0, height: 0 }; } }');
+    if (!(await waitInPage(win, `!!${pill}`, 3_000))) return 'a long text dropped on the last row did not become a tag';
+    await settle(win);
+    if (!(await js(inView))) return 'a long text dropped at the end of the last row in view left the caret below the view';
+    await setFieldValue(win, '[data-new-session-view] [data-composer]', 'word '.repeat(4000));
+    if (!(await waitInPage(win, `!${pill}`, 2_000))) return 'new text did not take the dropped text out';
+    await settle(win);
+    await js(`(() => {
+      const box = ${box};
+      box.focus();
+      box.setSelectionRange(0, 0);
+      box.scrollTop = 1000;
+      const data = new DataTransfer();
+      data.setData('text/plain', ${dropped});
+      box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    })()`);
+    if (!(await waitInPage(win, `!!${pill}`, 3_000))) return 'a long paste in a scrolled box did not become a tag';
+    await settle(win);
+    if (!(await js(inView))) return 'a long paste in a box scrolled away from the caret did not scroll to its tag';
+    await setFieldValue(win, '[data-new-session-view] [data-composer]', '');
+    if (!(await waitInPage(win, `!${pill} && ${chips} === 3`, 2_000))) return 'emptying the box did not take the last pasted text out';
+
     // Removing every chip empties the box: no unsent prompt is left behind.
     // One at a time: a second click before the first removal renders would land on the same chip.
     for (let left = 3; left > 0; left--) {
@@ -14285,11 +14605,192 @@ async function runCompanionStep(win: BrowserWindow): Promise<string> {
     const status = (await js("document.querySelector('[data-companion-status]')?.innerText.trim() ?? 'no status'")) as string;
     await js("document.querySelector('[data-close-settings]').click()");
     if (!connected) return `Settings › Extensions did not show the connected editor (${status})`;
-    return `ok: hello with the token, chips from the socket showed in New session on the folder (${labels}), Start ready but not pressed, ⌘⇧A added notes.md, a long paste made a Pasted text tag that opens, all removed again; Settings › Extensions says "${status}"`;
+    return `ok: hello with the token, chips from the socket showed in New session on the folder (${labels}), Start ready but not pressed, ⌘⇧A added notes.md, a long paste and a long drop made Pasted text tags, a tag opens, all removed again; Settings › Extensions says "${status}"`;
   } finally {
     client.dispose();
     socket.destroy();
     if (smokeSessionId) await js(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
+  }
+}
+
+/**
+ * What you added to the message box stays with its text, in New session on a folder inside the throwaway profile: a
+ * pasted text comes back with your message after ↑ and ↓ through earlier ones, and stays when a prompt from the / menu
+ * goes over the text; two issues with the same number, from two repositories, both show. Nothing is sent.
+ */
+async function runTextKeepsChipsStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const folder = join(app.getPath('userData'), 'smoke-text-chips');
+  mkdirSync(folder, { recursive: true });
+  const key = `new:${folder}`;
+  const view = '[data-new-session-view]';
+  const box = `document.querySelector('${view} [data-composer]')`;
+  const plain = `${box}?.value.replace(/[\\u2004\\u2005]/g, '')`;
+  const pill = `document.querySelector('${view} [data-tag-kind="paste"]')`;
+  const open = async () => {
+    openDeepLink(`seshboard://new-session?cwd=${encodeURIComponent(folder)}`);
+    return waitInPage(win, `document.querySelector('[data-folder-select]')?.dataset.value === ${JSON.stringify(folder)} && ${box} && !${box}.disabled`, 8_000);
+  };
+  const paste = async () => {
+    await setFieldValue(win, `${view} [data-composer]`, 'see ');
+    await settle(win);
+    await js(`(() => {
+      const box = ${box};
+      box.focus();
+      box.setSelectionRange(4, 4);
+      const data = new DataTransfer();
+      data.setData('text/plain', Array.from({ length: 40 }, (_, i) => 'kept line ' + (i + 1)).join('\\n'));
+      box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    })()`);
+    await settle(win);
+    return waitInPage(win, `!!${pill} && ${plain} === 'see @Pasted text '`, 3_000);
+  };
+  const wrong: string[] = [];
+  try {
+    if (!(await open())) return 'New session did not open on the folder';
+    // ↑ goes to the start of the text first, then to the last message; ↓ from there brings the text back.
+    if (!(await paste())) return 'a long paste did not become a tag';
+    pressKey(win, 'Up');
+    await settle(win);
+    pressKey(win, 'Up');
+    if (!(await waitInPage(win, `!${pill} && ${plain} !== 'see @Pasted text '`, 3_000))) return '↑ did not bring back an earlier message';
+    await settle(win);
+    if (await js(`!!document.querySelector('${view} [data-context-tray] [data-context-chip]')`)) wrong.push('the pasted text stayed next to an earlier message');
+    pressKey(win, 'Down');
+    if (!(await waitInPage(win, `${plain} === 'see @Pasted text '`, 3_000))) return '↓ did not bring the text back';
+    await settle(win);
+    if (!(await js(`!!${pill}`))) wrong.push('↑ then ↓ lost the pasted text');
+    // Left with the earlier message still in the box: your own text is what is kept.
+    await js(`(() => { const box = ${box}; box.focus(); box.setSelectionRange(0, 0); })()`);
+    pressKey(win, 'Up');
+    if (!(await waitInPage(win, `!${pill}`, 3_000))) return '↑ did not bring back an earlier message a second time';
+    await settle(win);
+    // Another window repeats your draft with a file added there: only the file comes in next to the earlier message.
+    const pasted = Array.from({ length: 40 }, (_, i) => `kept line ${i + 1}`).join('\n');
+    win.webContents.send(IpcChannel.draftsRelayed, { [key]: { text: 'see \u2005@\u2005Pasted text\u2004 ', attachments: [], updatedAt: Date.now(), counted: true, lostImages: 0, context: [{ id: 'smoke-paste', kind: 'text', source: 'paste', label: 'Pasted text', text: pasted }, { id: 'smoke-file', kind: 'file', path: join(folder, 'added.ts'), directory: false }] } });
+    const inTray = async () => (await js(`[...document.querySelectorAll('${view} [data-context-tray] [data-context-chip]')].map((chip) => chip.innerText.trim())`)) as string[];
+    if (!(await waitInPage(win, `[...document.querySelectorAll('${view} [data-context-tray] [data-context-chip]')].some((chip) => chip.innerText.includes('added.ts'))`, 3_000))) wrong.push('a file added in another window did not come in after ↑');
+    if ((await inTray()).length !== 1) wrong.push(`a draft from another window after ↑ put "${(await inTray()).join(', ')}" in the tray`);
+    await js(`document.querySelector('[data-go-home]')?.click()`);
+    if (!(await waitInPage(win, `!document.querySelector('${view}')`, 3_000))) return 'New session did not close after ↑';
+    if (!(await open())) return 'New session did not open again after ↑';
+    await settle(win);
+    const own = (await js(plain)) as string;
+    if (own !== 'see @Pasted text ' || !(await js(`!!${pill}`))) wrong.push(`leaving New session after ↑ kept "${own.slice(0, 40)}"`);
+
+    // A prompt from the / menu over a text that ends in the tag.
+    if (!(await paste())) return 'a second long paste did not become a tag';
+    await js(`${box}.setSelectionRange(0, 0)`);
+    await win.webContents.insertText('/');
+    const option = `document.querySelector('${view} [data-palette] [data-built-in-prompt]')`;
+    if (!(await waitInPage(win, `!!${option}`, 3_000))) return '/ did not list a built-in prompt';
+    await js(`${option}.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true }))`);
+    if (!(await waitInPage(win, `!!document.querySelector('${view} [data-saved-prompt-header]')`, 3_000))) return 'picking the prompt did not put it in the box';
+    await settle(win);
+    if (!(await js(`!!${pill}`))) wrong.push('a prompt from the / menu lost the pasted text');
+
+    // Two issues #148: the tag stands for one, the other shows under the box.
+    await js(`document.querySelector('[data-go-home]')?.click()`);
+    if (!(await waitInPage(win, `!document.querySelector('${view}')`, 3_000))) return 'New session did not close';
+    const issue = (repo: string) => ({ id: `smoke-${repo}`, kind: 'github', type: 'issue', repo: `smoke/${repo}`, number: 148, title: `Issue in ${repo}`, url: `https://github.com/smoke/${repo}/issues/148` });
+    const relay = (...repos: string[]) => win.webContents.send(IpcChannel.draftsRelayed, { [key]: { text: 'fix \u2005#\u2005148\u2004 ', attachments: [], updatedAt: Date.now(), counted: true, lostImages: 0, context: repos.map(issue) } });
+    const issuePill = `document.querySelector('${view} [data-tag-kind="issue"]')`;
+    const tray = async () => ((await js(`[...document.querySelectorAll('${view} [data-context-tray] [data-github-chip]')].map((chip) => chip.innerText.trim())`)) as string[]).join(', ');
+    relay('one');
+    await settle(win);
+    if (!(await open()) || !(await waitInPage(win, `!!${issuePill}`, 3_000))) return 'the issue did not show as a pill';
+    relay('one', 'two');
+    await settle(win);
+    const both = await tray();
+    if (!both.includes('Issue in one') || both.includes('Issue in two')) wrong.push(`of two issues #148 the tray shows "${both}"`);
+    // ↑ and ↓ take the pill's issue along, never the one under the box.
+    await js(`(() => { const box = ${box}; box.focus(); box.setSelectionRange(0, 0); })()`);
+    pressKey(win, 'Up');
+    if (!(await waitInPage(win, `!${issuePill}`, 3_000))) return '↑ did not take the issue out of the box';
+    await settle(win);
+    const browsing = await tray();
+    pressKey(win, 'Down');
+    if (!(await waitInPage(win, `!!${issuePill}`, 3_000))) return '↓ did not bring the issue back';
+    await settle(win);
+    for (const [when, chips] of [['after ↑', browsing], ['after ↓', await tray()]] as const) if (!chips.includes('Issue in one') || chips.includes('Issue in two')) wrong.push(`${when} the tray shows "${chips}"`);
+    // Backspace takes the pill out with its own issue, not the one under the box.
+    await js(`(() => { const box = ${box}; box.focus(); box.setSelectionRange(box.value.length, box.value.length); })()`);
+    pressKey(win, 'Backspace');
+    if (!(await waitInPage(win, `!${issuePill}`, 3_000))) return 'Backspace did not take the pill out';
+    await settle(win);
+    const after = await tray();
+    if (!after.includes('Issue in one') || after.includes('Issue in two')) wrong.push(`without the pill the tray shows "${after}"`);
+    return wrong.length ? wrong.join('; ') : 'ok: a pasted text came back with its message after ↑ and ↓, stayed under a prompt from the / menu, and of two issues #148 one is the pill and one is under the box';
+  } finally {
+    await js(`document.querySelector('[data-go-home]')?.click()`);
+    await waitInPage(win, `!document.querySelector('${view}')`, 3_000);
+    win.webContents.send(IpcChannel.draftsRelayed, { [key]: null });
+    if (smokeSessionId) await js(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
+  }
+}
+
+/**
+ * A session that ended before it had a transcript starts again as a new one with the next message. That message, with a
+ * pasted text in it, went out, so nothing of it stays unsent. Both sessions are stand-ins, and nothing reaches an agent.
+ */
+async function runRestartSendsAllStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const folder = join(app.getPath('userData'), 'smoke-restart');
+  mkdirSync(folder, { recursive: true });
+  const createdLog = join(app.getPath('userData'), 'smoke-created.jsonl');
+  const created = (): Array<{ sessionId: string; prompt: string }> => (existsSync(createdLog) ? readFileSync(createdLog, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []);
+  const before = created().length;
+  const started = () => created().slice(before).map((one) => one.sessionId);
+  const opened = (id: string) => waitInPage(win, `!!document.querySelector('[data-current-session="${id}"] [data-composer]')`, 10_000);
+  /** Every draft the window holds, as it tells a new pop-out. */
+  const drafts = () =>
+    new Promise<Record<string, { text: string } | null>>((resolve) => {
+      ipcMain.once(IpcChannel.relayDrafts, (_event, all) => resolve(all as Record<string, { text: string } | null>));
+      win.webContents.send(IpcChannel.draftsRequested);
+    });
+  try {
+    engine.send({ type: 'smokeStubCreate', on: true });
+    openDeepLink(`seshboard://new-session?cwd=${encodeURIComponent(folder)}`);
+    const start = '[data-new-session-view] [data-composer]';
+    if (!(await waitInPage(win, `document.querySelector('[data-folder-select]')?.dataset.value === ${JSON.stringify(folder)} && document.querySelector('${start}') && !document.querySelector('${start}').disabled`, 8_000))) return 'New session did not open on the folder';
+    await setFieldValue(win, start, 'Smoke first try');
+    await js(`document.querySelector('${start}').focus()`);
+    pressKey(win, 'Return', ['meta']);
+    if (!(await until(() => started().length === 1, 8_000))) return 'the first session did not start';
+    const first = started()[0]!;
+    if (!(await opened(first))) return 'the first session did not open';
+    engine.send({ type: 'smokeQueueHost', sessionId: first, cwd: folder, state: 'closed' });
+    const box = `document.querySelector('[data-current-session="${first}"] [data-composer]')`;
+    if (!(await waitInPage(win, `${box}?.value === 'Smoke first try'`, 5_000))) return `the message did not come back to the session's box (${String(await js(`${box}?.value`))})`;
+    await setFieldValue(win, `[data-current-session="${first}"] [data-composer]`, 'try again with ');
+    await settle(win);
+    await js(`(() => {
+      const box = ${box};
+      box.focus();
+      box.setSelectionRange(box.value.length, box.value.length);
+      const data = new DataTransfer();
+      data.setData('text/plain', Array.from({ length: 40 }, (_, i) => 'again line ' + (i + 1)).join('\\n'));
+      box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    })()`);
+    if (!(await waitInPage(win, `!!document.querySelector('[data-current-session="${first}"] [data-tag-kind="paste"]')`, 3_000))) return 'a long paste did not become a tag';
+    await settle(win);
+    pressKey(win, 'Return');
+    if (!(await until(() => started().length === 2, 8_000))) return 'the message did not start the session again';
+    const second = created().at(-1)!;
+    if (!(await opened(second.sessionId))) return 'the new session did not open';
+    if (!second.prompt.includes('again line 40')) return 'the new session did not get the pasted text';
+    await settle(win);
+    const left = Object.entries(await drafts()).filter(([key, draft]) => draft && (key === first || key === `new:${folder}`));
+    return left.length ? `the message that started the session again stayed unsent: ${JSON.stringify(left).slice(0, 160)}` : 'ok: a message with a pasted text started a session that had ended again, and nothing of it stayed unsent';
+  } finally {
+    engine.send({ type: 'smokeStubCreate', on: false });
+    const ids = started();
+    for (const sessionId of ids) engine.send({ type: 'smokeQueueHost', sessionId, cwd: folder, state: 'closed' });
+    for (const id of ids) await waitInPage(win, `!document.querySelector('[data-session-list] [data-session-id="${id}"]')`, 5_000);
+    // Starting there added the folder as a project: later steps count on none of their own.
+    if (ids.length) await removeProjectInProjects(win, folder);
+    if (smokeSessionId) await js(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
+    win.webContents.send(IpcChannel.draftsRelayed, Object.fromEntries([...ids, `new:${folder}`].map((key) => [key, null])));
   }
 }
 
@@ -18389,6 +18890,19 @@ function writeSmokeFork(source: string, parent: string): { id: string; file: str
 }
 
 /**
+ * Removes files the engine watches and waits until the page shows it (`gone`). macOS can drop a file event when other
+ * watchers open or close at that moment, so they are written and removed again.
+ */
+async function removeWatched(win: BrowserWindow, files: readonly string[], gone: string): Promise<boolean> {
+  for (let i = 0; i < 4; i++) {
+    if (i > 0) for (const file of files) writeFileSync(file, '{}');
+    for (const file of files) rmSync(file, { force: true });
+    if (await waitInPage(win, gone, 4_000)) return true;
+  }
+  return false;
+}
+
+/**
  * Six forks of a demo session, one pinned and two unread: under their parent they show by state, a label closes its group
  * with a click and opens it with →, the closed parent says what is to review, a group set to start closed does, and with
  * Group sub-sessions by state off they are one plain list.
@@ -18412,7 +18926,16 @@ async function runSubSessionGroupsStep(win: BrowserWindow): Promise<string> {
   const waiting = join(process.env.CLAUDE_CONFIG_DIR ?? '', 'sessions', `${process.pid}.json`);
   /** The labels as the list shows them: "pinned 1 · review 2 · open 3". */
   const shown = `${labels}.map((label) => label.dataset.subGroup + ' ' + label.innerText.match(/\\d+/)?.[0]).join(' · ')`;
+  /**
+   * Read and unread show at once, ahead of the engine. Its word of the change before can still come in and take
+   * the new one back for a moment, and the next key would then do the opposite. An answer comes after all it said before.
+   */
+  const settled = async () => {
+    await js("window.__smoke?.engineClient?.call('appState.get', { key: 'smoke' }).then(() => {})");
+    await settle(win);
+  };
   const press = async (fork: { id: string }, key: string) => {
+    await settled();
     await js(`${list}.querySelector('[data-session-id="${fork.id}"]')?.focus()`);
     pressKey(win, key);
   };
@@ -18450,8 +18973,10 @@ async function runSubSessionGroupsStep(win: BrowserWindow): Promise<string> {
     const review = `${row}?.querySelector('[data-row-sub-sessions]')?.innerText.includes('to review')`;
     await press({ id: parent }, 'U');
     if (!(await waitInPage(win, `!${review}`, 5_000))) return 'U on the parent left its sub-sessions unread';
+    await settled();
     await js("[...document.querySelectorAll('[data-quick-action-toast]')].at(-1)?.querySelector('[data-toast-undo]')?.click()");
     if (!(await waitInPage(win, `${row}?.querySelector('[data-row-sub-sessions]')?.innerText.includes('2 to review')`, 5_000))) return 'Undo after U on the parent did not make its two sub-sessions unread again';
+    await settled();
     // Its menu does the same, without an Undo: the two are made unread again by hand for what follows.
     await js(`${row}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 200 }))`);
     if (!(await waitInPage(win, "!!document.querySelector('[role=menu] [data-mark-read]')", 3_000))) return 'the menu of a read parent with unread sub-sessions has no Mark as read';
@@ -18481,8 +19006,7 @@ async function runSubSessionGroupsStep(win: BrowserWindow): Promise<string> {
   } finally {
     updatePreferences({ subSessionGroups: before.subSessionGroups, subSessionGroupsClosed: before.subSessionGroupsClosed });
     rmSync(waiting, { force: true });
-    for (const { file } of forks) rmSync(file, { force: true });
-    await waitInPage(win, `!${row}?.querySelector('[data-row-sub-sessions]')`, 8_000);
+    if (forks.length) await removeWatched(win, forks.map((f) => f.file), `!${row}?.querySelector('[data-row-sub-sessions]')`);
   }
 }
 
@@ -18505,7 +19029,8 @@ async function runClaudeAppSubSessionsStep(win: BrowserWindow): Promise<string> 
   const files = [join(folder, 'local_smoke-parent.json'), join(folder, 'local_smoke-child.json')];
   const row = `document.querySelector('[data-session-list] [data-session-id="${parent}"]')`;
   const nested = `!!document.querySelector('[data-session-list] [data-tree-child-row] [data-session-id="${child}"]')`;
-  let forkFile: string | null = null;
+  /** Without `files` the child is on its own and the parent has no sub-sessions. */
+  const unlinked = () => removeWatched(win, files, `!${nested} && !!document.querySelector('[data-session-list] [data-session-id="${child}"]') && !${row}?.querySelector('[data-row-sub-sessions]')`);
   try {
     mkdirSync(folder, { recursive: true });
     writeFileSync(files[0]!, JSON.stringify({ sessionId: 'local_smoke-parent', cliSessionId: parent, title: 'Refactor auth middleware' }));
@@ -18528,15 +19053,14 @@ async function runClaudeAppSubSessionsStep(win: BrowserWindow): Promise<string> 
     await js(`${bar}.querySelector('[data-sub-session-open]').click()`);
     if (!(await waitInPage(win, `!!document.querySelector('[data-current-session="${parent}"]')`, 5_000))) return 'Open in the Started by bar did not open the parent';
     if (await js(`!!document.querySelector('[data-current-session="${parent}"] [data-sub-session-of]')`)) return 'the parent shows a Started by bar of its own';
-    for (const file of files) rmSync(file, { force: true });
-    if (!(await waitInPage(win, `!${nested} && !!document.querySelector('[data-session-list] [data-session-id="${child}"]') && !${row}?.querySelector('[data-row-sub-sessions]')`, 8_000))) return 'with the Claude app’s files gone, the child did not go back on its own';
+    if (!(await unlinked())) return 'with the Claude app’s files gone, the child did not go back on its own';
 
     // A fork, as Claude Code writes one: the parent's records under a new id, each with `forkedFrom`.
     const projects = join(process.env.CLAUDE_CONFIG_DIR ?? '', 'projects');
     const source = readdirSync(projects).map((dir) => join(projects, dir, `${parent}.jsonl`)).find((file) => existsSync(file));
     if (!source) return 'the parent’s transcript is not in the demo home';
     const { id: forkId, file } = writeSmokeFork(source, parent);
-    forkFile = file;
+    files.push(file);
     if (!(await waitInPage(win, `${row}?.querySelector('[data-row-sub-sessions]')?.dataset.rowSubSessions === '1' && !!${row}.querySelector('[data-tree-toggle]')`, 10_000))) return 'the parent’s row did not count the fork';
     if ((await js(`${row}.querySelector('[data-tree-toggle]').dataset.treeToggle`)) !== 'true') await js(`${row}.querySelector('[data-tree-toggle]').click()`);
     const fork = `document.querySelector('[data-session-list] [data-tree-child-row] [data-session-id="${forkId}"]')`;
@@ -18546,8 +19070,8 @@ async function runClaudeAppSubSessionsStep(win: BrowserWindow): Promise<string> 
     if (!(await waitInPage(win, `!!${forkBar} && ${forkBar}.innerText.includes('Forked from')`, 5_000))) return 'the fork’s view does not say Forked from its parent';
     return 'ok: the child nested under its parent, whose row said 1 sub-session; Started by named the parent and Open opened it; without the files the child stood on its own again; a fork with forkedFrom nested too and said Forked from';
   } finally {
-    for (const file of files) rmSync(file, { force: true });
-    if (forkFile) rmSync(forkFile, { force: true });
+    // The step after this one starts from the same parent without sub-sessions.
+    if (existsSync(folder)) await unlinked();
     if (smokeSessionId) {
       await js(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
       await waitInPage(win, `!!document.querySelector('[data-current-session="${smokeSessionId}"]')`, 5_000);
@@ -21281,6 +21805,20 @@ async function runAskStep(win: BrowserWindow): Promise<string> {
   await js(`${askButton}.click()`);
   if (!(await answered('half up'))) return await fail('/btw did not ask in the panel');
   if (await js(has('[data-btw-token]'))) return await fail('the token stayed after /btw asked');
+  // A pasted text goes along in the place of its tag.
+  await js(`${box}.focus()`);
+  await win.webContents.insertText('/btw what is wrong in ');
+  await js(`(() => {
+    const data = new DataTransfer();
+    data.setData('text/plain', Array.from({ length: 40 }, (_, i) => 'asked line ' + (i + 1)).join('\\n'));
+    ${box}.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  })()`);
+  if (!(await waitInPage(win, has('[data-tag-kind="paste"]'), 3_000))) return await fail('a long paste after /btw did not become a tag');
+  await settle(win);
+  await js(`${askButton}.click()`);
+  if (!(await waitInPage(win, `${lastItem}?.textContent.includes('what is wrong in') && ${lastItem}.dataset.askItem === 'done'`, 10_000))) return await fail('/btw with a pasted text did not ask');
+  const withPaste = (await js(`${lastItem}.querySelector('[data-ask-question]').textContent`)) as string;
+  if (!withPaste.includes('asked line 40') || /Pasted text|[\u2004\u2005]/.test(withPaste)) return await fail(`/btw asked "${withPaste.slice(0, 60)}" without the pasted text`);
   await close();
   await js(`${box}.focus()`);
   await win.webContents.insertText('/btw ');
@@ -21992,6 +22530,54 @@ async function runModsStep(win: BrowserWindow): Promise<string> {
   await js("document.querySelector('[data-mod-status-list]') && document.querySelector('[data-mod-status-more]').click()");
   if (!(await waitInPage(win, `${text('[data-mod-toast="smoke-mod"]')}.includes('Smoke toast')`, 5_000))) return 'failed: the mod\'s toast did not show';
   await shot(win, 'mods.png');
+  // What you type in the pane's field is there again after closing the pane.
+  const field = '[data-mod-pane="smoke-pane"] [data-mod-input="note"]';
+  if (!(await waitInPage(win, `!!document.querySelector('${field}') && !document.querySelector('${field}').disabled`, 5_000))) return 'failed: the pane has no text field';
+  const pane = text('[data-mod-pane="smoke-pane"]');
+  const holds = (value: string) => waitInPage(win, `document.querySelector('${field}')?.value === '${value}'`, 5_000);
+  // Another session takes the pane off the screen; coming back draws it again.
+  const [elsewhere, here] = [smokeSessionId, started.sessionId];
+  if (!elsewhere) return 'failed: no session to go to';
+  const closeAndOpen = async () => {
+    openSession(elsewhere);
+    if (!(await waitInPage(win, `!document.querySelector('${field}')`, 5_000))) return false;
+    openSession(here);
+    return waitInPage(win, `!!document.querySelector('${field}')`, 10_000);
+  };
+  // Left before the typing settled: the mod hears it all the same.
+  await setFieldValue(win, field, 'Smoke half typed');
+  if (!(await closeAndOpen())) return 'failed: the pane did not open again';
+  if (!(await holds('Smoke half typed'))) return 'failed: the text typed in the pane was gone';
+  if (!(await waitInPage(win, `${pane}.includes('Heard 1: Smoke half typed')`, 5_000))) return 'failed: the mod did not hear the text of a pane closed at once';
+  // Drawn again and again, the field says nothing on its own.
+  if (!(await closeAndOpen()) || !(await holds('Smoke half typed'))) return 'failed: the text typed in the pane was gone the second time';
+  await new Promise((resolve) => setTimeout(resolve, 2_000));
+  if (!(await js(`${pane}.includes('Heard 1:')`))) return 'failed: the field sent its kept text to the mod again';
+  // What a button of the mod's own took isn't kept.
+  await js(`document.querySelector('[data-mod-pane="smoke-pane"] [data-mod-button="save"]').click()`);
+  if (!(await waitInPage(win, `${pane}.includes('Saved: Smoke half typed')`, 5_000))) return 'failed: a press in the pane did not reach the mod';
+  await settle(win);
+  if (!(await closeAndOpen()) || !(await holds(''))) return 'failed: text the mod saved came back in the field';
+  // Nor is what you submitted.
+  await setFieldValue(win, field, 'Smoke submitted');
+  await js(`document.querySelector('${field}').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))`);
+  if (!(await waitInPage(win, `${pane}.includes('Saved: Smoke submitted')`, 5_000))) return 'failed: Enter in the pane did not reach the mod';
+  await settle(win);
+  if (!(await closeAndOpen()) || !(await holds(''))) return 'failed: submitted text came back in the field';
+  // Save pressed before the typing settled has what you typed.
+  await setFieldValue(win, field, 'Smoke quick');
+  await js(`document.querySelector('[data-mod-pane="smoke-pane"] [data-mod-button="save"]').click()`);
+  if (!(await waitInPage(win, `${pane}.includes('Saved: Smoke quick')`, 5_000))) return 'failed: a Save pressed at once did not have the typed text';
+  // The pane closed with its X, and opened again by the mod.
+  await setFieldValue(win, field, 'Smoke closed');
+  if (!(await waitInPage(win, `${pane}.includes(': Smoke closed.')`, 5_000))) return 'failed: the mod did not hear the text before the pane closed';
+  await js(`document.querySelector('[data-mod-pane="smoke-pane"] [data-mod-pane-close]').click()`);
+  if (!(await waitInPage(win, `!document.querySelector('${field}')`, 5_000))) return 'failed: the pane did not close';
+  await js(`document.querySelector('${band} [data-mod-button="press"]').click()`);
+  if (!(await waitInPage(win, `!!document.querySelector('${field}')`, 10_000))) return 'failed: the mod did not open its pane again';
+  if (!(await holds('Smoke closed'))) return 'failed: the text typed in a pane closed with its X was gone';
+  const heard = async () => Number(/Heard (\d+)/.exec((await js(pane)) as string)?.[1]);
+  const before = await heard();
   // Show mods off: everything goes, without a restart.
   const toggle = async () => {
     await js("document.querySelector('[data-open-settings]').click()");
@@ -22010,6 +22596,11 @@ async function runModsStep(win: BrowserWindow): Promise<string> {
     await toggle();
   }
   if (!(await waitInPage(win, `${text(band)}.includes('Smoke band')`, 15_000))) return 'failed: the band did not come back with Show mods on';
+  // Attached anew, the mod hears the kept text once: after a new process it has nothing else.
+  if (!(await waitInPage(win, `!!document.querySelector('${field}')`, 10_000)) || !(await holds('Smoke closed'))) return 'failed: the kept text was gone after Show mods off and on';
+  if (!(await waitInPage(win, `${pane}.includes('Heard ${before + 1}:')`, 5_000))) return `failed: the mod did not hear the kept text after it was attached again (${await heard()}, ${before} before)`;
+  await new Promise((resolve) => setTimeout(resolve, 1_500));
+  if ((await heard()) !== before + 1) return 'failed: the mod heard the kept text more than once after it was attached again';
   return 'ok: band, pane, status, toast and header chip from the test mod; a press reached it; Show mods off removed all of it and on brought it back';
 }
 
@@ -22025,6 +22616,9 @@ async function runCanvasStep(win: BrowserWindow): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
   openSession(smokeSessionId);
   if (!(await waitInPage(win, `document.querySelector('[data-current-session]')?.dataset.currentSession === ${JSON.stringify(smokeSessionId)}`, 5_000))) return 'failed: the session did not open';
+  // A page an earlier step left open would come to the front in place of the canvas.
+  const close = "document.querySelector('[data-current-session] [data-web-preview-close]')";
+  if (!(await waitInPage(win, `!${close} || (${close}.click(), false)`, 3_000))) return 'failed: the session kept its browser';
   const cwd = (await js("document.querySelector('[data-current-session]')?.dataset.cwd ?? ''")) as string;
   if (!isAbsolutePath(cwd) || !existsSync(cwd)) return `failed: the session's folder is not on this computer: ${cwd}`;
   const dir = join(cwd, '.seshboard', 'canvases', 'smoke-canvas');
@@ -22185,6 +22779,30 @@ async function runCanvasStep(win: BrowserWindow): Promise<string> {
     if (!refused?.text.includes('did not start them')) return `failed: Cancel did not refuse host.startSessions: ${refused?.text}`;
     if (!(await waitInPage(win, `!document.querySelector('[data-canvas-start-ask]')`, 3_000))) return 'failed: the dialog stayed after Cancel';
     await js(`document.querySelector('${button}').click()`);
+    // In a window of its own the session gets the canvas its agent opens too, in the theme's colours.
+    if (!(await waitInPage(win, `!document.querySelector('${panel}')`, 3_000))) return 'failed: the canvas did not close before the pop-out';
+    const terminalState = `document.querySelector('[data-current-session] [data-rail-tool="terminal"]')?.dataset.railState`;
+    const terminalBefore = await js(terminalState);
+    popOut(sessionId);
+    try {
+      const own = popouts.get(sessionId)!;
+      if (!(await waitInPage(own, `!!document.querySelector('${button}')`, 20_000))) return 'failed: the canvas has no button on the rail in the pop-out';
+      const openedThere = await call('open_canvas', { canvas: 'smoke-canvas' });
+      if (!openedThere || openedThere.error) return `failed: open_canvas with a pop-out said: ${openedThere?.text}`;
+      if (!(await waitInPage(own, `document.querySelector('${panel}')?.dataset.canvasView === 'page'`, 10_000))) return 'failed: open_canvas did not show the canvas in the pop-out';
+      const there = () => electronWebContents.getAllWebContents().find((contents) => contents.getType() === 'webview' && contents.hostWebContents === own.webContents && !!contents.session.storagePath?.includes('canvas-'));
+      let background = '';
+      for (const end = Date.now() + 8_000; Date.now() < end && background !== appBg; await new Promise((resolve) => setTimeout(resolve, 100))) background = String((await there()?.executeJavaScript("getComputedStyle(document.documentElement).getPropertyValue('--sb-bg').trim()").catch(() => '')) ?? '').toLowerCase();
+      if (background !== appBg) return `failed: in the pop-out the canvas's --sb-bg is "${background}", the app's "${appBg}"`;
+    } finally {
+      popouts.get(sessionId)?.close();
+      await until(() => !popouts.has(sessionId), 5_000);
+      openSession(sessionId);
+      await waitInPage(win, `!!document.querySelector('${button}')`, 5_000);
+      await js(`document.querySelector('${button}')?.dataset.railState === 'front' && document.querySelector('${button}').click()`);
+    }
+    // The terminals of actions that ran before don't open the panel in the new window, which would come back with the session.
+    if ((await js(terminalState)) !== terminalBefore) return `failed: the terminal was ${terminalBefore} before the pop-out and is ${await js(terminalState)} after it`;
     const logged = await call('canvas_log', { canvas: 'smoke-canvas' });
     if (!logged?.text.includes('seshboard Action ask ran')) return `failed: canvas_log said: ${logged?.text}`;
     const guide = await call('canvas_guide', {});
@@ -22666,7 +23284,9 @@ async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, "!!document.querySelector('[data-canvas-compose-clone=\"someone/not-here\"]')", 5_000))) return 'failed: a compose for a repository you do not have did not offer to clone it';
     // A session this canvas started shows in the pane, with its conversation.
     updatePreferences({ canvasSessions: { ...preferences.get().canvasSessions, [`~smoke-any\n${root}`]: [smokeSessionId] } });
-    if (!(await waitInPage(win, `!!document.querySelector('${pane} [data-canvas-chat-session-id=${JSON.stringify(smokeSessionId)}] [data-transcript-item]')`, 8_000))) return "failed: the pane did not show the session the canvas started";
+    // A page an earlier step left open in it covers the conversation in this narrow pane.
+    const started = `document.querySelector('${pane} [data-canvas-chat-session-id=${JSON.stringify(smokeSessionId)}]')`;
+    if (!(await waitInPage(win, `!!${started}?.querySelector('[data-transcript-item]') || (${started}?.querySelector('[data-web-preview-close]')?.click(), false)`, 8_000))) return "failed: the pane did not show the session the canvas started";
     // In its own window it is open there only: the pane says so, and shows it again once that window closes.
     await js(`document.querySelector('${pane} [data-open-in-new-window]').click()`);
     try {
@@ -22697,6 +23317,21 @@ async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
     const backChips = `document.querySelectorAll('${pane} [data-context-chip-remove]')`;
     if (!(await waitInPage(win, `(${back}?.value ?? '').includes('Once it is there') && ${backChips}.length === 2`, 5_000))) return `failed: the message did not come back whole from the session's own window (${JSON.stringify(await js(`({ text: ${back}?.value ?? null, chips: ${backChips}.length })`))})`;
     await js(`(() => { ${backChips}.forEach((b) => b.click()); const t = ${back}; Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value').set.call(t, ''); t.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+    // Opened in the main view with ↑'s earlier message in the pane's box, which goes as the new box comes: your own text is there.
+    await settle(win);
+    await setFieldValue(win, `${pane} textarea[data-composer]`, 'mine beside the canvas');
+    await settle(win);
+    await js(`(() => { const box = ${back}; box.focus(); box.setSelectionRange(0, 0); })()`);
+    pressKey(win, 'Up');
+    if (!(await waitInPage(win, `!!${back}.value && ${back}.value !== 'mine beside the canvas'`, 3_000))) return "failed: ↑ in the pane's session did not bring back an earlier message";
+    await settle(win);
+    openSession(smokeSessionId);
+    const mainBox = '[data-pane-slot] textarea[data-composer]';
+    if (!(await waitInPage(win, `!document.querySelector('${pane}') && !!document.querySelector('${mainBox}')`, 5_000))) return "failed: the pane's session did not open in the main view";
+    await settle(win);
+    const own = (await js(`document.querySelector('${mainBox}').value`)) as string;
+    await setFieldValue(win, mainBox, '');
+    if (own !== 'mine beside the canvas') return `failed: after ↑ beside the canvas, the session's own box shows "${own.slice(0, 40)}"`;
     return 'ok: no Canvases item and Settings\' empty line without canvases; icon.svg drawn in Settings, the list and the bar, the letter for one that failed the check; the item listed them (a shield on the untrusted one), Show on activity bar put a button below it, a row opened it across the main area and it stayed alive behind Home, Remove from activity bar kept it in the list; one mark on the bar (its button while pinned, the Canvases item after); pinned from a session\'s rail, with a project picker; the message box beside it hid and came back, offered Show in the file manager, opened on the canvas\'s own folder for Change this canvas, ran again after Restart, said when newer code arrived and asked for trust before it ran it, took what the canvas composed (and offered a clone for a repository you do not have), and showed the session the canvas started; one with no project picks its project in the message box';
   } finally {
     await closeMenu().catch(() => {});
@@ -23047,6 +23682,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('remember this', () => runRememberStep(win));
   await step('selection toolbar', () => runSelectionToolbarStep(win));
   await step('start from selection: New session over a reply opens New session with the text quoted, a link and the session to go under', () => runStartFromSelectionStep(win));
+  await step('start from a long selection twice: only the text you see goes out', () => runLongSelectionTwiceStep(win));
   await step('new session from selection: the menu offers it only on a selection, and the key opens it', () => runNewSessionFromSelectionMenuStep(win));
   await step('run code blocks', () => runCodeRunStep(win));
   await step('unsent drafts', () => runDraftStep(win));
@@ -23097,6 +23733,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
     sessionId: smokeSessionId,
     running: async () => (await runningSessions())?.ids ?? new Set<string>(),
   };
+  await step('cache reset: the notice names what is gone and the old file, and stays away after Dismiss', () => runCacheResetStep(win, navRail), { timeoutMs: 60_000 });
   await step('nav rail: state', () => runNavRailStateStep(win, navRail), { timeoutMs: 45_000 });
   await step('title bar', () => runTitleBarStep(win, navRail));
   await step('nav rail: layout', () => runNavRailLayoutStep(win, navRail));
@@ -23114,6 +23751,8 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('new session from an issue (⌥↩) and a pull request (palette), fork caution, not started', () => runGithubNewSessionStep(win), { timeoutMs: 45_000 });
   await step('link with an issue and autostart=1 fills in New session and never starts; another repository is refused', () => runGithubLinkStep(win), { timeoutMs: 45_000 });
   await step('VS Code companion', () => runCompanionStep(win));
+  await step('message box keeps its chips: a pasted text through ↑ and ↓ and under a / prompt, two issues with one number', () => runTextKeepsChipsStep(win));
+  await step('restart: a message with a pasted text starts an ended session again, and nothing stays unsent', () => runRestartSendsAllStep(win));
   await step('browser extension', () => runBrowserExtensionStep(win));
   await step('queue', () => runQueueStep(win));
   await step('answer while working: under a message in Up next and in the conversation, waiting, then as text, gone with a removed message', () => runMidTurnReplyStep(win), { timeoutMs: 45_000 });
@@ -23121,7 +23760,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('run as: a pipeline picked in New session, Run pipeline with its steps, ⌘↵ runs it, back to One session', () => runRunAsStep(win));
   await step('pipelines: Stop the run, archive the run with its steps, then delete it', () => runArchiveRunStep(win));
   await step('orchestrator: instructions saved in a project, Run as › Orchestrator, three sessions in the overview and under its row, the groups follow, the way back', () => runOrchestratorStep(win), { timeoutMs: 60_000 });
-  await step('claude app sub-sessions: a session the Claude app spawned and a fork nest under their parent, the row counts them, Started by and Forked from lead back', () => runClaudeAppSubSessionsStep(win));
+  await step('claude app sub-sessions: a session the Claude app spawned and a fork nest under their parent, the row counts them, Started by and Forked from lead back', () => runClaudeAppSubSessionsStep(win), { timeoutMs: 60_000 });
   await step('sub-session groups: six forks show by state under their parent, a label closes and opens its group, the setting turns the labels off', () => runSubSessionGroupsStep(win), { timeoutMs: 60_000 });
   await step('seshboard tools: an approval card for a pipeline a session drafted, Save saves it, Open in editor saves it from there, Deny keeps it', () => runSeshboardToolsStep(win));
   await step('mcp elicitation: an MCP server’s form, page and secret on one card, as text, ⌘↵ sends the values from a field, a secret offers Decline only', () => runElicitationStep(win));
@@ -23140,6 +23779,8 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
     fireEvent: (companionId, event) => engine.send({ type: 'smokeCompanionEvent', companionId, event }),
     logs: { starts: join(app.getPath('userData'), 'smoke-orchestrator.jsonl'), tools: join(app.getPath('userData'), 'smoke-session-tools.jsonl') },
     openLink: (url) => openDeepLink(url),
+    setBrowser: (on) => updatePreferences({ browserEnabled: on }),
+    outside: webPreviewOutside,
     quickStartCompanion: (name, options) => runQuickStartCompanionCheck(name, options),
     project: () => {
       const path = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-companion-')));
@@ -23196,6 +23837,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await finishCompanionsSteps(win, companionsDeps);
   await step('companions: Simple chat from Personal and Settings, bubbles, one plain line for its tools, its job on one line, chips answer its question', () => runSimpleChatStep(win, companionsDeps), { timeoutMs: 120_000 });
   await step('companions: Detailed, one request with two sessions is one thread under its message, Waiting on you, Later and Overview', () => runThreadsStep(win, companionsDeps), { timeoutMs: 120_000 });
+  await step('companions: a permission of an open thread shows in it and in Messages, an answer in either settles both, one of no thread stays in Messages', () => runThreadAsksStep(win, companionsDeps), { timeoutMs: 120_000 });
   await step('companions: a pill over Messages goes to what is new or needs you, Waiting on you goes to the thread, ⌥⇧↓', () => runCompanionNewsStep(win, companionsDeps), { timeoutMs: 120_000 });
   const companionOrderDeps: CompanionOrderSmoke = {
     ...companionsDeps,
@@ -23376,6 +24018,10 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('browser control: open, snapshot, type, click, screenshot and console on a local page, in the session’s own tab', () =>
     runBrowserAgentStep(win, { run: (request) => browserAgent.run(request), setPrefs: updatePreferences, prefs: () => preferences.get(), shot: bothSchemes }),
   );
+  await step('browser typing: what you type while the agent clicks and types in its page stays in the message box', () =>
+    runBrowserTypingStep(win, { run: (request) => browserAgent.run(request), setPrefs: updatePreferences, prefs: () => preferences.get(), shot: bothSchemes, browserWindowOf: (id) => { const open = browserPopouts.get(id); return open && !open.isDestroyed() ? open : undefined; } }),
+    { timeoutMs: 90_000 },
+  );
   await step('browser full screen: only a page on screen keeps it, and a tool that reads never gives it', () =>
     runBrowserFullScreenStep(win, { run: (request) => browserAgent.run(request), setPrefs: updatePreferences, prefs: () => preferences.get(), shot: bothSchemes }),
   );
@@ -23412,6 +24058,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   // Needs "browser view" first: its tab and its pages in the history.
   await step('browser stop: the ✕ stops a new tab\'s first load', () => runBrowserStopStep(win, browserDeps));
   await step('browser text page: JSON and XML get a dark canvas in the dark', () => runBrowserTextPageStep(win, browserDeps));
+  await step('browser passkeys: a page and its sign-in window hear at once that there are none, and main takes no message from them', () => runBrowserPasskeysStep(win, browserDeps));
   await step('browser suggestions: the address bar offers open tabs and pages from the history', () => runBrowserSuggestionsStep(win, browserDeps));
   await step('browser history: Back\'s list, History… by day with search, remove a page, ⌘Y and Clear all', () => runBrowserHistoryStep(win, browserDeps), { timeoutMs: 45_000 });
   await step('browser search: words refused with search off, a custom engine opens its results', () => runBrowserSearchStep(win, browserDeps));
@@ -23423,6 +24070,8 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step("browser last tab: closing a session's last tab leaves a New tab with the favourites, the panel open", () => runBrowserLastTabStep(win, browserDeps), { timeoutMs: 60_000 });
   await step('browser window: a session\'s tabs move to a window of their own, the agent finds the page there, Move back and closing put them back', () =>
     runBrowserWindowStep(win, { ...browserDeps, browserWindowOf: (id) => { const open = browserPopouts.get(id); return open && !open.isDestroyed() ? open : undefined; }, shotOf: (target, name) => shot(target, name) }), { timeoutMs: 60_000 });
+  await step('browser profiles in a pop-out: the tab keeps its profile there and back, the menu lists them all, and Reset works', () =>
+    runPopoutProfilesStep(win, { ...browserDeps, popoutOf: (id) => { const open = popouts.get(id); return open && !open.isDestroyed() ? open : undefined; }, browserWindowOf: (id) => { const open = browserPopouts.get(id); return open && !open.isDestroyed() ? open : undefined; }, shotOf: (target, name) => shot(target, name) }), { timeoutMs: 90_000 });
   await step('browser pick: an element picked on a session\'s page and the page\'s menu send to the message', () => runBrowserPickStep(win, browserDeps), { timeoutMs: 45_000 });
   await step('back and forward: the mouse buttons go through the page, then the session\'s panels', () => runSideButtonsStep(win, browserDeps), { timeoutMs: 45_000 });
   await step('browser download: a link to a file saves it in the Downloads folder, with a toast to show it', () => runBrowserDownloadStep(win, browserDeps));
@@ -23549,6 +24198,8 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
     exitApp(0);
     return;
   }
+  // A step that reloads twice in a row can leave a report that never came, which would hide the one after the restart.
+  smokeReloads = 0;
   crashedAt = performance.now();
   engine.crash();
   // The second ready finishes the run; if it never comes, say so instead of waiting for the watchdog.
@@ -23563,7 +24214,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
 
 app.whenReady().then(() => {
   protocol.handle(VISUAL_SCHEME, (request) => visualFrameResponse(request, mcpAppDocuments));
-  installWebPreviewGuards({ openExternal: (url) => (scripted ? webPreviewOutside.push(url) : void shell.openExternal(url)), browser: () => preferences.get().browserEnabled, preview: () => preferences.get().webPreview, askFirst: !scripted, downloadsDir: () => (scripted ? smokeDownloads() : app.getPath('downloads')), siteActions: () => preferences.get().siteActions, startFromPage, localFiles: localFilePages });
+  installWebPreviewGuards({ openExternal: (url) => (scripted ? webPreviewOutside.push(url) : void shell.openExternal(url)), browser: () => preferences.get().browserEnabled, preview: () => preferences.get().webPreview, askFirst: !scripted, downloadsDir: () => (scripted ? smokeDownloads() : app.getPath('downloads')), siteActions: () => preferences.get().siteActions, startFromPage, localFiles: localFilePages, pagePreload: join(here, '../preload/page.cjs') });
   // Packaged builds take the icon from the bundle's icon.icns, unless another colourway was chosen; in development the
   // Dock gets Graphite's, which is build/icon.png.
   appIcon.apply(preferences.get().appIcon);

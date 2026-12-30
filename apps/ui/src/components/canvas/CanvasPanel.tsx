@@ -16,7 +16,7 @@ import { Menu, type MenuEntry } from '../Menu.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { CanvasConflict } from './CanvasConflict.tsx';
 import { Button } from '../ui/Button.tsx';
-import { canvasPageElement, canvasPageKey, dropCanvasPage, showCanvasPage } from './canvasPages.ts';
+import { canvasPageElement, canvasPageKey, dropCanvasPage, reloadCanvasPage, showCanvasPage } from './canvasPages.ts';
 import { atLogEnd, canvasStartsItself, canvasView, changeContext, composeHere, logTime, logTone } from './canvasPanel.ts';
 import { composeRoute } from './canvasView.ts';
 import { composeElsewhere } from './composeElsewhere.ts';
@@ -291,7 +291,7 @@ export function CanvasPanel({ sessionId, sessionTitle, active, cwd, projectRoot,
   const moreEntries: MenuEntry[] = [
     ...(canChange ? [{ label: 'Change with an agent…', icon: <Sparkles size={13} aria-hidden />, onSelect: changeCanvas, data: { 'data-canvas-change': true } } satisfies MenuEntry] : []),
     ...((view === 'page' || view === 'failed') && !restarting ? [{ label: 'Restart with its latest code', icon: <RefreshCw size={13} aria-hidden />, disabled: !client, onSelect: () => void restartNow(), data: { 'data-canvas-restart': true } } satisfies MenuEntry] : []),
-    ...(view === 'page' ? [{ label: 'Reload the page', icon: <RotateCw size={13} aria-hidden />, onSelect: () => canvasPageElement(pageKey)?.reload(), data: { 'data-canvas-reload': true } } satisfies MenuEntry] : []),
+    ...(view === 'page' ? [{ label: 'Reload the page', icon: <RotateCw size={13} aria-hidden />, onSelect: () => reloadCanvasPage(pageKey), data: { 'data-canvas-reload': true } } satisfies MenuEntry] : []),
     ...(finder ? [{ label: `Show in ${fileManagerName()}`, icon: <FolderOpen size={13} aria-hidden />, disabled: !client, onSelect: showFolder, data: { 'data-canvas-show-folder': true } } satisfies MenuEntry] : []),
     ...(canvas.trusted ? [{ label: showLog ? 'Hide the log' : 'Show the log', icon: <ScrollText size={13} aria-hidden />, onSelect: () => setShowLog((on) => !on), data: { 'data-canvas-log-toggle': true } } satisfies MenuEntry] : []),
     // A project's canvas becomes one of yours: a copy in your canvases folder that keeps working on this project.

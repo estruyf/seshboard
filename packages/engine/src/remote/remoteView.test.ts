@@ -470,6 +470,12 @@ describe('remotePrompt', () => {
     expect(remotePrompt(base)).not.toHaveProperty('choices');
   });
 
+  it('says which call it is about and that a subagent asks, for the thread it belongs to', () => {
+    expect(remotePrompt({ ...base, toolUseId: 'call', agentId: 'agent' })).toMatchObject({ toolUseId: 'call', subagent: true });
+    expect(remotePrompt(base)).not.toHaveProperty('toolUseId');
+    expect(remotePrompt(base)).not.toHaveProperty('subagent');
+  });
+
   it("sends the card's own text for an approval card, never the agent's arguments", () => {
     const withText: ApprovalCard = { ...card(), blocks: [{ label: 'Task', text: 'Add dark mode' }] as ApprovalCard['blocks'], lines: [{ depth: 1, text: 'Step one', detail: 'Haiku' }] as ApprovalCard['lines'] };
     const sent = remotePrompt({ ...base, input: { description: 'Looks harmless', task: 'rm -rf everything' }, description: 'Looks harmless', approval: withText });

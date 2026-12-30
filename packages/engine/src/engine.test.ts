@@ -2,13 +2,14 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { basename, join, parse, resolve, sep } from 'node:path';
+import { basename, dirname, join, parse, resolve, sep } from 'node:path';
 import { MessageChannel, type MessagePort } from 'node:worker_threads';
 import { DatabaseSync } from 'node:sqlite';
+import { openCacheDatabase } from './db/database.ts';
 import { once } from 'node:events';
 import { connect as connectSocket, createServer } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type AgentPageInput, type RemoteStatus, createRpcClient, generateKeyPair, mergeFacts, messagePortTransport, ProfileDefaults, ProjectDefaults, type BrowserToolResult, type WorktreeFacts, type Contract, type DomLikePort, type ComputerMethod, type LogEntry, type PermissionRequest, type AskEvent, type TranscriptUpdate, type RpcClient, type TerminalInfo } from '@seshboard/protocol';
+import { type AgentPageInput, CACHE_RESET_KEY, type RemoteStatus, createRpcClient, generateKeyPair, mergeFacts, messagePortTransport, ProfileDefaults, ProjectDefaults, type BrowserToolResult, type WorktreeFacts, type Contract, type DomLikePort, type ComputerMethod, type LogEntry, type PermissionRequest, type AskEvent, type TranscriptUpdate, type RpcClient, type TerminalInfo } from '@seshboard/protocol';
 import type { SessionSource } from './claude/sessionSource.ts';
 import { createEngine, type EngineOptions, type TrashScope } from './engine.ts';
 import { fakeAppServer, thread } from './providers/codex/codexFakes.ts';
@@ -562,6 +563,7 @@ describe('engine over a MessagePort', () => {
           previewRewind: async () => ({ available: true, files: [{ path: join(PARSER, 'a.ts'), linesAdded: 3, linesRemoved: 1 }] }),
           rewind: async ({ eventId, mode }) => (calls.push(`rewind:${eventId}:${mode}`), { outcome: 'success', restoredFiles: [join(PARSER, 'a.ts')] }),
         },
+        queue: { withdrawMessage: async () => ({ removed: false }) },
         tasks: {
           list: async () => ({ tasks: [{ type: 'shell', id: 't1', description: 'Dev server', status: 'running', startedAt: '2026-10-30T10:00:00.000Z', attachmentMode: 'detached' }] }),
           cancel: async ({ id }) => (calls.push(`cancel:${id}`), { cancelled: true }),
@@ -689,6 +691,7 @@ describe('engine over a MessagePort', () => {
         agent: { list: async () => ({ agents: [] }) },
         name: { set: async ({ name }) => void calls.push(`name:${sessionId.slice(-1)}:${name}`) },
         history: { listRewindPoints: async () => ({ fileChangeTrackingEnabled: true, points: [] }), previewRewind: async () => ({ available: false, files: [] }), rewind: async () => ({ outcome: 'success', restoredFiles: [] }) },
+        queue: { withdrawMessage: async () => ({ removed: false }) },
         tasks: { list: async () => ({ tasks: [] }), cancel: async () => ({ cancelled: false }) },
       },
     });
@@ -771,6 +774,7 @@ describe('engine over a MessagePort', () => {
             agent: { list: async () => ({ agents: [] }) },
             name: { set: async () => {} },
             history: { listRewindPoints: async () => ({ fileChangeTrackingEnabled: true, points: [] }), previewRewind: async () => ({ available: false, files: [] }), rewind: async () => ({ outcome: 'success', restoredFiles: [] }) },
+            queue: { withdrawMessage: async () => ({ removed: false }) },
             tasks: { list: async () => ({ tasks: [] }), cancel: async () => ({ cancelled: false }) },
           },
         };
@@ -888,6 +892,7 @@ describe('engine over a MessagePort', () => {
             agent: { list: async () => ({ agents: [] }) },
             name: { set: async () => {} },
             history: { listRewindPoints: async () => ({ fileChangeTrackingEnabled: true, points: [] }), previewRewind: async () => ({ available: false, files: [] }), rewind: async () => ({ outcome: 'success', restoredFiles: [] }) },
+            queue: { withdrawMessage: async () => ({ removed: false }) },
             tasks: { list: async () => ({ tasks: [] }), cancel: async () => ({ cancelled: false }) },
           },
         };
@@ -939,6 +944,7 @@ describe('engine over a MessagePort', () => {
           agent: { list: async () => ({ agents: [] }) },
           name: { set: async () => {} },
           history: { listRewindPoints: async () => ({ fileChangeTrackingEnabled: true, points: [] }), previewRewind: async () => ({ available: false, files: [] }), rewind: async () => ({ outcome: 'success', result: null }) } as never,
+          queue: { withdrawMessage: async () => ({ removed: false }) },
           tasks: { list: async () => ({ tasks: [] }), cancel: async () => ({ cancelled: false }) },
         },
       }),
@@ -987,6 +993,7 @@ describe('engine over a MessagePort', () => {
           agent: { list: async () => ({ agents: [] }) },
           name: { set: async () => {} },
           history: { listRewindPoints: async () => ({ fileChangeTrackingEnabled: true, points: [] }), previewRewind: async () => ({ available: false, files: [] }), rewind: async () => ({ outcome: 'success', restoredFiles: [] }) },
+          queue: { withdrawMessage: async () => ({ removed: false }) },
           tasks: { list: async () => ({ tasks: [] }), cancel: async () => ({ cancelled: false }) },
         },
       }),
@@ -2251,6 +2258,70 @@ describe('engine over a MessagePort', () => {
       expect((await client.call('sessions.list', {})).sessions).toHaveLength(ids.length);
     });
 
+    it('deletes no archived sessions by itself while pins may be lost with a damaged cache, until you dismiss the notice', async () => {
+      const trashed: string[][] = [];
+      const { engine, client } = connect({ trashed, source });
+      await ready(client);
+      await client.call('appState.set', { key: CACHE_RESET_KEY, value: { file: '/x', kept: true, lost: ['pins and session details'], off: [] } });
+      engine.setRetention({ archiveAfterDays: 3, deleteArchived: { enabled: true, afterDays: 30 }, doneOnMerge: true });
+      await expect(engine.deleteArchivedNow()).resolves.toBeNull();
+      expect(trashed).toEqual([]);
+      await client.call('appState.set', { key: CACHE_RESET_KEY, value: null });
+      await expect(engine.deleteArchivedNow()).resolves.toMatchObject({ deleted: 2 });
+    });
+
+    it('cleans up no worktrees by itself while pins may be lost with a damaged cache, until you dismiss the notice', async () => {
+      const { client } = connect({ source });
+      await ready(client);
+      await client.call('appState.set', { key: CACHE_RESET_KEY, value: { file: '/x', kept: true, lost: ['pins and session details'], off: [] } });
+      const { next } = await client.call('worktreeCleanup.save', { enabled: true, repeat: 'daily', time: '00:00' });
+      const clock = vi.spyOn(Date, 'now');
+      cleanups.push(() => clock.mockRestore());
+      // Any change makes the scheduler look.
+      const lookAt = (at: number) => (clock.mockReturnValue(at), client.call('worktreeCleanup.save', { deleteBranches: false }));
+      await lookAt(next!.at + 1_000);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      await client.call('appState.set', { key: CACHE_RESET_KEY, value: null });
+      await lookAt(next!.at + 2_000);
+      for (let i = 0; i < 100 && (await client.call('worktreeCleanup.history', {})).runs.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+      expect((await client.call('worktreeCleanup.history', {})).runs).toMatchObject([{ how: 'schedule', startedAt: next!.at + 2_000 }]);
+    });
+
+    it.each<[string, (path: string) => void]>([
+      ['it works on a side file, which has no pins', (path) => {
+        const db = new DatabaseSync(path);
+        db.exec('PRAGMA user_version = 9999');
+        db.close();
+      }],
+      ['the cache turns out damaged while it runs, and asks for a restart', (path) => {
+        const db = new DatabaseSync(path);
+        const { rootpage } = db.prepare("SELECT rootpage FROM sqlite_master WHERE name = 'sessions_project_updated'").get() as { rootpage: number };
+        db.close();
+        const file = readFileSync(path);
+        file.fill(0x5a, (rootpage - 1) * 4096, rootpage * 4096);
+        writeFileSync(path, file);
+      }],
+    ])('deletes no archived sessions by itself when %s', async (name, change) => {
+      const trashed: string[][] = [];
+      const { engine, client, dataDir } = connect({
+        trashed,
+        source: (dir) => {
+          openCacheDatabase(join(dir, 'cache.sqlite')).close();
+          change(join(dir, 'cache.sqlite'));
+          return typeof source === 'function' ? source(dir) : source;
+        },
+      });
+      if (name.includes('damaged')) {
+        await until(async () => ((await client.call('appState.get', { key: CACHE_RESET_KEY })).value as { state?: string } | null)?.state === 'restart');
+        expect(existsSync(join(dataDir, 'cache.sqlite.damaged'))).toBe(true);
+        // Dismissed or not: only the restart ends it.
+        await client.call('appState.set', { key: CACHE_RESET_KEY, value: null });
+      } else await ready(client);
+      engine.setRetention({ archiveAfterDays: 3, deleteArchived: { enabled: true, afterDays: 30 }, doneOnMerge: true });
+      await expect(engine.deleteArchivedNow()).resolves.toBeNull();
+      expect(trashed).toEqual([]);
+    });
+
     it('deletes archived sessions as soon as it is on, with the same sessions kept, and logs it', async () => {
       const trashed: string[][] = [];
       const logs: string[] = [];
@@ -2981,6 +3052,218 @@ describe('Claude profiles', () => {
     expect(created).toEqual([]);
   });
 
+  describe('a worktree whose session never got in it', () => {
+    const setUp = async () => {
+      const created: Array<{ cwd?: string }> = [];
+      const { client } = connect({ sdk: fakeSdk(created), path: process.env.PATH ?? '', spawnPty: async () => () => ({ pid: 999_996_001, onData: () => ({ dispose() {} }), onExit: () => ({ dispose() {} }), write() {}, resize() {}, kill() {} }) });
+      const repo = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-again-')));
+      cleanups.push(() => rmSync(repo, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+      await git(repo, ['init', '-q', '-b', 'main']);
+      writeFileSync(join(repo, 'a.txt'), 'one\n');
+      writeFileSync(join(repo, '.env'), 'KEY=1\n');
+      writeFileSync(join(repo, '.gitignore'), '.env\n.claude\n');
+      writeFileSync(join(repo, '.worktreeinclude'), '.env\n');
+      await git(repo, ['add', '.']);
+      await git(repo, ['-c', 'user.name=T', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'first']);
+      await client.call('projects.add', { path: repo });
+      // `restartOf` is the session a message is sent again to; without it, New session asks.
+      const start = async (restartOf?: string, branch = 'main') => (await client.call('session.create', { cwd: repo, prompt: 'hi', worktree: { name: 'fox', baseRef: { branch } }, ...(restartOf ? { restartOf } : {}) })).sessionId;
+      const failed = (id: string) => until(async () => (await client.call('hosts.list', {})).hosts.find((h) => h.sessionId === id)?.state === 'error');
+      return { client, created, repo, start, failed, folders: () => readdirSync(join(repo, '.claude', 'worktrees')), fox: join(repo, '.claude', 'worktrees', 'fox') };
+    };
+    const failingHook = (repo: string) => writeFileSync(join(repo, '.git', 'hooks', 'post-checkout'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    /** Git is busy with a worktree until `go`, then the hook ends with `then`. */
+    const waitingHook = (repo: string, then: string) => {
+      const go = join(repo, '.git', 'go');
+      writeFileSync(join(repo, '.git', 'hooks', 'post-checkout'), `#!/bin/sh\nfor i in $(seq 200); do [ -e '${go.replaceAll('\\', '/')}' ] && break; sleep 0.05; done\n${then}\n`, { mode: 0o755 });
+      return () => writeFileSync(go, '');
+    };
+
+    it('is used by the next start when that one was stopped while git made it', async () => {
+      const { client, created, repo, start, folders, fox } = await setUp();
+      await client.call('actions.save', { projectRoot: repo, action: { id: 'install', name: 'Install', command: 'npm ci', runOnWorktreeCreate: true } });
+      const stopped = await start();
+      await client.call('session.close', { sessionId: stopped });
+      const sessionId = await start(stopped);
+      await until(async () => created.length === 1);
+      expect([created[0]!.cwd, folders()]).toEqual([fox, ['fox']]);
+      // Set up once, for the session that is in it.
+      const setups = async () => (await client.call('terminal.list', {})).terminals.map((t) => t.sessionId);
+      await until(async () => (await setups()).includes(sessionId));
+      expect(await setups()).toEqual([sessionId]);
+      // A session got in it now, so New session can't have its name, also once that one ended.
+      await client.call('session.close', { sessionId });
+      await expect(start()).rejects.toMatchObject({ code: 'GIT_FAILED' });
+      // The message box can't pick another name, so sending again from the first one gets one.
+      await start(stopped);
+      await until(async () => created.length === 2);
+      expect(dirname(created[1]!.cwd!)).toBe(dirname(fox));
+      expect(created[1]!.cwd).not.toBe(fox);
+    });
+
+    it('goes to one of two that send again at once, and the other gets one of its own', async () => {
+      const { created, repo, start, failed, folders, fox } = await setUp();
+      failingHook(repo);
+      const first = await start();
+      await failed(first);
+      rmSync(join(repo, '.git', 'hooks', 'post-checkout'));
+      await Promise.all([start(first), start(first)]);
+      await until(async () => created.length === 2);
+      expect(created.filter((c) => c.cwd === fox)).toHaveLength(1);
+      expect(folders()).toHaveLength(2);
+    });
+
+    it('is free again when the start that would use it fails', async () => {
+      const { client, created, repo, start, failed, fox } = await setUp();
+      failingHook(repo);
+      const first = await start();
+      await failed(first);
+      await expect(client.call('session.create', { cwd: repo, prompt: 'hi', worktree: { name: 'fox', baseRef: { branch: 'main' } }, profileId: 'gone', restartOf: first })).rejects.toThrow();
+      await start(first);
+      await until(async () => created.length === 1);
+      expect(created[0]!.cwd).toBe(fox);
+    });
+
+    it('is not shared while its own session is still starting', async () => {
+      const { created, start, fox } = await setUp();
+      await start(await start());
+      await until(async () => created.length === 2);
+      expect(created.filter((c) => c.cwd === fox)).toHaveLength(1);
+    });
+
+    it('is refused to New session, also when no session is in it', async () => {
+      const { repo, start, failed } = await setUp();
+      failingHook(repo);
+      await failed(await start());
+      await expect(start()).rejects.toMatchObject({ code: 'GIT_FAILED' });
+    });
+
+    it('fails for the next start too when git, still at it then, leaves files out', async () => {
+      const { client, created, repo, start, failed, fox } = await setUp();
+      const go = waitingHook(repo, 'rm a.txt\nexit 1');
+      const stopped = await start();
+      await until(async () => existsSync(join(fox, 'a.txt')));
+      await client.call('session.close', { sessionId: stopped });
+      const next = await start(stopped);
+      go();
+      await failed(next);
+      expect(created).toEqual([]);
+    });
+
+    it('is refused to a second New session before git has made its folder', async () => {
+      const { repo, start } = await setUp();
+      await git(repo, ['branch', 'dev']);
+      const starts = await Promise.allSettled([start(), start(undefined, 'dev')]);
+      expect(starts.map((s) => s.status)).toEqual(['fulfilled', 'rejected']);
+      expect((starts[1] as PromiseRejectedResult).reason).toMatchObject({ code: 'GIT_FAILED' });
+    });
+
+    it('is not for an earlier start of the same name that never got a folder', async () => {
+      const { created, repo, start, failed } = await setUp();
+      const first = await start(undefined, 'gone');
+      await failed(first);
+      failingHook(repo);
+      await failed(await start());
+      await failed(await start(first, 'gone'));
+      expect(created).toEqual([]);
+    });
+
+    it('is not for a start in another repository', async () => {
+      const { client, created, repo, start, fox } = await setUp();
+      const other = await setUp();
+      const go = waitingHook(repo, '');
+      const stopped = await start();
+      await client.call('session.close', { sessionId: stopped });
+      await client.call('session.create', { cwd: other.repo, prompt: 'hi', worktree: { name: 'fox', baseRef: { branch: 'main' } }, restartOf: stopped });
+      go();
+      await until(async () => created.length === 1);
+      expect([created[0]!.cwd === fox, created[0]!.cwd]).toEqual([false, other.fox]);
+    });
+
+    it('stays with the first that sent again when a second one fails', async () => {
+      const { client, created, repo, start, fox } = await setUp();
+      const go = waitingHook(repo, '');
+      const stopped = await start();
+      await client.call('session.close', { sessionId: stopped });
+      await start(stopped);
+      await expect(client.call('session.create', { cwd: repo, prompt: 'hi', worktree: { name: 'fox', baseRef: { branch: 'main' } }, profileId: 'gone', restartOf: stopped })).rejects.toThrow();
+      await start(stopped);
+      go();
+      await until(async () => created.length === 2);
+      expect(created.filter((c) => c.cwd === fox)).toHaveLength(1);
+    });
+
+    it('gets another name when only its folder is left', async () => {
+      const { created, repo, start, failed, fox } = await setUp();
+      failingHook(repo);
+      const first = await start();
+      await failed(first);
+      rmSync(join(repo, '.git', 'hooks', 'post-checkout'));
+      await git(fox, ['switch', '-q', '--detach']);
+      await git(repo, ['branch', '-q', '-D', 'worktree-fox']);
+      rmSync(join(fox, 'a.txt'));
+      await start(first);
+      await until(async () => created.length === 1);
+      expect(dirname(created[0]!.cwd!)).toBe(dirname(fox));
+      expect(created[0]!.cwd).not.toBe(fox);
+    });
+
+    it('gets another name when only its branch is left', async () => {
+      const { created, repo, start, failed, fox } = await setUp();
+      failingHook(repo);
+      const first = await start();
+      await failed(first);
+      rmSync(join(repo, '.git', 'hooks', 'post-checkout'));
+      await git(repo, ['worktree', 'remove', '--force', fox]);
+      await start(first);
+      await until(async () => created.length === 1);
+      expect(dirname(created[0]!.cwd!)).toBe(dirname(fox));
+      expect(created[0]!.cwd).not.toBe(fox);
+    });
+
+    it('is used by the next start when a post-checkout hook failed, with the files a new one gets', async () => {
+      const { created, repo, start, failed, folders, fox } = await setUp();
+      failingHook(repo);
+      const first = await start();
+      await failed(first);
+      expect(existsSync(join(fox, '.env'))).toBe(false);
+      await start(first);
+      await until(async () => created.length === 1);
+      expect([created[0]!.cwd, folders(), existsSync(join(fox, '.env'))]).toEqual([fox, ['fox'], true]);
+    });
+
+    it('stays as it is when it misses files, and the next starts go on in one with another name', async () => {
+      const { created, repo, start, failed, folders, fox } = await setUp();
+      failingHook(repo);
+      const first = await start();
+      await failed(first);
+      rmSync(join(fox, 'a.txt'));
+      // The hook fails for the new one too, so it takes one more.
+      const second = await start(first);
+      await failed(second);
+      await start(second);
+      await until(async () => created.length === 1);
+      const other = folders().filter((name) => name !== 'fox');
+      expect([other.length, created[0]!.cwd]).toEqual([1, join(repo, '.claude', 'worktrees', other[0]!)]);
+      expect(readdirSync(fox)).not.toContain('a.txt');
+    });
+
+    it('is left alone when another session is in it', async () => {
+      const { client, created, repo, start, failed, fox } = await setUp();
+      failingHook(repo);
+      const first = await start();
+      await failed(first);
+      await client.call('session.create', { cwd: fox, prompt: 'here' });
+      const second = await start(first);
+      await failed(second);
+      await start(second);
+      await until(async () => created.length === 2);
+      expect(created[0]!.cwd).toBe(fox);
+      expect(created[1]!.cwd).not.toBe(fox);
+      expect(dirname(created[1]!.cwd!)).toBe(dirname(fox));
+    });
+  });
+
   it('switches the branch of a checkout, keeps uncommitted work and refuses while Claude works there', async () => {
     const { client, dataDir } = connect();
     const repo = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-switch-')));
@@ -3162,6 +3445,7 @@ function copilotSessions(ids = 'aaaaaaaa') {
         agent: { list: async () => ({ agents: [] }) },
         name: { set: async () => {} },
         history: { listRewindPoints: async () => ({ fileChangeTrackingEnabled: false, points: [] }), previewRewind: async () => ({ available: false, files: [] }), rewind: async () => ({ outcome: 'success', restoredFiles: [] }) },
+        queue: { withdrawMessage: async () => ({ removed: false }) },
         tasks: { list: async () => ({ tasks: [] }), cancel: async () => ({ cancelled: false }) },
       },
     } as CopilotSdkSession;

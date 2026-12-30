@@ -55,7 +55,7 @@ export function useBrowserPopoutsSync(): void {
       }),
       // A quote or an element from the browser window, or text and chips from the main window, for the session's message here.
       bridge.onBrowserMessage((sessionId, item) => {
-        if (item.kind === 'text') fillBox(sessionId, item, item.soft);
+        if (item.kind === 'text') fillBox(sessionId, item, item.soft, item.front);
         else if (item.kind === 'quote') quoteInMessage({ owner: sessionId }, item.text, item.url);
         else addElementToMessage({ owner: sessionId }, item.element);
       }),

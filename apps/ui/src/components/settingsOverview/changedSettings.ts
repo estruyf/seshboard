@@ -224,6 +224,7 @@ export const NOT_SETTINGS: readonly (keyof Preferences)[] = [
   'companionRulesHintDismissed',
   'companionTabs',
   'companionThreadWidth',
+  'companionThreadSizing',
   'sidebarSort',
   'sidebarGroup',
   'sidebarShowDone',

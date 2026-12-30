@@ -127,6 +127,8 @@ describe('cache database', () => {
   it('tells corruption apart from other SQLite errors', () => {
     expect(isCorruptionError({ errcode: 26, message: 'file is not a database' })).toBe(true);
     expect(isCorruptionError({ errcode: 11 | (1 << 8), message: 'x' })).toBe(true);
+    // A page the disk can't read, but not a disk that is full or a failed write.
+    expect([266, 522, 13, 778].map((errcode) => isCorruptionError({ errcode, message: 'disk I/O error' }))).toEqual([true, true, false, false]);
     expect(isCorruptionError({ errcode: 5, message: 'database is locked' })).toBe(false);
     expect(isCorruptionError(new Error('Cache schema v99 is newer than this build'))).toBe(false);
   });

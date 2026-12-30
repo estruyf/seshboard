@@ -1,6 +1,6 @@
 import { constants, copyFileSync, existsSync, lstatSync, mkdirSync, realpathSync } from 'node:fs';
 import { basename, dirname, join, resolve } from 'node:path';
-import { isSameOrInside, joinPath, type WorktreeBranchBase } from '@seshboard/protocol';
+import { isSameOrInside, joinPath, type WorktreeBranchBase, type WorktreeRequest } from '@seshboard/protocol';
 import { git, GitError } from './gitChanges.ts';
 import { firstUsefulLine } from './pullRequest.ts';
 import { isGitLockError, withRepoLock } from './repoLock.ts';
@@ -118,12 +118,7 @@ export async function makeWorktreeFrom(root: string, name: string, base: Worktre
       throw error;
     }
     await run(['worktree', 'add', '--quiet', path, base.branch], WORKTREE_ADD_MS);
-    await copyIncluded(root, path);
-    if (!base.fork) {
-      // Track the branch on the remote, so pushing goes back to the pull request. A branch that isn't there is fine.
-      const fetched = await run(['fetch', '--quiet', remote, `refs/heads/${base.branch}:refs/remotes/${remote}/${base.branch}`], 60_000).then(() => true, () => false);
-      if (fetched) await run(['branch', `--set-upstream-to=${remote}/${base.branch}`, base.branch]).catch(() => '');
-    }
+    await finishWorktree(root, path, base, options);
     return { path, branch: base.branch };
   }
 
@@ -141,6 +136,28 @@ export async function makeWorktreeFrom(root: string, name: string, base: Worktre
   await run(['worktree', 'add', '--quiet', '--no-track', '-b', branch, path, from], WORKTREE_ADD_MS);
   await copyIncluded(root, path);
   return { path, branch };
+}
+
+/** What a worktree gets once git has made it: the files `.worktreeinclude` lists and, for a pull request, its branch on the remote to track. */
+export async function finishWorktree(root: string, path: string, base: WorktreeRequest['baseRef'], options: WorktreeOptions & { remote?: string } = {}): Promise<void> {
+  await copyIncluded(root, path);
+  if (typeof base !== 'object' || !base.pullRequest || base.fork) return;
+  const env = { ...options.env, GIT_TERMINAL_PROMPT: '0' };
+  const remote = options.remote ?? 'origin';
+  // Track the branch on the remote, so pushing goes back to the pull request. A branch that isn't there is fine.
+  const fetched = await changeRepo(root, ['fetch', '--quiet', remote, `refs/heads/${base.branch}:refs/remotes/${remote}/${base.branch}`], { env, timeout: 60_000 }).then(() => true, () => false);
+  if (fetched) await changeRepo(root, ['branch', `--set-upstream-to=${remote}/${base.branch}`, base.branch], { env, timeout: 20_000 }).catch(() => '');
+}
+
+/**
+ * Whether the worktree at `path` has all its files. A post-checkout hook that failed makes git report a failure for one
+ * that does; a `git worktree add` that was stopped leaves some out.
+ */
+export async function isWholeWorktree(path: string): Promise<boolean> {
+  // Without it, git would answer for the repository around the folder.
+  if (!existsSync(join(path, '.git'))) return false;
+  const status = await git(path, ['status', '--porcelain', '--untracked-files=no']).catch(() => null);
+  return status !== null && !status.split('\n').some((line) => line.slice(0, 2).includes('D'));
 }
 
 /**

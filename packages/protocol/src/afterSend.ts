@@ -6,7 +6,8 @@
  */
 export function textAfterSend(current: string, sent: string): string {
   if (current.trim() === sent.trim()) return '';
-  return sent && current.startsWith(sent) ? current.slice(sent.length).replace(/^\s+/, '') : current;
+  // Not the narrow spaces (U+2004, U+2005) a tag in the box starts with: without them it is no tag, and its pasted text goes.
+  return sent && current.startsWith(sent) ? current.slice(sent.length).replace(/^[^\S\u2004\u2005]+/, '') : current;
 }
 
 /** The attachments still waiting after a send: only the ones that went out are removed. */

@@ -5,11 +5,13 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net,
 import { IpcChannel, PAGE_TAB_PREFERENCE, type WebPreviewEvent, type WebPreviewKeys } from '@seshboard/protocol/bridge';
 import { isBrowserPartition, isCanvasPartition, isRemoteCanvasPartition, isLocalAbsolutePath, LOCAL_FILE_SCHEME, localPreviewUrl, opensInBrowser, siteActionsFor, webPageUrl, WEB_PREVIEW_PARTITION, type SiteAction, type StartFromPageRequest } from '@seshboard/protocol/client';
 import { KeptPages, pageHolds, type GivenPage, type KeptPage } from './keptPages.ts';
+import { FocusedPages } from './focusedPages.ts';
+import { HeldKeys, type KeysFor } from './heldKeys.ts';
 import type { LocalFilePages } from './localFilePages.ts';
 import { pageDebuggers } from './pageDebugger.ts';
-import { sentByMain, usedElsewhere } from './pageInput.ts';
+import { pressedScript, sentByMain, usedElsewhere } from './pageInput.ts';
 import { cancelPick, elementAt, pickElement, PICKER_WORLD } from './pagePicker.ts';
-import { acceptsLocalCertificate, audibleHold, cookieOfSite, downloadFileName, faviconCap, guardPreferences, partitionClearing, iconTooLarge, keyForWindow, CANVAS_CSS, needsCanvas, pageMenuEntries, type PageMenuEntryId, pagePermissionAllowed, popupTarget, previewKeyAction, previewNavigation, remoteCanvasHome, remoteCanvasLeaves, remoteCanvasRequest, webviewAllowed } from './webPreviewRules.ts';
+import { acceptsLocalCertificate, audibleHold, cookieOfSite, downloadFileName, faviconCap, guardPreferences, partitionClearing, iconTooLarge, keyForWindow, CANVAS_CSS, lacksPasskeys, needsCanvas, pageMenuEntries, type PageMenuEntryId, pagePermissionAllowed, popupTarget, previewKeyAction, previewNavigation, remoteCanvasHome, remoteCanvasLeaves, remoteCanvasRequest, webviewAllowed } from './webPreviewRules.ts';
 
 /**
  * Pages whose keys go to their window (`keysToWindow`): the window's document took the focus from them, which Chromium
@@ -17,8 +19,30 @@ import { acceptsLocalCertificate, audibleHold, cookieOfSite, downloadFileName, f
  */
 const keysToWindow = new Set<number>();
 
-/** The window took the focus back from a page main clicked in (`keepFocusScript`): what is typed goes there, until someone here uses the page. */
-export const sendKeysToWindow = (contentsId: number): void => void keysToWindow.add(contentsId);
+/** What is typed while Chromium has given a page main pressed the keyboard, and the window hasn't given it back yet. */
+const heldKeys = new HeldKeys((contentsId) => Boolean(webContents.fromId(contentsId)?.focusedFrame));
+/** The pages main pressed while someone was in the window. */
+const focusedPages = new FocusedPages(pageDebuggers);
+
+/** Main presses this page next, and `to` keeps the keyboard (`keepFocusScript`): the page goes on as if it had the focus. */
+export const keepKeyboard = async (contentsId: number, to: KeysFor): Promise<void> => {
+  const guest = webContents.fromId(contentsId);
+  if (!guest?.hostWebContents) return;
+  const keeper = to ?? guest.hostWebContents.id;
+  await focusedPages.keep(guest);
+  // From here the window has it for real, also when it took it from the page before (a palette over it).
+  keysToWindow.delete(contentsId);
+  heldKeys.hold(contentsId, keeper);
+};
+
+/** Nothing is done in this page any more: it hears that it doesn't have the focus. */
+export const letFocusGo = (contentsId: number): void => {
+  const guest = webContents.fromId(contentsId);
+  if (guest) void focusedPages.end(guest);
+};
+
+/** A press gives the page the focus just after main hears of it. Then the page notices nothing of `letFocusGo`. */
+const PRESSED_MS = 100;
 
 /** Pages over their panel (`setPageOnScreen`), not parked out of sight. */
 const pagesOnScreen = new WeakSet<WebContents>();
@@ -113,6 +137,8 @@ export interface WebPreviewGuardDeps {
   startFromPage(request: StartFromPageRequest): void;
   /** Files on this computer in the browser (`localFilePages.ts`): served on `seshboard-file:` in every browser profile's partition. */
   localFiles: LocalFilePages;
+  /** The preload of the browser's pages (`src/preload/page.ts`). */
+  pagePreload: string;
 }
 
 /** Files pages downloaded this run: the only paths Show in Finder will reveal. */
@@ -163,6 +189,8 @@ function guardPartition(partition: string, deps: WebPreviewGuardDeps): Session {
   if (known) return known;
   const pageSession = session.fromPartition(partition);
   guardedSessions.set(partition, pageSession);
+  // In every page and sign-in window of the partition, not in their frames: it gives a page nothing (docs/browser.md, Passkeys).
+  if (lacksPasskeys(process.platform)) pageSession.registerPreloadScript({ type: 'frame', filePath: deps.pagePreload });
   // A few harmless ones are allowed (`pagePermissionAllowed`); the check answers as the request does.
   // A canvas's page and a sign-in window have no place the window reports (`setPageOnScreen`).
   const onScreen = (contents: WebContents | null) => isCanvasPartition(partition) || isRemoteCanvasPartition(partition) || contents?.getType() !== 'webview' || pagesOnScreen.has(contents);
@@ -199,7 +227,7 @@ async function localFileResponse(request: Request, deps: WebPreviewGuardDeps): P
 /**
  * The web preview's `<webview>` (a session's dev server beside the conversation, or with the browser on any web
  * page, in tabs), checked here: one attaches only in a partition of its own (the Default profile's, or a browser
- * profile's: docs/browser.md, Browser profiles), on an allowed address, sandboxed and without a preload or Node; its
+ * profile's: docs/browser.md, Browser profiles), on an allowed address, sandboxed, without Node and with no preload but the partition's; its
  * page stays on allowed addresses (`previewNavigation`); a new window it asks for becomes a tab or goes to the browser
  * (`popupTarget`), never a window; its permission requests are refused, its downloads go to the Downloads folder; and the app's shortcuts typed in
  * it reach the app. Call once, before the first window.
@@ -367,6 +395,7 @@ export function installWebPreviewGuards(deps: WebPreviewGuardDeps): void {
     // A reload drops the window's state: the address bar that had the focus is gone too.
     contents.on('did-navigate', () => addressFocus.delete(id));
     contents.on('before-input-event', (event, input) => {
+      heldKeys.first(id);
       if (!addressFocus.has(id) || input.type !== 'keyDown' || !deps.browser()) return;
       const mod = process.platform === 'darwin' ? input.meta : input.control;
       if (!mod || input.shift || input.alt || input.key.toLowerCase() !== 'w') return;
@@ -654,23 +683,40 @@ function guardPage(host: WebContents, guest: WebContents, deps: WebPreviewGuardD
     lastList = '';
   });
   guest.once('destroyed', () => fetching?.abort());
-  guest.once('destroyed', () => keysToWindow.delete(guest.id));
+  guest.once('destroyed', () => {
+    keysToWindow.delete(guest.id);
+    // A turn later: a window that closes is half gone now.
+    setImmediate(() => heldKeys.drop(guest.id));
+    void focusedPages.end(guest);
+  });
   // A click in the page gives it the keyboard again, whatever the window's document says.
   guest.on('before-mouse-event', (_event, mouse) => {
-    if (mouse.type === 'mouseDown' && !sentByMain()) keysToWindow.delete(guest.id);
+    if (mouse.type !== 'mouseDown' || sentByMain()) return;
+    keysToWindow.delete(guest.id);
+    heldKeys.drop(guest.id);
+    if (!focusedPages.has(guest.id)) return;
+    if (!host.isDestroyed()) host.executeJavaScript(pressedScript(guest.id)).catch(() => {});
+    setTimeout(letFocusGo, PRESSED_MS, guest.id);
   });
   guest.on('before-input-event', (event, input) => {
     // Meant for the page: in the window it would land in the message box, or run a shortcut.
     if (sentByMain()) return;
+    heldKeys.first(guest.id);
+    const key = keyForWindow(input);
+    const pass = (to: number) => {
+      const target = webContents.fromId(to);
+      if (!key || !target || target.isDestroyed()) return;
+      target.sendInputEvent({ type: key.type, keyCode: key.keyCode, modifiers: key.modifiers });
+      if (key.char) target.sendInputEvent({ type: 'char', keyCode: key.char, modifiers: key.modifiers });
+    };
+    if (heldKeys.send(guest.id, pass)) return event.preventDefault();
     // The window has the focus: what is typed here goes there, as the keyboard would if Chromium had moved it.
     if (keysToWindow.has(guest.id)) {
       event.preventDefault();
-      const key = keyForWindow(input);
-      if (!key || host.isDestroyed()) return;
-      host.sendInputEvent({ type: key.type, keyCode: key.keyCode, modifiers: key.modifiers });
-      if (key.char) host.sendInputEvent({ type: 'char', keyCode: key.char, modifiers: key.modifiers });
-      return;
+      return pass(host.id);
     }
+    // Someone here came into the page without a press (Tab): it has the focus for real.
+    letFocusGo(guest.id);
     const action = previewKeyAction(input, process.platform, deps.browser());
     if (!action) return;
     event.preventDefault();

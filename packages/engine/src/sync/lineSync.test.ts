@@ -314,7 +314,7 @@ describe('Shared, Own and Off between computers', () => {
  * Real Git, and a lot of it: the test with four computers starts about 1,300 git processes, which took 29-79s on Windows
  * runners when it passed. Windows as in syncService.test.ts.
  */
-const GIT = { timeout: process.platform === 'win32' ? 180_000 : 90_000 };
+const GIT = { timeout: 180_000 };
 
 describe('own versions in a Git repository', GIT, () => {
   const four = () => {

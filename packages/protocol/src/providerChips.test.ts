@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { REMOTE_FEATURE_PROVIDER_EFFORT, type RemoteModel, type RemoteOptions, type RemoteSession } from '@seshboard/protocol/remote-client';
+import { REMOTE_FEATURE_PROVIDER_EFFORT, type RemoteModel, type RemoteOptions, type RemoteSession } from './remoteClient.ts';
 import { providerEffortLevels, providerModelKnown, providerProfileOf } from './providerChips.ts';
 
 const colors = { model: null, effort: null, permissionMode: null, worktree: null };
