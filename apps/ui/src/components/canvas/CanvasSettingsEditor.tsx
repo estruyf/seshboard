@@ -1,9 +1,9 @@
 import { useMemo, useState } from 'react';
-import { CANVAS_ICONS, isAbsolutePath, type CanvasIconName, type CanvasSettings, type CanvasSettingsInput, type MyCanvas } from '@seshboard/protocol/client';
+import { CANVAS_ICONS, isAbsolutePath, type CanvasIconName, type CanvasSettings, type CanvasSettingsInput, type MyCanvas, menuChoices, type PermissionMode } from '@seshboard/protocol/client';
 import { CanvasIcon } from './CanvasIcon.tsx';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { MODE_LABEL } from '../../lib/modes.ts';
-import { useProvider } from '../../state/providersStore.ts';
+import { useProviderChoices } from '../projects/ProjectDefaultsEditor.tsx';
 import { useHosts } from '../../state/hostsStore.ts';
 import { useProfiles } from '../../state/profilesStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
@@ -15,7 +15,7 @@ import { Radio, RadioGroup } from '../ui/Radio.tsx';
 import { Select } from '../ui/Select.tsx';
 import { Switch } from '../ui/Toggle.tsx';
 import { useMissingProfile } from '../sync/MissingProfile.tsx';
-import { fieldValue, settingsFields } from './canvasSettingsForm.ts';
+import { fieldValue, settingsFields, canvasAgent } from './canvasSettingsForm.ts';
 import { companionChoices, toggleCompanion } from './canvasCompanions.ts';
 import { useOrderedCompanions } from '../../state/companionOrder.ts';
 
@@ -50,11 +50,7 @@ export function CanvasSettingsEditor({ canvas, onDone, inDialog = false }: { can
   const [folders, setFolders] = useState<string[]>(Array.isArray(saved.projects) ? saved.projects.map((p) => p.folder) : []);
   const [session, setSession] = useState<CanvasSettings['session']>(saved.session);
   const missingProfile = useMissingProfile(session.profileId) !== null;
-  // Another provider's agent has its own modes. Never Bypass permissions, as for Claude Code.
-  const agent = profiles.find((p) => p.id === session.profileId)?.provider ?? 'claude';
-  const agentInfo = useProvider(agent === 'claude' ? null : agent);
-  const agentModes = agent === 'claude' ? null : (agentInfo?.modes ?? []).filter((m) => m.value !== 'bypassPermissions');
-  const modeValues = agentModes ? agentModes.map((m) => m.value) : MODES;
+  const defaultProfile = useProfiles((s) => s.defaultId);
   const [values, setValues] = useState<Record<string, unknown>>(saved.values);
   const [icon, setIcon] = useState<CanvasIconName | undefined>(saved.icon);
   const [companionNames, setCompanionNames] = useState<string[]>(saved.companions);
@@ -74,6 +70,16 @@ export function CanvasSettingsEditor({ canvas, onDone, inDialog = false }: { can
     return added;
   }, [listed, folders, saved.projects]);
   const set = (patch: Partial<CanvasSettings['session']>) => setSession((s) => ({ ...s, ...patch }));
+  // Another provider's agent has its own models, efforts and modes. Never Bypass permissions, as for Claude Code.
+  const agentOf = (picked: string | null) =>
+    canvasAgent(picked, listed.filter((p) => p.added && (scope !== 'list' || folders.includes(p.root))).map((p) => p.profileId ?? null), profiles, defaultProfile);
+  const agent = agentOf(session.profileId);
+  const own = useProviderChoices(agent);
+  const ownModes = own?.modes.filter((m) => m.value !== 'bypassPermissions') ?? null;
+  const modeValues: readonly PermissionMode[] = ownModes ? ownModes.map((m) => m.value) : MODES;
+  // A mode saved for another tool isn't offered or saved again (once this one's modes are in).
+  const mode = session.permissionMode && modeValues.length && !modeValues.includes(session.permissionMode) ? null : session.permissionMode;
+  const efforts = own?.models.find((m) => m.value === session.model)?.efforts ?? EFFORTS;
 
   const save = async () => {
     if (!client || busy) return;
@@ -82,7 +88,7 @@ export function CanvasSettingsEditor({ canvas, onDone, inDialog = false }: { can
     const settings: CanvasSettingsInput = {
       version: 1,
       ...(scope === 'none' ? { projects: 'none' as const } : scope === 'list' ? { projects: folders.map((folder) => ({ folder, remote: Array.isArray(saved.projects) ? (saved.projects.find((p) => p.folder === folder)?.remote ?? null) : null })) } : {}),
-      session,
+      session: { ...session, permissionMode: mode as CanvasSettings['session']['permissionMode'] },
       companions: companionNames,
       ...(icon ? { icon } : {}),
       values,
@@ -138,7 +144,8 @@ export function CanvasSettingsEditor({ canvas, onDone, inDialog = false }: { can
           <Select<string>
             label="Agent for its sessions"
             value={session.profileId ?? DEFAULT}
-            onChange={(id) => set({ profileId: id || null })}
+            // Another tool has other models, efforts and modes: they start from the project's defaults.
+            onChange={(id) => set({ profileId: id || null, ...((agentOf(id || null)?.provider ?? 'claude') !== (agent?.provider ?? 'claude') ? { model: null, effort: null, permissionMode: null } : {}) })}
             options={[{ value: DEFAULT, label: "The project's default" }, ...profiles.map((p) => ({ value: p.id, label: p.name })), ...(missingProfile ? [{ value: session.profileId!, label: 'Not on this computer', disabled: true }] : [])]}
             menuWidth={220}
             className={`${FIELD} h-7 px-2.5 text-ui`}
@@ -148,9 +155,10 @@ export function CanvasSettingsEditor({ canvas, onDone, inDialog = false }: { can
         <Row label="Model">
           <Select<string>
             label="Model for its sessions"
+            dataAttrs={{ 'data-canvas-setting-model': true }}
             value={session.model ?? DEFAULT}
             onChange={(model) => set({ model: model || null })}
-            options={[{ value: DEFAULT, label: "The project's default" }, ...models.map((m) => ({ value: m.value, label: m.displayName }))]}
+            options={[{ value: DEFAULT, label: "The project's default" }, ...(own ? menuChoices(own.models, session.model) : models).map((m) => ({ value: m.value, label: m.displayName })), ...(own && session.model && !own.models.some((m) => m.value === session.model) ? [{ value: session.model, label: session.model }] : [])]}
             menuWidth={240}
             className={`${FIELD} h-7 px-2.5 text-ui`}
           />
@@ -160,7 +168,7 @@ export function CanvasSettingsEditor({ canvas, onDone, inDialog = false }: { can
             label="Effort for its sessions"
             value={session.effort ?? DEFAULT}
             onChange={(effort) => set({ effort: (effort || null) as CanvasSettings['session']['effort'] })}
-            options={[{ value: DEFAULT, label: "The project's default" }, ...EFFORTS.map((e) => ({ value: e, label: e }))]}
+            options={[{ value: DEFAULT, label: "The project's default" }, ...[...new Set([...efforts, ...(session.effort ? [session.effort] : [])])].map((e) => ({ value: e, label: e }))]}
             menuWidth={200}
             className={`${FIELD} h-7 px-2.5 text-ui`}
           />
@@ -200,9 +208,10 @@ export function CanvasSettingsEditor({ canvas, onDone, inDialog = false }: { can
         <Row label="Permission mode">
           <Select<string>
             label="Permission mode for its sessions"
-            value={session.permissionMode ?? DEFAULT}
+            value={mode ?? DEFAULT}
             onChange={(mode) => set({ permissionMode: (mode || null) as CanvasSettings['session']['permissionMode'] })}
-            options={[{ value: DEFAULT, label: "The project's default" }, ...[...new Set([...modeValues, ...(session.permissionMode ? [session.permissionMode] : [])])].map((m) => ({ value: m, label: agentModes?.find((o) => o.value === m)?.label ?? MODE_LABEL[m] }))]}
+            options={[{ value: DEFAULT, label: "The project's default" }, ...modeValues.map((m) => ({ value: m, label: ownModes?.find((o) => o.value === m)?.label ?? MODE_LABEL[m] }))]}
+            dataAttrs={{ 'data-canvas-setting-mode': true }}
             menuWidth={200}
             className={`${FIELD} h-7 px-2.5 text-ui`}
           />

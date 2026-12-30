@@ -76,3 +76,4 @@ export * from './companionAsks.ts';
 export * from './threadLine.ts';
 export * from './companionWaiting.ts';
 export * from './companionNews.ts';
+export { providerEffortLevels, providerModelKnown, providerProfileOf } from './providerChips.ts';

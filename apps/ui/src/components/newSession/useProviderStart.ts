@@ -81,6 +81,8 @@ export function useProviderStart({ profileId, defaults, mode }: { profileId: str
     picks,
     setPicks,
     ...shown,
+    /** What `startNewSession` takes as `provider`: null with Claude Code. */
+    start: runWith ? { model: shown.model || null, effort: shown.effort || null, permissionMode: shown.permissionMode } : null,
     blocked,
     checking,
     signInTo,

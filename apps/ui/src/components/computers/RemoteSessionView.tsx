@@ -3,7 +3,7 @@ import { RemoteOrchestratorCrumb, RemoteOrchestratorOverview } from '../orchestr
 import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowDown, BookOpen, ChevronDown, ChevronRight, CornerDownLeft, Ellipsis, GitBranch, LoaderCircle, RefreshCw } from 'lucide-react';
-import { agentName, apiRetryLine, applyUpdate, NO_CONVERSATION, textAfterSend, triggerOriginOf, withEarlier, withNewest, type Computer, type Contract, type GitChanges, type PermissionDecision, type PermissionMode, type RemotePermissionMode, type QueuedMessage, type RemoteLimitStanding, type RemoteMessage, type RemotePrompt, type RemoteSession, type RpcClient, type SendMode, type SlashCommand } from '@seshboard/protocol/client';
+import { agentName, apiRetryLine, applyUpdate, NO_CONVERSATION, textAfterSend, triggerOriginOf, withEarlier, withNewest, type Computer, type Contract, type GitChanges, type PermissionDecision, type PermissionMode, type RemotePermissionMode, type QueuedMessage, type RemoteLimitStanding, type RemoteMessage, type RemotePrompt, type RemoteSession, type RpcClient, type SendMode, type SlashCommand, providerProfileOf, REMOTE_FEATURE_PROVIDER_EFFORT, type RemoteModel, type Effort } from '@seshboard/protocol/client';
 import { MODE_DOT, MODE_LABEL } from '../../lib/modes.ts';
 import { ariaKeysFor, ariaShortcut, formatKeys, keysFor, matches, modKey, shortcutGlyphs } from '../../lib/shortcuts.ts';
 import { draftAfterSend, loadRemoteDraft, remoteSessionDraftKey, saveRemoteDraft } from '../../state/remoteDrafts.ts';
@@ -108,7 +108,7 @@ import { applyStream, awayBanner, inBackground, NOT_STREAMING, remoteDisplay, re
 import { keepTranscript, keptTranscript } from './keptTranscripts.ts';
 import { RemoteAttachButton, RemoteAttachmentList, useRemoteAttachments } from './RemoteAttachments.tsx';
 import { useRemoteOptions } from './RemoteChips.tsx';
-import { remoteModelChoice, remoteModelLabel, remoteTakesEffort } from './remoteNewSession.ts';
+import { remoteModelChoice, remoteModelLabel, remoteTakesEffort, remoteProviderChips } from './remoteNewSession.ts';
 import { ComposerChipRow } from '../composer/ComposerChips.tsx';
 import { ComposerTray } from '../composer/ComposerTray.tsx';
 import { ReadOnlyNotice } from '../providers/ReadOnlyNotice.tsx';
@@ -1637,28 +1637,56 @@ function RemoteComposer({ client, computer, session, working, answering, onSent,
     </>
   );
   const model = options ? remoteModelChoice(options.models, session) : null;
-  // Another provider's session there has that provider's modes, not Claude Code's.
-  const ownModes = session.provider ? (options?.profiles.find((p) => p.id === session.profile?.id)?.provider?.modes ?? []) : null;
+  // Another provider's session there has its own models, efforts and modes, asked while it runs there.
+  const providerProfile = providerProfileOf(options, session);
+  const providerProfileId = running ? (providerProfile?.id ?? null) : null;
+  const [providerModels, setProviderModels] = useState<{ profileId: string; models: RemoteModel[]; hidden: RemoteModel[]; problem: string | null } | null>(null);
+  useEffect(() => {
+    if (!providerProfileId) return;
+    let current = true;
+    // Asked again when the session's model changes: the list may have changed there since.
+    void callComputer(client, computer.id, 'providers.ready', { profileId: providerProfileId }).then(
+      (result) => current && setProviderModels({ profileId: providerProfileId, models: result.models, hidden: result.hidden ?? [], problem: result.problem }),
+      () => {},
+    );
+    return () => {
+      current = false;
+    };
+  }, [client, computer.id, providerProfileId, session.model]);
+  // Signed out or not installed there: no chips.
+  const providerChips =
+    providerProfile && options && providerModels?.profileId === providerProfile.id && !providerModels.problem
+      ? remoteProviderChips(providerProfile.provider, providerModels!, session, options.efforts, computer.features.includes(REMOTE_FEATURE_PROVIDER_EFFORT))
+      : null;
+  const setModel = (value: string) => void callComputer(client, computer.id, 'session.setModel', { sessionId: session.id, model: value || null }).catch(fail);
+  const setEffort = (effort: Effort | '') => void callComputer(client, computer.id, 'session.setEffort', { sessionId: session.id, effort: effort || null }).catch(fail);
+  const setMode = (mode: PermissionMode) => void callComputer(client, computer.id, 'session.setPermissionMode', { sessionId: session.id, mode: mode as RemotePermissionMode }).catch(fail);
   const controls =
-    running && options && model ? (
+    running && options && (session.provider ? providerChips : model) ? (
       <ComposerChipRow
         lead={lead}
         profile={null}
-        model={{ ...model, onChange: (value) => void callComputer(client, computer.id, 'session.setModel', { sessionId: session.id, model: value || null }).catch(fail) }}
-        effort={
-          // Only from a Seshboard that sends the effort, and for a model that takes one.
-          session.effort !== undefined && options.efforts.length > 0 && remoteTakesEffort(options.models, session.model)
-            ? { value: session.effort ?? '', levels: options.efforts, onChange: (effort) => void callComputer(client, computer.id, 'session.setEffort', { sessionId: session.id, effort: effort || null }).catch(fail) }
-            : null
-        }
-        mode={{
-          value: session.permissionMode!,
-          ...(ownModes ? { choices: ownModes } : {}),
-          // Bypass shows when that computer set it, but only it can pick it.
-          onChange: (mode) => {
-            if ((options.modes as PermissionMode[]).includes(mode)) void callComputer(client, computer.id, 'session.setPermissionMode', { sessionId: session.id, mode: mode as RemotePermissionMode }).catch(fail);
-          },
-        }}
+        {...(providerChips
+          ? {
+              model: { ...providerChips.model, onChange: setModel },
+              effort: providerChips.effort && { ...providerChips.effort, onChange: setEffort },
+              mode: providerChips.mode && { ...providerChips.mode, onChange: setMode },
+            }
+          : {
+              model: { ...model!, onChange: setModel },
+              // Only from a Seshboard that sends the effort, and for a model that takes one.
+              effort:
+                session.effort !== undefined && options.efforts.length > 0 && remoteTakesEffort(options.models, session.model)
+                  ? { value: session.effort ?? '', levels: options.efforts, onChange: setEffort }
+                  : null,
+              mode: {
+                value: session.permissionMode!,
+                // Bypass shows when that computer set it, but only it can pick it.
+                onChange: (mode: PermissionMode) => {
+                  if ((options.modes as PermissionMode[]).includes(mode)) setMode(mode);
+                },
+              },
+            })}
         disabled={!connected}
         names={REMOTE_CHIP_NAMES}
       />

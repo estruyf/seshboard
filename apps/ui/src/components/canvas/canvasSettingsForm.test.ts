@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { fieldValue, settingsFields } from './canvasSettingsForm.ts';
+import { canvasAgent, fieldValue, settingsFields } from './canvasSettingsForm.ts';
 
 describe('a canvas\'s own settings form', () => {
   it('draws strings, numbers, switches and choices, and leaves the rest out', () => {
@@ -27,5 +27,21 @@ describe('a canvas\'s own settings form', () => {
     expect(fieldValue(field!, '12')).toBe(12);
     expect(fieldValue(field!, '')).toBeUndefined();
     expect(fieldValue(field!, 'x')).toBeUndefined();
+  });
+});
+
+describe('canvasAgent', () => {
+  const profiles = [{ id: 'me', provider: 'claude' }, { id: 'v', provider: 'vibe' }, { id: 'v2', provider: 'vibe' }];
+
+  it('is the picked one, else what every project the canvas can run in uses', () => {
+    expect(canvasAgent('v', ['me'], profiles, 'me')?.id).toBe('v');
+    expect(canvasAgent(null, ['v', 'v2'], profiles, 'me')?.id).toBe('v');
+    expect(canvasAgent(null, [null], profiles, 'v')?.id).toBe('v');
+    expect(canvasAgent(null, [], profiles, 'v')?.id).toBe('v');
+  });
+
+  it('is none when the projects run different tools, or the picked profile is not here', () => {
+    expect(canvasAgent(null, ['v', null], profiles, 'me')).toBeNull();
+    expect(canvasAgent('gone', ['v'], profiles, 'me')).toBeNull();
   });
 });

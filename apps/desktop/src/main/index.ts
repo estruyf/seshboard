@@ -5164,6 +5164,7 @@ async function runVibeStep(win: BrowserWindow): Promise<string> {
     await setFieldValue(win, `${nsv} [data-composer]`, '');
     if (!refused) return `Start with the demo's Vibe didn't say it has no Vibe to run sessions (${said || 'nothing said'})`;
 
+    let canvasChecked = false;
     // 4. The message box beside a canvas that runs its sessions on Vibe: Vibe's modes, and ⇧Tab keeps to them.
     const canvasFixture = process.env.SESHBOARD_SMOKE_CANVAS;
     if (canvasFixture && existsSync(canvasFixture)) {
@@ -5198,8 +5199,45 @@ async function runVibeStep(win: BrowserWindow): Promise<string> {
         cycled.push((await js(`${modeChip}.dataset.value`)) as string);
       }
       if (cycled.join() !== 'acceptEdits,auto,dontAsk,default,acceptEdits') return `⇧Tab beside the Vibe canvas went ${cycled.join()}`;
+      // Configure lists Vibe's models and its modes without Bypass permissions. Another agent and back clears what the box had picked.
+      const dialog = '[data-canvas-configure-dialog="~smoke-vibe"]';
+      const configure = async () => {
+        await js(`${canvasView}.querySelector('[data-canvas-configure]').click()`);
+        return waitInPage(win, `!!document.querySelector('${dialog} [data-canvas-setting-mode]')`, 5_000);
+      };
+      const options = async (hook: string) => {
+        await js(`document.querySelector('${dialog} [${hook}]').click()`);
+        // The provider's lists come in a moment after the form opens.
+        await waitInPage(win, "document.querySelectorAll('[data-select-list] [role=option]').length > 1", 5_000);
+        return (await js("[...document.querySelectorAll('[data-select-list] [role=option]')].map((o) => o.dataset.optionValue)")) as string[];
+      };
+      const choose = async (value: string) => {
+        await js(`document.querySelector(${JSON.stringify(`[data-select-list] [data-option-value=${JSON.stringify(value)}]`)}).click()`);
+        await waitInPage(win, "!document.querySelector('[data-select-list]')", 2_000);
+      };
+      const save = async () => {
+        await js(`[...document.querySelectorAll('${dialog} button')].find((b) => b.textContent.trim() === 'Save').click()`);
+        return waitInPage(win, `!document.querySelector('${dialog}')`, 5_000);
+      };
+      if (!(await configure())) return 'Configure did not open the Vibe canvas\'s settings';
+      const modes = await options('data-canvas-setting-mode');
+      await choose('');
+      if (modes.join() !== ',default,acceptEdits,auto,dontAsk') return `Configure's mode list with Vibe is ${modes.join()}`;
+      const models = await options('data-canvas-setting-model');
+      await choose('');
+      if (models.join() !== ',mistral-large-latest,mistral-small-latest') return `Configure's model list with Vibe is ${models.join()}`;
+      const other = (await options('data-canvas-setting-agent')).find((v) => v !== '' && v !== profileId);
+      if (!other) return 'Configure offers no other agent';
+      await choose(other);
+      if (!(await save()) || !(await waitInPage(win, `!${pane}.querySelector('[data-chip-provider="vibe"]')`, 5_000))) return 'saving another agent did not change the box';
+      if (!(await configure())) return 'Configure did not open again';
+      await options('data-canvas-setting-agent');
+      await choose(profileId!);
+      if (!(await save()) || !(await waitInPage(win, `!!${pane}.querySelector('[data-chip-provider="vibe"]')`, 5_000))) return 'saving Vibe again did not change the box';
+      if (!(await waitInPage(win, `${modeChip}?.dataset.value === 'default'`, 3_000))) return `the box kept the mode picked before the agent changed (${String(await js(`${modeChip}?.dataset.value`))})`;
+      canvasChecked = true;
     }
-    return `ok: offered, added without a sign in, Vibe is ready; its session has Mistral's mark, its steps, a message box, Ask, Tools, Rename and Open in Vibe's CLI; New session on it with its models (${models.filter(Boolean).join(', ')}), thinking levels and modes, and Start said the demo has no Vibe`;
+    return `ok: offered, added without a sign in, Vibe is ready; its session has Mistral's mark, its steps, a message box, Ask, Tools, Rename and Open in Vibe's CLI; New session on it with its models (${models.filter(Boolean).join(', ')}), thinking levels and modes, and Start said the demo has no Vibe; ${canvasChecked ? 'the box beside a canvas and Configure keep to Vibe\'s modes' : 'the canvas part was skipped, it has no demo canvas'}`;
   } finally {
     // The demo home is thrown away with the run; this only keeps the canvas from later steps.
     rmSync(canvasDir, { recursive: true, force: true });

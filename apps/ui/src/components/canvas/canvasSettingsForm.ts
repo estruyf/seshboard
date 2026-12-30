@@ -36,3 +36,16 @@ export function fieldValue(field: SettingsField, input: string | boolean): unkno
   }
   return input;
 }
+
+/**
+ * The profile "The project's default" stands for, for the form's models and modes: the one of the projects the canvas
+ * can run its sessions in (`projectProfiles`, null where a project has none). Null when they run different tools, or the
+ * profile isn't here: the form then keeps Claude Code's.
+ */
+export function canvasAgent<P extends { id: string; provider: string }>(picked: string | null, projectProfiles: readonly (string | null)[], profiles: readonly P[], defaultId: string): P | null {
+  const of = (id: string | null) => profiles.find((p) => p.id === id);
+  if (picked) return of(picked) ?? null;
+  const found = (projectProfiles.length ? projectProfiles : [null]).map((id) => of(id) ?? of(defaultId));
+  const first = found[0];
+  return first && found.every((p) => p?.provider === first.provider) ? first : null;
+}

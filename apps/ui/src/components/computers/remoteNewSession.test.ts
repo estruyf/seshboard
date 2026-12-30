@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { RemoteOptions, RemoteSession } from '@seshboard/protocol/client';
-import { remoteBranchChoices, remoteChanges, remoteCheckoutBranch, remoteDefaultChoice, remoteModelChoice, remoteModelChoices, remoteModelLabel, remoteProfiles, remoteProjectProfile, remoteProjectTiles, remoteProviderCreate, remoteTakesEffort } from './remoteNewSession.ts';
+import { remoteBranchChoices, remoteChanges, remoteCheckoutBranch, remoteDefaultChoice, remoteModelChoice, remoteModelChoices, remoteModelLabel, remoteProfiles, remoteProjectProfile, remoteProjectTiles, remoteProviderChips, remoteProviderCreate, remoteTakesEffort } from './remoteNewSession.ts';
 
 const project = (id: string, name: string) => ({ id: id.padEnd(16, '0'), name });
 const session = (id: string, projectId: string, status: RemoteSession['status'], updatedAt = 1): RemoteSession => ({
@@ -172,5 +172,22 @@ describe('remoteProviderCreate', () => {
 
   it('leaves out a worktree and a branch for a computer whose provider has neither', () => {
     expect(remoteProviderCreate({ ...copilot, supports: [] }, { profileId: 'cp', model: null, mode: 'default', worktree: true, checkoutBranch: 'feature' })).toEqual({ profileId: 'cp', model: null, permissionMode: 'default', worktree: false });
+  });
+});
+
+describe('remoteProviderChips', () => {
+  const provider = { id: 'vibe' as const, name: 'Mistral Vibe', modes: [{ value: 'default' as const, label: 'Ask', description: '' }], supports: ['effort' as const] };
+  const lists = { models: [{ value: 'large', displayName: 'Large', description: '', supportsEffort: true, efforts: ['low' as const] }], hidden: [{ value: 'old', displayName: 'Old', description: '', supportsEffort: false }] };
+
+  it('offers the provider’s models, efforts and modes, not Claude Code’s', () => {
+    const chips = remoteProviderChips(provider, lists, { model: 'large', effort: null, permissionMode: 'default' }, ['low', 'high'], true);
+    expect(chips.model.choices.map((c) => c.value)).toEqual(['', 'large']);
+    expect(chips.effort?.levels).toEqual(['low']);
+    expect(chips.mode?.choices).toBe(provider.modes);
+  });
+
+  it('names a hidden model, and leaves the effort out for a computer that sends no levels', () => {
+    expect(remoteProviderChips(provider, lists, { model: 'old', effort: null, permissionMode: 'default' }, [], true).model.label).toBe('Old');
+    expect(remoteProviderChips(provider, lists, { model: 'large', effort: null, permissionMode: 'default' }, ['low'], false).effort).toBeNull();
   });
 });

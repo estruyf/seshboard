@@ -251,7 +251,7 @@ export function PromptStep({ root, from, worktree, chip, onBack, onChangeProject
           addProject: options.addAsProject && !isProject && inspection?.exists !== false,
           saveForLater: () => addToQueue(laterDraft(prompt)),
           autoEnabled: autoModel.enabled,
-          provider: runWith ? { model: provider.model || null, effort: provider.effort || null, permissionMode: provider.permissionMode } : null,
+          provider: provider.start,
         },
         {
           createSession: (params) => client.call('session.create', params),

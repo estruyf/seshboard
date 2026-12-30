@@ -7,7 +7,7 @@ import { useEngineConnection } from '../../engine/useEngine.ts';
 import { basename, shortAge, tildify } from '../../lib/format.ts';
 import { fuzzyMatch } from '../../lib/fuzzy.ts';
 import { findModelOption } from '../../lib/models.ts';
-import { MODE_DOT, MODE_LABEL, offeredModes } from '../../lib/modes.ts';
+import { MODE_CHOICES, MODE_DOT, MODE_LABEL } from '../../lib/modes.ts';
 import { useHomeFolder } from '../../state/homeStore.ts';
 import { useHosts } from '../../state/hostsStore.ts';
 import { useKeptSessions } from '../../state/keptSessions.ts';
@@ -65,7 +65,8 @@ import { back, changeProject, currentStep, initialState, modeAllowed, PREFIXES, 
 import { mainRequestFor } from './popoutCommands.ts';
 import { showInMain } from '../../state/popoutsStore.ts';
 import { PromptStep } from './PromptStep.tsx';
-import { useProviders } from '../../state/providersStore.ts';
+import { providerPicks } from './providerPicks.ts';
+import { useProviderReadiness, useProviders } from '../../state/providersStore.ts';
 import { usePaletteContext } from './usePaletteContext.ts';
 
 /** A row in the list. Rows of a step's own list carry a ⌘1 to ⌘9 number. */
@@ -191,6 +192,8 @@ export function CommandPalette() {
   const hosts = useHosts((s) => s.hosts);
   const models = useHosts((s) => s.models);
   const providers = useProviders((s) => s.providers);
+  const providerHost = ctx.session ? hosts.get(ctx.session.id) : undefined;
+  const providerReadiness = useProviderReadiness(providerHost?.provider ? (providerHost.profileId ?? null) : null);
   const projects = useProjects((s) => s.projects);
   const scope = usePreferences((s) => s.prefs.sessionScope);
   const projectOrder = usePreferences((s) => s.prefs.projectOrder);
@@ -323,11 +326,16 @@ export function CommandPalette() {
       return rows.length ? [{ id: list, label: PICK_PLACEHOLDER[list].replace(/^Pick (a |an )?/, ''), rows }] : [];
     }
     // The pick lists and project rows read these; the functions above are only called from here.
-  }, [state, step, ctx, sessionRows, othersFound, projectRoots, projectOrder, projects, models, hosts, focusLimit, queue, digest, unsent, memoryList, schedules, triggers, pipelines, browserTabs, favorites, bookmarks, pageProject, sessionSummaries, providers]);
+  }, [state, step, ctx, sessionRows, othersFound, projectRoots, projectOrder, projects, models, hosts, focusLimit, queue, digest, unsent, memoryList, schedules, triggers, pipelines, browserTabs, favorites, bookmarks, pageProject, sessionSummaries, providers, providerReadiness]);
 
   /** The choices of a pick step, the current one marked. */
   function pickOptions(list: PickList): Option[] {
     const host = ctx.session ? hosts.get(ctx.session.id) : undefined;
+    // Another provider's session has its own models, efforts and modes; the engine refuses the ones it doesn't have.
+    if (host?.provider && (list === 'model' || list === 'effort' || list === 'mode')) {
+      const picks = providerPicks(list, providers.find((p) => p.id === host.provider), providerReadiness?.models ?? [], host);
+      return list === 'mode' ? picks.map((o) => ({ ...o, dot: MODE_DOT[o.value as PermissionMode] ?? 'bg-faint' })) : picks;
+    }
     switch (list) {
       case 'model': {
         const current = findModelOption(models, host?.model)?.value;
@@ -340,12 +348,7 @@ export function CommandPalette() {
         ];
       case 'mode': {
         const current = host?.permissionMode ?? 'default';
-        // Another provider's session has its own modes; the engine refuses the ones it doesn't have.
-        const own = host?.provider ? (providers.find((p) => p.id === host.provider)?.modes ?? []) : null;
-        return offeredModes(own, current).map((m) => {
-          const mode = own?.find((o) => o.value === m);
-          return { value: m, title: mode?.label ?? MODE_LABEL[m], detail: mode?.description ?? MODE_DESCRIPTION[m], dot: MODE_DOT[m] ?? 'bg-faint', current: m === current };
-        });
+        return [...new Set([...MODE_CHOICES, current])].map((m) => ({ value: m, title: MODE_LABEL[m], detail: MODE_DESCRIPTION[m], dot: MODE_DOT[m] ?? 'bg-faint', current: m === current }));
       }
       case 'fork': {
         if (!digest || digest.sessionId !== ctx.session?.id) return [];
@@ -494,7 +497,7 @@ export function CommandPalette() {
         if (client && sessionId) run('change the effort', () => client.call('session.setEffort', { sessionId, effort: (value || null) as (typeof EFFORTS)[number] | null }));
         return;
       case 'mode':
-        if (client && sessionId) run('change the permission mode', () => client.call('session.setPermissionMode', { sessionId, mode: value as PermissionMode }));
+        if (client && sessionId) run('change the permission mode', () => client.call('session.setPermissionMode', { sessionId, mode: value as (typeof MODE_CHOICES)[number] }));
         return;
       case 'fork':
         if (client && sessionId) run('fork the session', () => client.call('session.forkAt', { sessionId, messageUuid: value }).then((r) => useSessions.getState().select(r.sessionId)));

@@ -52,7 +52,7 @@ import { FileSheet } from './FileSheet.tsx';
 import { useNow } from './SessionList.tsx';
 import { AnchoredMenu, MenuButton, type MenuItem } from './Menu.tsx';
 import { EffortChip, ModeChip, ModelChip, ModelModeChip, ProviderSessionChips, type ProviderChoices } from './OptionChips.tsx';
-import { providerEffortLevels, providerModelKnown, providerProfileOf } from '../lib/providerChips.ts';
+import { providerEffortLevels, providerModelKnown, providerProfileOf } from '@seshboard/protocol/remote-client';
 import { lastReply, turnPrompt } from '../lib/promptTitle.ts';
 import { continueListKey } from '../lib/listEdit.ts';
 import { offeredReply, replyLabel, takesReply } from '../lib/quickReply.ts';
