@@ -26,23 +26,27 @@ export const MessageMenuContext = createContext<OpenMessageMenu | null>(null);
  * the toolbar, the menu (only for a selection) and ⌥⌘N. `onOpenInBrowser` opens a web link in the session's browser (Open in Seshboard browser, with the browser on);
  * Open in default browser opens it in the system's (`onOpenOutside`, for a page another computer has to open here first).
  */
-export function useRememberLayer({ container, textOf, onRemember, onQuote, onSavePrompt, onStartSession, onOpenInBrowser, onOpenOutside }: { container: RefObject<HTMLElement | null>; textOf(key: string): string | null; onRemember?(text: string, from: 'user' | 'claude'): void; onQuote(text: string, /** The message a selection is in; not for a whole message. */ part?: HTMLElement): void; onSavePrompt?(text: string): void; onStartSession?(text: string): void; onOpenInBrowser?(url: string): void; /** Open in default browser; left out, `window.open`. */ onOpenOutside?(url: string): void }) {
-  const [menu, setMenu] = useState<{ at: ContextMenuPoint; text: string; element: HTMLElement; selection: boolean; clip: Clip | null; from: 'user' | 'claude'; link: string | null; entries: MenuEntry[] } | null>(null);
+export function useRememberLayer({ container, textOf, onRemember, onQuote, onSavePrompt, onStartSession, onOpenInBrowser, onOpenOutside }: { container: RefObject<HTMLElement | null>; textOf(key: string): string | null; onRemember?(text: string, from: 'user' | 'claude'): void; onQuote(text: string, /** The message a selection is in; not for a whole message. */ part: HTMLElement | undefined, /** The message it is from. */ from: HTMLElement): void; onSavePrompt?(text: string): void; onStartSession?(text: string): void; onOpenInBrowser?(url: string): void; /** Open in default browser; left out, `window.open`. */ onOpenOutside?(url: string): void }) {
+  const [menu, setMenu] = useState<{ at: ContextMenuPoint; /** Empty for a link outside a message's text: only the link's entries show. */ text: string; element: HTMLElement; selection: boolean; clip: Clip | null; from: 'user' | 'claude'; link: string | null; entries: MenuEntry[] } | null>(null);
   const { chip, toolbarRef, hide } = useSelectionChip(container);
   useNewSessionKey(container, onStartSession && ((text) => (hide(), onStartSession(text))));
 
-  /** Opens the menu for the message `target` is in; false when it is in none, or the message has no text. */
+  /**
+   * Opens the menu for the message `target` is in. A web link outside one (a card's, a session's shown in a thread) gets
+   * only the link's entries. False when there is neither.
+   */
   const open = (target: Element, pointer: { x: number; y: number } | null, entries: MenuEntry[] = []): boolean => {
-    const element = target.closest<HTMLElement>(SOURCE);
-    if (!element) return false;
-    const selected = selectionIn();
-    const text = selected?.element === element ? selected.text : textOf(element.dataset.messageKey ?? '');
-    if (!text) return false;
-    hide();
-    const href = target.closest('a[href]')?.getAttribute('href') ?? null;
+    const anchor = target.closest<HTMLElement>('a[href]');
+    const href = anchor?.getAttribute('href') ?? null;
     const link = href && /^(https?|mailto):/i.test(href) ? href : null;
+    const source = target.closest<HTMLElement>(SOURCE);
+    const selected = source && selectionIn();
+    const text = source ? (selected?.element === source ? selected.text : textOf(source.dataset.messageKey ?? '')) : null;
+    if (!text && !link) return false;
+    const element = text ? source! : anchor!;
+    hide();
     // From the keyboard there is no pointer: open it at the link (or the message).
-    setMenu({ at: contextMenuPoint(pointer, target.getBoundingClientRect(), window.innerHeight), text, element, selection: selected?.element === element, clip: selected?.element === element ? currentClip() : null, from: fromOf(element), link, entries });
+    setMenu({ at: contextMenuPoint(pointer, target.getBoundingClientRect(), window.innerHeight), text: text ?? '', element, selection: selected?.element === element, clip: selected?.element === element ? currentClip() : null, from: fromOf(element), link, entries });
     return true;
   };
 
@@ -75,7 +79,7 @@ export function useRememberLayer({ container, textOf, onRemember, onQuote, onSav
           onClose={hide}
           hook="data-remember-selection"
           actions={[
-            { label: 'Quote', icon: <TextQuote size={13} aria-hidden />, tooltip: 'Quote it in the message box', onSelect: () => (hide(), onQuote(chip.text, chip.element)), data: { 'data-quote-selection': true } },
+            { label: 'Quote', icon: <TextQuote size={13} aria-hidden />, tooltip: 'Quote it in the message box', onSelect: () => (hide(), onQuote(chip.text, chip.element, chip.element)), data: { 'data-quote-selection': true } },
             { label: 'Copy', icon: <Copy size={13} aria-hidden />, tooltip: 'Copy', copy: true, data: { 'data-copy-selection': true } },
             ...(onStartSession ? [{ label: 'New session', icon: <Plus size={13} aria-hidden />, tooltip: 'Open New session with this text', shortcut: 'session.new-from-selection' as const, onSelect: () => (hide(), onStartSession(chip.text)), data: { 'data-start-session-selection': true } }] : []),
             ...(onRemember ? [{ label: 'Remember this…', icon: <Brain size={13} aria-hidden />, tooltip: 'Save as a memory', separated: true, onSelect: () => (hide(), onRemember(chip.text, chip.from)), data: { 'data-remember-button': true } }] : []),
@@ -93,14 +97,15 @@ export function useRememberLayer({ container, textOf, onRemember, onQuote, onSav
             ...(link && web && onOpenInBrowser ? [{ label: 'Open in Seshboard browser', icon: <Globe size={13} aria-hidden />, onSelect: () => onOpenInBrowser(web), data: { 'data-open-link-browser-menu': true } }] : []),
             // The main process opens a web address from window.open in the system's browser.
             ...(link && /^https?:/i.test(link) ? [{ label: 'Open in default browser', icon: <ExternalLink size={13} aria-hidden />, onSelect: () => (onOpenOutside ? onOpenOutside(link) : void window.open(link, '_blank')), data: { 'data-open-link-external-menu': true } }] : []),
-            ...(link ? [{ label: 'Copy link', icon: <Link size={13} aria-hidden />, onSelect: () => void navigator.clipboard.writeText(link), data: { 'data-copy-link-menu': true } }, 'separator' as const] : []),
+            ...(link ? [{ label: 'Copy link', icon: <Link size={13} aria-hidden />, onSelect: () => void navigator.clipboard.writeText(link), data: { 'data-copy-link-menu': true } }] : []),
+            ...(link && menu.text ? ['separator' as const] : []),
             ...(menu.entries.length > 0 ? [...menu.entries, 'separator' as const] : []),
             ...(menu.selection ? [{ label: 'Copy', icon: <Copy size={13} aria-hidden />, onSelect: () => void copySelection(menu.text, menu.clip) }] : []),
-            { label: menu.selection ? 'Quote' : 'Quote message', icon: <TextQuote size={13} aria-hidden />, onSelect: () => onQuote(menu.text, menu.selection ? menu.element : undefined), data: { 'data-quote-menu': true } },
+            ...(menu.text ? [{ label: menu.selection ? 'Quote' : 'Quote message', icon: <TextQuote size={13} aria-hidden />, onSelect: () => onQuote(menu.text, menu.selection ? menu.element : undefined, menu.element), data: { 'data-quote-menu': true } }] : []),
             ...(onStartSession && menu.selection ? [{ label: 'New session', icon: <Plus size={13} aria-hidden />, hint: formatKeys(keysFor('session.new-from-selection')), onSelect: () => onStartSession(menu.text), data: { 'data-start-session-menu': true } }] : []),
             // A message you sent can become a saved prompt.
-            ...(onSavePrompt && menu.from === 'user' ? [{ label: 'Save as prompt…', icon: <BookmarkPlus size={13} aria-hidden />, onSelect: () => onSavePrompt(menu.text), data: { 'data-save-as-prompt-menu': true } }] : []),
-            ...(onRemember ? [{ label: menu.selection ? 'Remember this…' : 'Remember this message…', icon: <Brain size={13} aria-hidden />, onSelect: () => onRemember(menu.text, menu.from), data: { 'data-remember-menu': true } }] : []),
+            ...(onSavePrompt && menu.text && menu.from === 'user' ? [{ label: 'Save as prompt…', icon: <BookmarkPlus size={13} aria-hidden />, onSelect: () => onSavePrompt(menu.text), data: { 'data-save-as-prompt-menu': true } }] : []),
+            ...(onRemember && menu.text ? [{ label: menu.selection ? 'Remember this…' : 'Remember this message…', icon: <Brain size={13} aria-hidden />, onSelect: () => onRemember(menu.text, menu.from), data: { 'data-remember-menu': true } }] : []),
           ]}
         />
       )}

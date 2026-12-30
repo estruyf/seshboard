@@ -8,11 +8,19 @@ import { SimpleChatContext } from '../simple/SimpleChatContext.ts';
 import { Button } from '../ui/Button.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { RadioGroup } from '../ui/Radio.tsx';
+import { remoteDraftId, usePermissionDrafts, useRequestField } from '../../state/permissionDraftsStore.ts';
 import { ComputerApproval } from './ComputerApproval.tsx';
 import { DECLINED, promptKind, promptQuestions, promptSubject, promptTitle, questionDecision } from './computerPrompts.ts';
 import { RemoteText } from './RemoteText.tsx';
 
 type Respond = (decision: PermissionDecision) => Promise<boolean>;
+
+/** The feedback typed on its card, shared by every place it shows. */
+function useRemoteFeedback(prompt: RemotePrompt): [string, (text: string) => void] {
+  const id = remoteDraftId(prompt);
+  const feedback = usePermissionDrafts((s) => s.feedback.get(id) ?? '');
+  return [feedback, (text) => usePermissionDrafts.getState().setFeedback(id, text)];
+}
 
 /**
  * What a session on another computer waits on, in the local permission card's layout and with its keys (⌘↵ allows,
@@ -24,12 +32,14 @@ type Respond = (decision: PermissionDecision) => Promise<boolean>;
 export function ComputerPrompt({ prompt, respond, agent = 'Claude', computerName, loadText }: { prompt: RemotePrompt; /** The computer it runs on, for what can only be done there. */ computerName: string; /** One text of its approval card in full (`approvalTextOf`). */ loadText(block: number): Promise<string>; respond(decision: PermissionDecision): Promise<boolean>; /** Who asks, by its short name (Codex); Claude by default. */ agent?: string }) {
   const titleId = useId();
   const cardRef = useRef<HTMLElement>(null);
-  const [busy, setBusy] = useState(false);
+  // Shared by every card of the request: one in a companion's thread and one in its chat send one answer.
+  const id = remoteDraftId(prompt);
+  const busy = usePermissionDrafts((s) => s.answering.has(id));
   const send: Respond = async (decision) => {
-    setBusy(true);
+    if (!usePermissionDrafts.getState().begin(id, decision.behavior === 'deny')) return false;
     const ok = await respond(decision);
     // Taken: the card goes with the next list, and a second click meanwhile would only say it was answered.
-    if (!ok) setBusy(false);
+    if (!ok) usePermissionDrafts.getState().failed(id);
     return ok;
   };
   const kind = promptKind(prompt);
@@ -37,6 +47,7 @@ export function ComputerPrompt({ prompt, respond, agent = 'Claude', computerName
     <section
       ref={cardRef}
       aria-labelledby={titleId}
+      tabIndex={-1}
       className="rounded-xl border border-warn/55 bg-[color-mix(in_oklab,var(--color-warn)_5%,var(--color-card))] px-4 py-3 ring-4 ring-warn/10"
       data-permission-request
       data-permission-session={prompt.sessionId}
@@ -45,7 +56,7 @@ export function ComputerPrompt({ prompt, respond, agent = 'Claude', computerName
       {prompt.approval ? (
         <div className="grid gap-2.5">
           <Header prompt={prompt} titleId={titleId} agent={agent} icon={<ShieldQuestion size={15} />} wrap />
-          <ComputerApproval what={promptTitle(prompt, agent)} key={prompt.requestId} card={prompt.approval} alwaysLabel={prompt.alwaysLabel} computerName={computerName} loadText={loadText} cardRef={cardRef} busy={busy} respond={send} agent={agent} />
+          <ComputerApproval draftId={id} what={promptTitle(prompt, agent)} key={prompt.requestId} card={prompt.approval} alwaysLabel={prompt.alwaysLabel} computerName={computerName} loadText={loadText} cardRef={cardRef} busy={busy} respond={send} agent={agent} />
         </div>
       ) : prompt.elicitation ? (
         <Form key={prompt.requestId} card={prompt.elicitation} prompt={prompt} titleId={titleId} cardRef={cardRef} busy={busy} respond={send} agent={agent} />
@@ -101,7 +112,7 @@ const TRUNCATED = (
 
 function Tool({ prompt, titleId, cardRef, busy, respond, agent }: CardProps) {
   const simple = useContext(SimpleChatContext) !== null;
-  const [feedback, setFeedback] = useState('');
+  const [feedback, setFeedback] = useRemoteFeedback(prompt);
   const subject = promptSubject(prompt);
   const command = typeof (prompt.input as { command?: unknown } | null)?.command === 'string';
   const allow = () => void respond({ behavior: 'allow' });
@@ -136,7 +147,7 @@ function Tool({ prompt, titleId, cardRef, busy, respond, agent }: CardProps) {
 
 /** An MCP server's form, as the card on that computer (`ElicitationPermission`): its answer is checked again there. */
 function Form({ card, prompt, titleId, cardRef, busy, respond, agent }: CardProps & { card: ElicitationCard }) {
-  const [values, setValues] = useState<FormValues>(() => initialValues(card.fields));
+  const [values, setValues] = useRequestField<FormValues>(remoteDraftId(prompt), 'values', () => initialValues(card.fields));
   const [problem, setProblem] = useState<string | null>(null);
   const accept = () => {
     if (card.refused) return;
@@ -175,8 +186,8 @@ function Form({ card, prompt, titleId, cardRef, busy, respond, agent }: CardProp
 function Questions({ prompt, titleId, cardRef, busy, respond, agent }: CardProps) {
   const simple = useContext(SimpleChatContext) !== null;
   const questions = promptQuestions(prompt);
-  const [picks, setPicks] = useState<Record<string, string[]>>({});
-  const [step, setStep] = useState(0);
+  const [picks, setPicks] = useRequestField<Record<string, string[]>>(remoteDraftId(prompt), 'picks', () => ({}));
+  const [step, setStep] = useRequestField(remoteDraftId(prompt), 'step', () => 0);
   const last = Math.max(0, questions.length - 1);
   const current = questions[Math.min(step, last)];
   const complete = questions.length > 0 && questions.every((q) => (picks[q.question] ?? []).length > 0);
@@ -242,7 +253,7 @@ function Questions({ prompt, titleId, cardRef, busy, respond, agent }: CardProps
 }
 
 function Plan({ prompt, titleId, cardRef, busy, respond, agent }: CardProps) {
-  const [feedback, setFeedback] = useState('');
+  const [feedback, setFeedback] = useRemoteFeedback(prompt);
   const [error, setError] = useState<string | null>(null);
   const plan = typeof (prompt.input as { plan?: unknown } | null)?.plan === 'string' ? (prompt.input as { plan: string }).plan : '';
   const start = () => void respond({ behavior: 'allow' }).then((ok) => !ok && setError('It wasn’t answered. Try again.'));

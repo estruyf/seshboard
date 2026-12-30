@@ -29,8 +29,8 @@ export interface SessionViewState {
   terminalMaximized: boolean;
   /** The terminal tab selected in the terminal panel. */
   terminalTab: string | null;
-  /** The web preview, while its tab is open: the page (loaded again in the new window) and the phone width. */
-  web: { url: string | null; phone: boolean } | null;
+  /** The web preview, while its tab is open: the page (loaded again in the new window), the phone width and the browser profile (null: Default). */
+  web: { url: string | null; phone: boolean; profileId: string | null } | null;
 }
 
 /** A panel with something picked in it (Agents, Commands). */
@@ -76,7 +76,7 @@ export function collectView(sessionId: string, slices: ViewSlices): SessionViewS
     terminal: open,
     terminalMaximized: open && slices.terminalMaximized.has(sessionId),
     terminalTab: slices.terminalTab.get(sessionId) ?? null,
-    web: web ? { url: web.url, phone: web.phone } : null,
+    web: web ? { url: web.url, phone: web.phone, profileId: web.profileId } : null,
   };
 }
 
@@ -126,8 +126,8 @@ export function applyView(sessionId: string, view: SessionViewState, slices: Vie
     terminalOpen,
     terminalMaximized: withMember(slices.terminalMaximized, sessionId, view.terminal && view.terminalMaximized),
     terminalTab: view.terminalTab === null ? slices.terminalTab : withEntry(slices.terminalTab, sessionId, view.terminalTab, (a, b) => a === b),
-    // A new page (`seq`) only when the address changed: the same one stays as it is.
-    web: withEntry(slices.web, sessionId, view.web && { ...view.web, seq: (slices.web.get(sessionId)?.seq ?? 0) + 1 }, (a, b) => a.url === b.url && a.phone === b.phone),
+    // A new page (`seq`) only when the address or its browser profile (another login) changed: the same one stays as it is.
+    web: withEntry(slices.web, sessionId, view.web && { ...view.web, seq: (slices.web.get(sessionId)?.seq ?? 0) + 1 }, (a, b) => a.url === b.url && a.phone === b.phone && a.profileId === b.profileId),
   };
 }
 
@@ -153,8 +153,8 @@ export function parseView(value: unknown): SessionViewState | null {
         : null;
   if (!askThread) return null;
   // Missing in a view from a window without the web preview: none.
-  const w = v.web as { url?: unknown; phone?: unknown } | null | undefined;
-  const web = w && typeof w === 'object' && isFlag(w.phone) && (w.url === null || (typeof w.url === 'string' && w.url.length < 2000)) ? { url: w.url as string | null, phone: w.phone } : null;
+  const w = v.web as { url?: unknown; phone?: unknown; profileId?: unknown } | null | undefined;
+  const web = w && typeof w === 'object' && isFlag(w.phone) && (w.url === null || (typeof w.url === 'string' && w.url.length < 2000)) && isText(w.profileId) ? { url: w.url as string | null, phone: w.phone, profileId: w.profileId } : null;
   return {
     changes: v.changes,
     ask: v.ask,
