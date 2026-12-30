@@ -747,6 +747,21 @@ describe('state labels and assigning', () => {
     expect(w.fake.issue(5).labels).toEqual(['seshboard: failed']);
   });
 
+  it('moves to failed when its session is stopped before the start is done', async () => {
+    const w = world();
+    w.save(labelled);
+    await w.watcher.check();
+    w.fake.write((s) => s.issues!.push(issue(5)));
+    // Stop during the worktree's setup: the turn ends before the event knows its session.
+    w.hooks.start = async (id) => {
+      w.sessions.set(id, null);
+      w.watcher.turnEnded(id, { ok: true, stopped: true });
+    };
+    await w.tick();
+    await w.tick(MINUTE);
+    expect(w.fake.issue(5).labels).toEqual(['seshboard: failed']);
+  });
+
   it("doesn't put back a label changed by hand", async () => {
     const w = world();
     w.save(labelled);

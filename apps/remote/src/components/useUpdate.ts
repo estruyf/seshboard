@@ -17,8 +17,8 @@ function keptSnooze(): Snooze | null {
 
 /**
  * Whether the site serves a newer remote app (`lib/update.ts`): asked when the app opens, each time it comes back to
- * the front and every 30 minutes while it stays there, past every cache (`no-store`: GitHub Pages keeps pages for 10
- * minutes). `later` hides the Reload bar for an hour; the state is `snoozed` meanwhile, and pull to refresh still updates.
+ * the front and every 30 minutes while it stays there, past every cache (`no-store`,
+ * whatever the host lets a browser keep). `later` hides the Reload bar for an hour; the state is `snoozed` meanwhile, and pull to refresh still updates.
  */
 export function useUpdate(): { state: 'none' | 'ready' | 'snoozed'; later: () => void } {
   const [latest, setLatest] = useState<string | null>(null);

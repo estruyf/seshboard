@@ -7,6 +7,40 @@ editUrl: false
 hero:
   title: See which agent needs you.
   tagline: Running several coding agents means checking several terminals. Seshboard puts all their sessions in one window, so you answer the one that waits, review the one that is done, and let the rest work. On Mac, Windows and Linux.
+head:
+  # Without these the title is "Seshboard | Seshboard".
+  - tag: title
+    content: 'Seshboard: run Claude Code, Codex and Copilot sessions in one app'
+  - tag: meta
+    attrs:
+      property: og:title
+      content: 'Seshboard: run Claude Code, Codex and Copilot sessions in one app'
+  # What the app is, for search engines. Only what is true: no ratings.
+  - tag: script
+    attrs:
+      type: application/ld+json
+    content: |
+      {
+        "@context": "https://schema.org",
+        "@type": "SoftwareApplication",
+        "name": "Seshboard",
+        "url": "https://seshboard.app/",
+        "image": "https://seshboard.app/og.png",
+        "description": "A desktop app that runs your Claude Code, GitHub Copilot, Codex, Antigravity and Mistral Vibe sessions in one window.",
+        "applicationCategory": "DeveloperApplication",
+        "operatingSystem": "macOS, Windows, Linux",
+        "downloadUrl": "https://github.com/estruyf/seshboard/releases/latest",
+        "license": "https://github.com/estruyf/seshboard/blob/main/LICENSE",
+        "offers": {
+          "@type": "Offer",
+          "price": "0",
+          "priceCurrency": "USD"
+        },
+        "author": {
+          "@type": "Person",
+          "name": "Elio Struyf"
+        }
+      }
 ---
 
 import CopyCommand from '../../components/CopyCommand.astro';

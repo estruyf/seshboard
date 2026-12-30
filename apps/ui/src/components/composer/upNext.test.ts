@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { ImageAttachment } from '@seshboard/protocol/client';
+import { padTag, tagIndex } from './tags.ts';
 import { attachmentLabel, firstLine, focusAfterRemoval, holdNote, lastQueued, mergeIntoBox, upNextTitle } from './upNext.ts';
 
 const image = (name: string): ImageAttachment => ({ type: 'image', mediaType: 'image/png', data: 'AAAA', name });
@@ -52,6 +53,12 @@ describe('holdNote', () => {
 describe('mergeIntoBox', () => {
   it('fills an empty box', () => {
     expect(mergeIntoBox({ text: '  ', attachments: [] }, { text: 'Run the tests', attachments: [image('a.png')] })).toEqual({ text: 'Run the tests', attachments: [image('a.png')] });
+  });
+  it('keeps a tag at the end of what is typed a tag, so its pasted text stays', () => {
+    const tag = padTag('@Pasted text');
+    const merged = mergeIntoBox({ text: `fix ${tag} \n`, attachments: [] }, { text: 'Run the tests', attachments: [] });
+    expect(merged.text).toBe(`fix ${tag}\n\nRun the tests`);
+    expect(tagIndex(merged.text, tag)).toBe(4);
   });
   it('keeps what is typed and puts the taken message under it', () => {
     const merged = mergeIntoBox({ text: 'Also this\n', attachments: [image('a.png')] }, { text: 'Run the tests', attachments: [image('b.png')] });

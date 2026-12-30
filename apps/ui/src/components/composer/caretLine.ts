@@ -45,7 +45,7 @@ const MIRRORED = [
 
 /**
  * Measures rows in a textarea with a hidden copy of it: the same font, padding and width, the text
- * up to the offset, then a marker holding the rest (so it wraps where the textarea does). The
+ * up to the offset, then a marker holding the rest of the line (so it wraps where the textarea does). The
  * marker's top is the row the offset sits on.
  */
 export function textareaRows(el: HTMLTextAreaElement): RowOf {
@@ -69,7 +69,9 @@ export function textareaRows(el: HTMLTextAreaElement): RowOf {
     });
     mirror.textContent = el.value.slice(0, offset);
     const marker = doc.createElement('span');
-    marker.textContent = el.value.slice(offset) || '.';
+    // Only the rest of the line: what is under it doesn't move the row, and costs a layout.
+    const lineEnd = el.value.indexOf('\n', offset);
+    marker.textContent = el.value.slice(offset, lineEnd < 0 ? undefined : lineEnd + 1) || '.';
     mirror.appendChild(marker);
     doc.body.appendChild(mirror);
     const top = marker.offsetTop;
@@ -91,9 +93,11 @@ export function scrollToRow(scrollTop: number, clientHeight: number, top: number
  */
 export function revealCaret(el: HTMLTextAreaElement) {
   if (el.scrollHeight <= el.clientHeight) return;
-  const top = textareaRows(el)(el.selectionDirection === 'backward' ? el.selectionStart : el.selectionEnd);
-  if (top === null) return;
   const style = getComputedStyle(el);
   const height = parseFloat(style.lineHeight) || parseFloat(style.fontSize) * 1.2;
+  const caret = el.selectionDirection === 'backward' ? el.selectionStart : el.selectionEnd;
+  // At the end it is the last row. Measuring lays out a copy of the text, on every key: thousands of lines make that slow.
+  const top = caret === el.value.length ? el.scrollHeight - height : textareaRows(el)(caret);
+  if (top === null) return;
   el.scrollTop = scrollToRow(el.scrollTop, el.clientHeight, top, height);
 }

@@ -14,6 +14,7 @@ import { useCatchUpFirst } from '../lib/catchUpChoice.ts';
 import { loadDraft, saveDraft, type DraftKey } from '../lib/drafts.ts';
 import { transcriptItems, type TranscriptItem } from '../lib/steps.ts';
 import { applyStream, NOT_STREAMING, resultsByCall, type Streaming } from '../lib/transcript.ts';
+import { takeAskWords } from './askDrafts.ts';
 import type { Client } from './Connected.tsx';
 import { MidTurnRepliesContext, MidTurnReplyNote } from './MidTurnReplyNote.tsx';
 import { PhoneVisualContext, VisualResizedContext, type PhoneVisualHost } from './PhoneVisual.tsx';
@@ -86,7 +87,7 @@ const RELAY_CALL = { timeoutMs: 45_000 };
 const START_JUMPS = new Map<string, string>();
 
 /** What goes in the message box: Ask Claude to fix… replaces what is there, Quote in message adds to it. */
-type Fill = { text: string; id: number; quote?: boolean; /** After what is in the box, not in its place (a visual's button). */ append?: boolean; /** The thread whose box it is for; null: the chat's. */ thread?: string | null };
+type Fill = { text: string; id: number; quote?: boolean; /** After what is in the box, not in its place (a visual's button). */ append?: boolean; /** Without the focus: it came by itself. */ quiet?: boolean; /** The thread whose box it is for; null: the chat's. */ thread?: string | null };
 
 /** The connection dropped while it was asked: the banner says so, not an error line. */
 const lostConnection = (error: unknown) => (error as { code?: string }).code === 'DISCONNECTED';
@@ -412,6 +413,15 @@ export function SessionView({
   openThread.current = root;
   // What was put in one box isn't for the next.
   useEffect(() => setFillState(null), [root]);
+  // A prompt that went without what you typed on its card (answered on the computer, or allowed): it is in the box again.
+  const cards = useRef<ReadonlySet<string>>(new Set());
+  const promptIds = prompts.map((p) => p.requestId).join(' ');
+  useEffect(() => {
+    const open = new Set(promptIds.split(' ').filter(Boolean));
+    const words = [...cards.current].filter((id) => !open.has(id)).map(takeAskWords).filter(Boolean);
+    cards.current = open;
+    if (words.length) setFill({ text: words.join('\n'), id: Date.now(), append: true, quiet: true });
+  }, [promptIds, setFill]);
   const answerQuestion = chat && ownCompanion?.questions ? (questionId: string, choice: { choice: string } | null) => chat.question(questionId, choice ? 'answer' : 'not-now', choice ?? {}) : null;
   // In a job's own chat: where its box sends (the session, or its companion), remembered per companion on this phone.
   const targetKey = starter ? `seshboard.companionThreadTarget.${starter.key}` : null;
@@ -737,10 +747,15 @@ export function SessionView({
       <ProviderSessionChips options={options} provider={providerChoices} session={session} placement="above" disabled={!client} onModel={setModel} onEffort={setEffort} onMode={setMode} />
     ) : null,
   };
+  /** The thread a prompt belongs to, for the card in the chat. */
+  const promptThread = (prompt: RemotePrompt) => {
+    const at = chat?.ownPlaces.get(prompt.requestId);
+    return at === undefined ? null : { name: chat!.lineOf(at) || 'Thread', open: () => chat!.openThread(at) };
+  };
   /** A thread's box: to the companion, as a reply in the thread, or to one of its sessions. */
   const threadBox = ({ session: to, prompt, sent }: ThreadTarget) => {
     if (session?.readOnly || !chat || root === null) return null;
-    const asks = to === null && chat.chat.live === root ? open : undefined;
+    const asks = to === null && chat.ownPlaces.size ? prompts.find((p) => chat.ownPlaces.get(p.requestId) === root) : undefined;
     return (
       <Composer
         key={root}
@@ -921,7 +936,7 @@ export function SessionView({
           {/* A reply in a thread waits there. */}
           {upNext(detail ? queue.filter((item) => !inThread(item)) : queue)}
           {tasks.length > 0 && !simple && <BackgroundTasks tasks={tasks} onStop={client ? stopTask : null} />}
-          <DockedPrompt prompts={prompts} client={client} sessionTitle={session?.title} onGone={onRefresh} hints={wide} typing={typing && !fine} agent={simple && ownCompanion ? ownCompanion.name : agentName(session?.provider)} computer={computerName} plain={simpleChat?.places} />
+          <DockedPrompt prompts={prompts} client={client} sessionTitle={session?.title} onGone={onRefresh} hints={wide} typing={typing && !fine} agent={simple && ownCompanion ? ownCompanion.name : agentName(session?.provider)} computer={computerName} plain={simpleChat?.places} {...(chat && !simple ? { about: promptThread } : {})} />
           {client &&
             waitingLines(sessionId, session?.status === 'needs-you', prompts.length, sessions.waiting, computerName).map((line, i) => (
               <p key={i} role="status" className="px-3 pt-2 sm:px-6" data-remote-waiting-there>
@@ -987,7 +1002,7 @@ export function SessionView({
             tail={chat.chat.live === root ? tail : null}
             foot={
               <>
-                {chat.chat.live === root && <DockedPrompt prompts={prompts} client={client} sessionTitle={session?.title} onGone={onRefresh} hints={wide} typing={typing && !fine} agent={chat.companion.name} computer={computerName} plain={simpleChat?.places} />}
+                <DockedPrompt prompts={prompts.filter((p) => chat.ownPlaces.get(p.requestId) === root)} client={client} sessionTitle={session?.title} onGone={onRefresh} hints={wide} typing={typing && !fine} agent={chat.companion.name} computer={computerName} plain={simpleChat?.places} />
                 {upNext(queue.filter((item) => inThread(item, root)))}
               </>
             }
@@ -1558,6 +1573,7 @@ function Composer({
     if (!fill) return;
     const next = fill.quote ? withQuote(box.current?.value ?? '', fill.text) : fill.append ? withText(box.current?.value ?? '', fill.text) : fill.text;
     setText(next);
+    if (fill.quiet) return;
     const el = box.current;
     el?.focus();
     // After React has put the text in: the caret at its end, ready to say what to fix.

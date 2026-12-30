@@ -585,10 +585,10 @@ function LocalNewSession() {
       const key = newDraftKey(root);
       const drafts = useDrafts.getState();
       drafts.removeContext(key, (drafts.drafts[key]?.context ?? []).map((chip) => chip.id));
-      drafts.addContext(key, [chipItem(item)]);
       const prompt = request.link?.prompt ?? startPrompt(type, item.number, item.title);
       setRestored(null);
-      setPreset({ text: prompt, seq: ++presets.current });
+      // With the prompt, not added before it: a pill of the same issue in the box would take it along as it goes.
+      setPreset({ text: prompt, context: [chipItem(item)], seq: ++presets.current });
       setDraftPrompt(prompt);
       setFromGithub((current) => (current?.request === request ? { ...current, issue: type === 'issue' ? item : null, pr: type === 'pr' ? (item as GithubPrDetail) : null, loading: false } : current));
     })();

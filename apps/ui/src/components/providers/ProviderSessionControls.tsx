@@ -32,14 +32,14 @@ export function ProviderSessionControls({ provider, profileId, sessionId, host, 
       model={{
         value,
         label: value ? (models.find((m) => m.value === value)?.displayName ?? value) : 'Default model',
-        onChange: (model) => void client?.call('session.setModel', { sessionId, model: model || null }),
+        onChange: (model) => void client?.call('session.setModel', { sessionId, model: model || null }).catch((error: Error) => toast(`Couldn't change the model: ${error.message}`)),
         choices: [{ value: '', label: 'Default model', description: `What ${PROVIDER_NAMES[provider]} picks` }, ...menuChoices(models, value).map((m) => ({ value: m.value, label: m.displayName }))],
       }}
       effort={
         current?.supportsEffort && supports.includes('effort')
           ? {
               value: host.effort ?? '',
-              onChange: (effort) => void client?.call('session.setEffort', { sessionId, effort: effort || null }),
+              onChange: (effort) => void client?.call('session.setEffort', { sessionId, effort: effort || null }).catch((error: Error) => toast(`Couldn't change the effort: ${error.message}`)),
               ...(current.efforts ? { levels: current.efforts } : {}),
               defaultDescription: 'The model’s own level',
             }
