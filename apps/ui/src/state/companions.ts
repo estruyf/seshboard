@@ -145,6 +145,16 @@ export function companionAddressIn(text: string, companions: readonly LocalPickS
 }
 
 /**
+ * The mention a message opens with (`@Nova@my-mac …`) when it names a companion you have but no computer it is on, or
+ * not one alone: a draft from before that computer got another name, or another one the same. Null for any other
+ * message. For one `companionAddressIn` finds nobody for: this session's own agent must not get it instead.
+ */
+export function lostMention(text: string, companions: readonly Pick<LocalPickSource, 'name'>[], remote: readonly Pick<RemotePickSource, 'name'>[]): string | null {
+  const match = /^(@([^\s,:@]+)@[^\s,:]+)[\s,:]+[^\s,:]/.exec(text.trimStart());
+  return match && [...companions, ...remote].some((c) => c.name.toLowerCase() === match[2]!.toLowerCase()) ? match[1]! : null;
+}
+
+/**
  * A companion's face now (#424), from what is known already: its own session's row (needs you, running, failed,
  * finished and unread), the sessions it started, whether its session is starting, and its background look (running, or
  * its last one failed). One state by `avatarState`'s priority. Done clears as its session's unread does, when you open it.

@@ -1536,8 +1536,15 @@ export class Companions {
     if (!checked) throw new Error('That is no setting for how it works.');
     const agent = this.agent(companion.profileId);
     if (checked.mode !== 'on-demand' && !agent.look) throw new Error(noLookLine(agent.name));
-    this.deps.store.setWork(id, withEventSince(companion.work, checked, this.deps.store.clock()));
+    this.deps.store.setWork(id, withEventSince(companion.work, this.releaseById(checked), this.deps.store.clock()));
     this.deps.changed();
+  }
+
+  /** The same work, with the id of the computer a beta goes to where it was saved by a name one paired computer has. */
+  private releaseById(work: CompanionWork): CompanionWork {
+    const beta = work.events['beta-commits'];
+    const id = beta.computer ? this.deps.elsewhere?.computerId(beta.computer) : null;
+    return id && id !== beta.computer ? { ...work, events: { ...work.events, 'beta-commits': { ...beta, computer: id } } } : work;
   }
 
   /** A kept skip of its brief, or null. */
@@ -1602,6 +1609,11 @@ export class Companions {
     if (this.deps.store.wakeLater(now)) this.deps.changed();
     for (const companion of this.deps.store.list()) {
       try {
+        const work = this.releaseById(companion.work);
+        if (work !== companion.work) {
+          this.deps.store.setWork(companion.id, work);
+          this.deps.changed();
+        }
         this.tickDuties(companion, now);
         const step = briefStep(companion.work, { last: companion.lastLookAt, since: companion.lookSince ?? companion.createdAt, skip: this.skipOf(companion), held: this.workHoldOf(companion, 'brief', now), running: this.looking.has(companion.id) }, now);
         if (step.kind === 'run') void this.lookNow(companion.id);
@@ -2425,7 +2437,8 @@ export class Companions {
     const missing = wakeRuleNeeds(fire.event, act, this.deps.store.rulesOf(companion.id));
     this.deps.store.fire(companion.id, fire.key);
     const label = WAKE_EVENT_TEXT[fire.event].before;
-    // Never on another computer that has the name now: the one you picked, or none.
+    // By its id, so never on another computer that took its name. A name from before ids were saved becomes one at the
+    // first `tick` it fits one computer: whether that one took the name over before then can't be told.
     const computerId = setting.computer ? (this.deps.elsewhere?.computerId(setting.computer) ?? null) : null;
     const lost = !!setting.computer && !computerId;
     if (act === 'do' && !missing.length && !lost && this.deps.runWork && companion.sessionId) {

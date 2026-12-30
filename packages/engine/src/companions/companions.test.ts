@@ -2000,6 +2000,28 @@ describe('Companions: Wakes on', () => {
     }
   });
 
+  it('keeps the computer to release on by its id once a name fits one, so another that takes the name gets nothing', async () => {
+    const prompts: string[] = [];
+    const { companions, paired, store } = setup({ wakeSignals: { ...signals(0), betaCount: async () => ({ tag: 'v1', commits: 9 }) }, runWork: async (_c, _s, prompt) => (prompts.push(prompt), { tokens: 10, error: null }) });
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    companions.setRule(id, null, 'start_session', 'allow');
+    const w = work('proactive', 'do');
+    const saved = () => companions.infos()[0]!.work.events['beta-commits'].computer;
+    // As a version from before ids left it, and not paired yet.
+    store.setWork(id, { ...w, events: { ...w.events, 'follow-up': { ...w.events['follow-up'], on: false }, 'beta-commits': { on: true, threshold: 5, act: 'do', computer: 'mystic' } } });
+    companions.tick(Date.now());
+    expect(saved()).toBe('mystic');
+    paired.push({ id: 'id-1', name: 'Mystic' });
+    companions.tick(Date.now());
+    expect(saved()).toBe('id-1');
+    paired.splice(0, 1, { id: 'id-2', name: 'mystic' });
+    companions.tick(Date.now());
+    await companions.checkEvents(Date.now(), 0);
+    // The brief ran; nothing was released.
+    expect(prompts.filter((p) => p.includes('release a beta'))).toEqual([]);
+    expect(companions.cards(id).map((c) => c.line).join()).toContain('It did not act: the computer to release on');
+  });
+
   it('acts under Proactive with its rule on Allow, with only the tools it needs, and reports a did-on-its-own card', async () => {
     const ran: string[][] = [];
     const { companions, store } = setup({

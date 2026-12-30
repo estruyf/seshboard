@@ -30,7 +30,7 @@ import { usePaletteBus, useSessionRequests, type SessionDigest } from '../../sta
 import { useMinimal, usePreferences } from '../../state/preferencesStore.ts';
 import { useProjects } from '../../state/projectsStore.ts';
 import { realBranch, useSessions } from '../../state/sessionsStore.ts';
-import { companionAddressIn, companionOfFolder } from '../../state/companions.ts';
+import { companionAddressIn, companionOfFolder, lostMention } from '../../state/companions.ts';
 import { useCompanions } from '../../state/companionsStore.ts';
 import { optimisticAsk, useCompanionAsks, useSessionCompanionAsks } from '../../state/companionAsksStore.ts';
 import { remoteCompanionEntries } from '../../state/remoteCompanions.ts';
@@ -1896,7 +1896,14 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     if (!client) throw new Error('Not connected to the engine');
     // `@Nova …`: the message goes to that companion, with this session linked, not to this session's agent (#424).
     const { status: computerStatus, lists: computerLists } = useComputers.getState();
-    const addressed = fork ? null : companionAddressIn(typed, useCompanions.getState().companions, sessionId, remoteCompanionEntries(computerStatus?.computers ?? [], computerLists));
+    const { companions } = useCompanions.getState();
+    const companionsThere = remoteCompanionEntries(computerStatus?.computers ?? [], computerLists);
+    const addressed = fork ? null : companionAddressIn(typed, companions, sessionId, companionsThere);
+    const lost = fork || addressed ? null : lostMention(typed, companions, companionsThere);
+    if (lost) {
+      setActionError(`${lost} isn't one companion now: its computer has another name, or shares it with another one. Pick it again from the @ list.`);
+      return false;
+    }
     // `@Innie@involv-elio …`: to a companion on another computer, in its chat there, with this session's brief.
     if (addressed?.companion.computer) {
       const { companion } = addressed;

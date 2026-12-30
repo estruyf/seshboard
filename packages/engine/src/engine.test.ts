@@ -3234,6 +3234,17 @@ describe('two paired computers with the same name', () => {
     expect(JSON.stringify(card)).toContain(`${b!.name} (${b!.id})`);
     await mine.client.call('session.respond', { requestId: card!.requestId, decision: { behavior: 'deny', message: 'No' } });
     expect((await started).text).toContain(b!.id);
+
+    // Release on, saved by a name: the id of the one that has it, and as it was while two do.
+    const nova = await mine.client.call('companions.create', { draft: { name: 'Nova', projects: null, profileId: null, model: null, effort: null, instructions: '' } });
+    const releaseOn = async (computer: string) => {
+      const { work } = (await mine.client.call('companions.list', {})).companions[0]!;
+      await mine.client.call('companions.setWork', { id: nova.id, work: { ...work, events: { ...work.events, 'beta-commits': { ...work.events['beta-commits'], computer } } } });
+      return (await mine.client.call('companions.list', {})).companions[0]!.work.events['beta-commits'].computer;
+    };
+    expect(await releaseOn(a!.name)).toBe(a!.name);
+    await mine.client.call('computers.update', { id: b!.id, name: 'Studio' });
+    expect(await releaseOn('studio')).toBe(b!.id);
   }, 120_000);
 });
 

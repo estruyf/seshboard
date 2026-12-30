@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { companionProjectsLine, companionNameError, startedBy, suggestCompanionName } from '@seshboard/protocol/client';
 import { remoteCompanionEntries } from './remoteCompanions.ts';
 import type { RowStatus } from './sidebarRows.ts';
-import { companionAddressIn, companionAvatarState, companionQuestions, peekOf, lookDraft, sameBodyHint, showsBody, companionEntries, companionOfFolder, companionOptions, companionRowState, companionsFoldSummary, isCompanionSession } from './companions.ts';
+import { companionAddressIn, lostMention, companionAvatarState, companionQuestions, peekOf, lookDraft, sameBodyHint, showsBody, companionEntries, companionOfFolder, companionOptions, companionRowState, companionsFoldSummary, isCompanionSession } from './companions.ts';
 
 const started = (...statuses: RowStatus[]) => statuses.map((status, i) => ({ sessionId: `w${i}`, title: `Task ${i}`, status }));
 
@@ -74,6 +74,14 @@ describe('companions in the UI', () => {
       const one = remoteCompanionEntries(all, lists('id-b', 'id-c'));
       expect(companionAddressIn('@Nova@my-mac go', [], 's-1', one)).toBeNull();
       expect(companionAddressIn('@Nova@My-Mac-(id-b) go', [], 's-1', one)?.companion.key).toBe('id-b:nova');
+    });
+
+    it('knows a mention that leads to no one companion any more, so its words go to nobody', () => {
+      // Two computers are called my mac now, and a third got a new name.
+      expect(lostMention('@Nova@my-mac fix the build', [], [{ name: 'Nova' }])).toBe('@Nova@my-mac');
+      expect(lostMention('  @nova@old-name, fix it', local, [])).toBe('@nova@old-name');
+      // Nothing to send, a companion here, or no companion's name.
+      for (const text of ['@Nova@my-mac', '@Nova@my-mac ', '@Nova fix it', 'ask @Nova@my-mac to fix it', '@scope@1.2 is broken']) expect(lostMention(text, local, [otherNova]), text).toBeNull();
     });
 
     it('lists them after this computer’s, each with its computer and its own mention', () => {
