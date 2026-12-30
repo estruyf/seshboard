@@ -414,9 +414,9 @@ export class TriggerWatcher {
 
   /** How a triggered session's turn ended: an error or a stop moves its issue to failed. */
   turnEnded(sessionId: string, outcome: { ok: boolean; stopped?: boolean }): void {
-    if (!this.deps.store.eventOfSession(sessionId)) return;
+    // Kept for any session: one stopped while it is still being set up ends before its event knows the session.
     this.outcomes.set(sessionId, outcome.stopped ? 'stopped' : outcome.ok ? 'clean' : 'error');
-    this.nudge();
+    if (this.deps.store.eventOfSession(sessionId)) this.nudge();
   }
 
   /**

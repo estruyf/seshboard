@@ -1,8 +1,12 @@
 import type { SelectionOrigin } from '@seshboard/protocol/bridge';
+import { MAX_CONTEXT_ITEMS } from '@seshboard/protocol/client';
 import { create } from 'zustand';
+import { chipsForText, sameItem } from '../components/composer/contextItems.ts';
 import { selectionStart, type SelectionFacts, type SelectionStart } from '../components/newSession/fromSelection.ts';
 import { isQuestionsFolder } from '../lib/questions.ts';
 import { companionOfFolder } from './companions.ts';
+import { newDraftKey } from './drafts.ts';
+import { useDrafts } from './draftsStore.ts';
 import { popoutSession, showInMain } from './popoutsStore.ts';
 import { useProjects } from './projectsStore.ts';
 import { useSessions } from './sessionsStore.ts';
@@ -51,12 +55,19 @@ export function selectionFacts(sessionId: string, known: Partial<SelectionFacts>
 
 /**
  * Opens New session with `text`, selected where `origin` says. In a pop-out (which has no New session), the main window
- * does it. A selection too long for the box goes in as Pasted text, and a toast says so.
+ * does it. A selection too long for the box goes in as Pasted text, and a toast says so. A box with no room for its
+ * items keeps what it has, and a toast says why: the tag would go out without its text.
  */
 export function startFromSelection(text: string, origin: SelectionOrigin, known?: Partial<SelectionFacts>): void {
   if (popoutSession && showInMain({ kind: 'new-session-from', text, origin })) return;
   const start = selectionStart(text, origin, selectionFacts(origin.sessionId, known));
   if (!start) return;
+  const draft = useDrafts.getState().drafts[newDraftKey(start.root)];
+  const chips = chipsForText(draft?.context ?? [], draft?.text ?? '', start.prompt, start.context, start.root);
+  if (!start.context.every((item) => chips.some((chip) => sameItem(chip, item)))) {
+    toast(`New session’s message box holds up to ${MAX_CONTEXT_ITEMS} items. Remove one, then try again.`, { tone: 'error' });
+    return;
+  }
   const seq = useStartUnder.getState().seq + 1;
   useStartUnder.setState({ seq, request: { ...start, seq } });
   // The project as its defaults say (a worktree only when they do), as the + on a session's row starts.

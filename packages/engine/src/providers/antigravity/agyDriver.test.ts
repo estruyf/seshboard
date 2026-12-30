@@ -433,6 +433,41 @@ describe('agyDriver', () => {
     expect(prompts).toHaveLength(1);
   });
 
+  it('runs nothing in another mode than yours when Antigravity refuses it: at a start, after a crash and for a change', async () => {
+    let refuses = '';
+    const { fake, driver, prompts } = fakeAgy({
+      'session/resume': {},
+      'session/set_mode': (params: Record<string, unknown>) => {
+        if (params.modeId === refuses) throw new Error('no such mode');
+        return {};
+      },
+    });
+    refuses = 'accept-edits';
+    await expect(driver.start({ cwd: '/w', model: null, permissionMode: 'acceptEdits' }, recorder().events)).rejects.toThrow('no such mode');
+    expect(fake.requests.at(-1)!.method).toBe('session/close');
+    expect(fake.holds()).toBe(0);
+
+    const session = await driver.start({ cwd: '/w', model: null, permissionMode: 'plan' }, recorder().events);
+    // Refused while it runs: it stays in Plan mode, also after a crash.
+    await expect(session.setMode('acceptEdits')).rejects.toThrow('no such mode');
+    fake.exit();
+    await session.send('One', []);
+    const modes = () => fake.requests.filter((r) => r.method === 'session/set_mode').map((r) => r.params.modeId);
+    expect(modes().at(-1)).toBe('plan');
+    expect(prompts).toHaveLength(1);
+
+    fake.exit();
+    refuses = 'plan';
+    await expect(session.send('Two', [])).rejects.toThrow('no such mode');
+    // The next one asks for it again, and is not sent in Antigravity's own mode.
+    await expect(session.send('Two', [])).rejects.toThrow('no such mode');
+    expect(prompts).toHaveLength(1);
+    refuses = '';
+    await session.send('Two', []);
+    expect(prompts).toHaveLength(2);
+    await session.close();
+  });
+
   it('sends nothing when the session is closed while its mode is set again after a crash', async () => {
     let modeSet = () => {};
     let crashed = false;
@@ -718,6 +753,48 @@ describe('agyDriver', () => {
       await session.interrupt();
       expect(fake.notified.slice(before).map((n) => n.method)).toEqual(['session/cancel']);
     });
+  });
+
+  it('does not open a closed session again for a change of its model or thinking level', async () => {
+    const { fake, driver } = fakeAgy();
+    const session = await driver.start({ cwd: '/w', model: null, permissionMode: 'default' }, recorder().events);
+    await session.close();
+    const before = fake.requests.length;
+    await expect(session.setModel('gemini-3.8-flash')).rejects.toThrow('This Antigravity session was closed');
+    await expect(session.setEffort!('low')).rejects.toThrow('This Antigravity session was closed');
+    expect(fake.requests).toHaveLength(before);
+    expect(fake.holds()).toBe(0);
+  });
+
+  it('sends no model to a session that was closed while it resumed', async () => {
+    let applied: (() => void) | null = null;
+    let slow = false;
+    const { fake, driver } = fakeAgy({ 'session/resume': {}, 'session/set_mode': () => (slow ? new Promise((resolve) => (applied = () => resolve({}))) : {}) });
+    const session = await driver.start({ cwd: '/w', model: null, permissionMode: 'default' }, recorder().events);
+    fake.exit();
+    slow = true;
+    const change = expect(session.setModel('gemini-3.8-flash')).rejects.toThrow('This Antigravity session was closed');
+    await vi.waitFor(() => expect(applied).not.toBeNull());
+    await session.close();
+    applied!();
+    await change;
+    expect(fake.sent).not.toContain('session/set_config_option');
+  });
+
+  it('ends a turn that had a tool call with fields of another shape, and shows it', async () => {
+    for (const odd of [{ path: '/w/a' }, 'here', 5, [null, { path: 7 }]]) {
+      for (const kind of ['read', 'edit', 'other']) {
+        const { fake, driver, prompts } = fakeAgy();
+        const r = recorder();
+        const session = await driver.start({ cwd: '/w', model: null, permissionMode: 'default' }, r.events);
+        await session.send('Look', []);
+        fake.update(ID, { sessionUpdate: 'tool_call', toolCallId: 'a', kind, status: 'completed', title: odd, locations: odd, content: odd, rawInput: odd, rawOutput: odd });
+        prompts[0]!.resolve({ stopReason: 'end_turn' });
+        await tick();
+        expect(r.states).toEqual(['running', 'idle']);
+        expect(r.messages.map((m) => m.type)).toEqual(['user', 'assistant', 'user']);
+      }
+    }
   });
 
   it('lets what cannot change anything run unasked in Ask: reads, search and the task list', async () => {

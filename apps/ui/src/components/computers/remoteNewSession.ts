@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react';
-import { AUTO_MODEL, remoteOnlyBranches, tierLabel, type AutoTier, type Effort, type PermissionMode, type RemoteBranches, type RemoteOptions, type RemotePermissionMode, type RemoteProfile, type RemoteProject, type RemoteSession, type RemoteSessionOptions, type RemoteSessions, type WorktreeBase } from '@seshboard/protocol/client';
+import { AUTO_MODEL, remoteOnlyBranches, tierLabel, type AutoTier, type Effort, type PermissionMode, type RemoteBranches, type RemoteOptions, type RemotePermissionMode, type RemoteProfile, type RemoteProject, type RemoteSession, type RemoteSessionOptions, type RemoteSessions, type WorktreeBase, providerEffortLevels } from '@seshboard/protocol/client';
 import { autoDescription } from '../../lib/autoModel.ts';
 import type { Choice } from '../newSession/ChoiceMenu.tsx';
 import { filterBranches } from '../worktree/branchMenu.ts';
@@ -202,4 +202,26 @@ export function remoteProviderCreate(
   const worktree = picked.worktree && provider.supports.includes('worktree');
   const branch = !worktree && picked.checkoutBranch && provider.supports.includes('branch') ? picked.checkoutBranch : null;
   return { profileId: picked.profileId, model: picked.model, permissionMode: picked.mode, worktree, ...(branch ? { checkoutBranch: branch } : {}) };
+}
+
+/**
+ * The chips of another provider's session running on that computer: its profile's own models, efforts and modes, as
+ * the phone shows them. `models` and `hidden` are that computer's `providers.ready`; `effortSent`: it declares
+ * `REMOTE_FEATURE_PROVIDER_EFFORT`.
+ */
+export function remoteProviderChips(
+  provider: RemoteProvider,
+  { models, hidden }: { models: RemoteOptions['models']; hidden: RemoteOptions['models'] },
+  session: Pick<RemoteSession, 'model' | 'effort' | 'permissionMode'>,
+  efforts: readonly Effort[],
+  effortSent: boolean,
+) {
+  const value = session.model ?? '';
+  const all = [...models, ...hidden];
+  const levels = providerEffortLevels(provider, all, session.model, efforts, effortSent);
+  return {
+    model: { value, label: value ? remoteModelLabel(all, value) : 'Default model', choices: remoteModelChoices(models, value, { defaultDescription: `What ${provider.name} picks` }) },
+    effort: levels ? { value: session.effort ?? ('' as const), levels, defaultDescription: 'The model’s own level' } : null,
+    mode: session.permissionMode && provider.modes.length ? { value: session.permissionMode, choices: provider.modes } : null,
+  };
 }

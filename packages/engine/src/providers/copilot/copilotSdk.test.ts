@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { sdkSessionOptions } from './copilotSdk.ts';
+import { sdkSessionOptions, wrapSession } from './copilotSdk.ts';
 
 describe('sdkSessionOptions', () => {
   it("puts Seshboard's options in the SDK's groups, a Fusion tier under github.capi", async () => {
@@ -62,5 +62,15 @@ describe('sdkSessionOptions', () => {
     expect(options.tools).toBeUndefined();
     expect(options.mcp).toBeUndefined();
     expect(options.interaction).toEqual({ onUserInputRequest: undefined, onExitPlanModeRequest: undefined });
+  });
+});
+
+describe('wrapSession', () => {
+  it('passes a message to take back on to the SDK, and its answer back', async () => {
+    const asked: unknown[] = [];
+    const queue = { withdrawMessage: async (params: unknown) => (asked.push(params), { removed: true }) };
+    const session = wrapSession({ rpc: { queue } } as unknown as Parameters<typeof wrapSession>[0]);
+    await expect(session.rpc.queue.withdrawMessage({ messageId: 'm1', expectedPrompt: 'one' })).resolves.toEqual({ removed: true });
+    expect(asked).toEqual([{ messageId: 'm1', expectedPrompt: 'one' }]);
   });
 });
