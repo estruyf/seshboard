@@ -14,6 +14,7 @@ import { Button } from '../ui/Button.tsx';
 import { Checkbox } from '../ui/Checkbox.tsx';
 import { SegmentedControl } from '../ui/SegmentedControl.tsx';
 import { Select } from '../ui/Select.tsx';
+import { useThreadAsks } from './asks.tsx';
 import { useDetailed } from './DetailedChatContext.ts';
 import { firstLineOf, latestAbout, newFrom, threadEntries, type DetailedModel } from './detailedModel.ts';
 import { MessageFrame, type FrameText } from './MessageFrame.tsx';
@@ -88,6 +89,7 @@ export function ThreadPane({ root, beside, width, full, onFull, onClose, roots, 
   const chat = useDetailed();
   const { model } = chat;
   const thread = threadOn(model, root);
+  const ownAsks = useThreadAsks(root);
   const rootRow = model.rootRow(root);
   // Unfolded here, so each session's state shows without reading.
   const [started, setStarted] = useState(true);
@@ -237,10 +239,13 @@ export function ThreadPane({ root, beside, width, full, onFull, onClose, roots, 
           </div>
         </div>
       )}
-      {asks && (
+      {(asks || ownAsks.length > 0) && (
         // Always in sight: a long plan scrolls in its own box.
         <div className={`-mb-1 max-h-[55%] shrink-0 overflow-y-auto pt-2 pb-1 ${COMPANION_SCROLL}`} data-companion-thread-question>
-          <div className={`grid gap-2 ${CHAT_COLUMN}`}>{asks}</div>
+          <div className={`grid gap-2 ${CHAT_COLUMN}`}>
+            {ownAsks}
+            {asks}
+          </div>
         </div>
       )}
       <div className="shrink-0 pr-[var(--thread-gutter)]">

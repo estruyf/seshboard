@@ -887,7 +887,7 @@ async function answerFromThread(win: BrowserWindow, deps: CompanionsSmoke, ids: 
   await js(win, `${question}.querySelector('[data-question-option="Yes"]').click()`);
   await waitInPage(win, `!${question} || !${question}.querySelector('button[type="submit"]')?.disabled`, 2_000);
   await js(win, `${question}?.querySelector('button[type="submit"]')?.click()`);
-  if (!(await waitInPage(win, `!${question} && /^Answered · \\d\\d:\\d\\d$/.test(${thread}?.querySelector('[data-companion-question-answered]')?.innerText.trim() ?? '')`, 5_000)))
+  if (!(await waitInPage(win, `!${question} && [...(${thread}?.querySelectorAll('[data-companion-question-answered]') ?? [])].some((e) => /^Answered · \\d\\d:\\d\\d$/.test(e.innerText.trim()))`, 5_000)))
     return `answering in the thread did not fold the card to one line (${JSON.stringify(await js(win, `${thread}?.querySelector('[data-job-question], [data-companion-question-answered]')?.innerText ?? 'none'`))})`;
   if (!(await toMessages(win, ownId))) return 'Messages did not come back after answering';
   return null;

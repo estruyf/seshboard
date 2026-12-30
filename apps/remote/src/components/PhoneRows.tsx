@@ -92,6 +92,17 @@ export function MessageRows({ parts, onRead }: { parts: RowParts; onRead(key: st
           </Fragment>
         );
       })}
+      {/* One asked in a thread that waits: at the end of the chat too, with the way there. */}
+      {chat.threadQuestions.filter((one) => !main.some((row) => row.key === one.key)).map(({ asked: one, root }) => (
+        <div key={one.id} className="flex min-w-0 flex-col gap-1" data-remote-chat-ask={one.open!.id}>
+          <button type="button" onClick={() => chat.openThread(root)} className="flex min-h-9 min-w-0 items-center gap-1.5 rounded-lg px-1.5 text-left text-ui text-muted active:bg-selected pointer-fine:min-h-7" data-remote-ask-thread={root}>
+            <CornerDownRight className="size-3.5 shrink-0" aria-hidden />
+            <span className="min-w-0 truncate">In the thread “{chat.lineOf(root)}”</span>
+            <span className="ml-auto shrink-0 text-link">Open thread</span>
+          </button>
+          <PhoneQuestion asked={one} />
+        </div>
+      ))}
       {/* A question no message here holds. */}
       {asked.get('')?.map((one) => <PhoneQuestion key={one.id} asked={one} />)}
     </SessionNames>
