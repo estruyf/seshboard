@@ -530,9 +530,9 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
       await js(`${foot}.querySelector('[data-remote-thread-replies]').click()`);
       return waitInPage(win, `!!${thread}`, 3_000);
     };
-    // A tap on the replies line is its own: the thread, not the message's menu.
-    await withFinger(win, async (press) => press((await js(`(() => { const line = ${foot}.querySelector('[data-remote-thread-replies]'); line.scrollIntoView({ block: 'center' }); const r = line.getBoundingClientRect(); return { x: Math.round(r.left + 40), y: Math.round(r.top + r.height / 2) }; })()`)) as Point));
-    if (!(await waitInPage(win, `!!${thread} && !document.querySelector('[role=menu]')`, 3_000))) return 'a tap on the replies did not open the thread, or opened a menu too';
+    // A tap on a session's name is one on the replies line: the thread, not the session or the message's menu.
+    await withFinger(win, async (press) => press((await js(`(() => { const line = ${foot}.querySelector('[data-remote-session-chip]'); line.scrollIntoView({ block: 'center' }); const r = line.getBoundingClientRect(); return { x: Math.round(r.left + 40), y: Math.round(r.top + r.height / 2) }; })()`)) as Point));
+    if (!(await waitInPage(win, `!!${thread} && !document.querySelector('[role=menu]')`, 3_000))) return 'a tap on a session’s name did not open the thread, or opened a menu too';
     const inThread = `(() => { const t = ${thread}; const v = t.getBoundingClientRect(); return { whole: v.top === 0 && v.width === innerWidth && Math.abs(v.bottom - innerHeight) < 2, asks: t.innerText.includes('Move the login form to the new API, and pick a cache'), sessions: t.querySelectorAll('[data-remote-session-row]').length, question: !!t.querySelector('[data-remote-question="demo-question-1"]'), prompt: !!t.querySelector('[data-remote-session-prompt]'), to: [...t.querySelectorAll('[data-remote-thread-target]')].map((b) => b.innerText.trim()), also: t.querySelector('[data-remote-thread-also]')?.getAttribute('aria-checked') ?? null, box: t.querySelector('textarea[data-remote-message]')?.placeholder ?? null }; })()`;
     const shown = (await js(inThread)) as { whole: boolean; asks: boolean; sessions: number; question: boolean; prompt: boolean; to: string[]; also: string | null; box: string | null };
     if (!shown.whole || !shown.asks || shown.sessions !== 2 || !shown.question || !shown.prompt || shown.to[0] !== 'Nova' || shown.to.length !== 3 || shown.also !== 'false' || shown.box !== 'Reply in thread') return `the thread is not whole: ${JSON.stringify(shown)}`;
@@ -687,16 +687,16 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     await shot?.(win, 'phone-companion-activity.png');
     await js(`document.querySelector('[data-remote-sheet="companion-activity"] button[aria-label="Close"]')?.click()`);
     await waitInPage(win, `!document.querySelector('[data-remote-sheet="companion-activity"]')`, 3_000);
-    // A session it started opens from its chip, as its own chat.
-    const login = `${foot}.querySelector('[data-remote-session-chip="a0000000-0000-4000-8000-000000000004"]')`;
-    if (!(await waitInPage(win, `!!${login}`, 2_000))) return 'the login session has no chip under the request';
+    // A session it started opens from the button at the end of its line, as its own chat.
+    const login = `${foot}.querySelector('[data-remote-open-session="a0000000-0000-4000-8000-000000000004"]')`;
+    if (!(await waitInPage(win, `!!${login}`, 2_000))) return 'the login session has no Open session under the request';
     await js(`${login}.click()`);
     // Its thread is the job's own chat, full screen (board 16): Started by Nova over it, and its box sends to the session
     // or, with the switch, to Nova.
     const box = `document.querySelector('[data-remote-session-view] textarea[data-remote-message]')`;
     const target = (which: string) => `document.querySelector('[data-remote-session-view] [data-job-thread-target="${which}"]')`;
     if (!(await waitInPage(win, `!!document.querySelector('[data-remote-started-by-companion="Nova"]') && ${target('session')}?.getAttribute('aria-checked') === 'true' && ['Message the session', 'Add to Up next'].includes(${box}?.placeholder) && (document.querySelector('[data-remote-session-view] [data-job-thread-sees]')?.innerText ?? '') === 'Nova sees what you send here'`, 5_000)))
-      return `a tap on the session's chip did not open its own chat with Started by Nova and the switch on The session (${await js(`JSON.stringify({ title: document.querySelector('[data-remote-session-view] h1')?.innerText ?? null, placeholder: ${box}?.placeholder ?? null, switch: !!${target('session')} })`)})`;
+      return `Open session on the session's line did not open its own chat with Started by Nova and the switch on The session (${await js(`JSON.stringify({ title: document.querySelector('[data-remote-session-view] h1')?.innerText ?? null, placeholder: ${box}?.placeholder ?? null, switch: !!${target('session')} })`)})`;
     await js(`${target('companion')}.click()`);
     if (!(await waitInPage(win, `${target('companion')}?.getAttribute('aria-checked') === 'true' && ${box}?.placeholder === 'Ask Nova about this job'`, 3_000))) return 'Ask Nova instead did not switch the box to Nova';
     await shot?.(win, 'phone-companion-thread.png');

@@ -210,6 +210,14 @@ describe('companion animations', () => {
   });
 });
 
+describe('the size of a companion’s thread', () => {
+  it('is Side until you pick Half, and keeps only those two', () => {
+    expect(DEFAULT_PREFERENCES.companionThreadSizing).toBe('side');
+    expect(sanitizePreferences({ companionThreadSizing: 'half' })).toEqual({ companionThreadSizing: 'half' });
+    expect(sanitizePreferences({ companionThreadSizing: 'full' })).toEqual({});
+  });
+});
+
 describe('fadeInactivePanes preference', () => {
   it('fades the inactive panes by default', () => {
     expect(DEFAULT_PREFERENCES.fadeInactivePanes).toBe(true);

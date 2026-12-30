@@ -78,7 +78,7 @@ export function useJobLine(job: ChatJob | undefined, from: { nowLine(job: string
   return jobCardLine({ state: job.state, status: job.status, live, card, fallback: from.nowLine(job.id) ?? firstLine(remote.session?.note) });
 }
 
-/** A click opens the session, ⌥-click its thread: the same on its chip, its row in Overview and its name in a text. */
+/** A click opens the session, ⌥-click its thread: the same on its row in Overview and its name in a text. */
 const opensJob = (event: MouseEvent, open: { openSession(job: string): void; openJobThread(job: string): void }, job: string) => (event.altKey ? open.openJobThread(job) : open.openSession(job));
 
 /** A session's name in a message, as a chip: a tint of its lane with the lane at its left, and how it stands now. */
@@ -103,6 +103,33 @@ export function SessionChip({ job, children }: { job: string; children?: ReactNo
   );
 }
 
+/** The one way from a session's line to the session itself, where the rest of the line opens its thread. */
+function OpenSessionButton({ job, className = '' }: { job: ChatJob; className?: string }) {
+  const chat = useDetailed();
+  return <Button variant="quiet" size="sm" iconOnly icon={<ArrowUpRight size={13} aria-hidden />} aria-label={`Open session: ${job.title}, ${jobCardWord(job)}`} data-tooltip="Open session" onClick={() => chat.openSession(job.id)} className={`shrink-0 ${className}`} data-open-session={job.id} />;
+}
+
+/**
+ * A session under the message that started it: information, not a button. A click on it is a click on the thread's line,
+ * whose button has the keyboard and the name; ⌥-click goes to its latest message in there.
+ */
+function StartedName({ job, onOpen }: { job: ChatJob; onOpen(): void }) {
+  const chat = useDetailed();
+  return (
+    <span
+      onClick={(event) => (event.altKey ? chat.openJobThread(job.id) : onOpen())}
+      className="relative z-10 inline-flex min-w-0 cursor-default items-baseline gap-1.5 border-l-2 border-[var(--lane)] pl-1.5 text-muted"
+      style={laneVars(job.lane)}
+      data-tooltip={jobCardWord(job)}
+      data-lane={job.lane}
+      data-session-chip={job.id}
+    >
+      <span aria-hidden className={`size-1.5 shrink-0 self-center rounded-full ${jobDot(job)}`} />
+      <span className="min-w-0 [overflow-wrap:anywhere]">{job.title}</span>
+    </span>
+  );
+}
+
 /** The chip of a session's pull request: "PR #212 · open", in its state's tone. It opens in the browser beside the chat, not in that session's. */
 export function JobPrChip({ pr }: { pr: NonNullable<ChatJob['pr']> }) {
   const { chat } = useDetailed();
@@ -119,14 +146,14 @@ const PR_TEXT: Record<NonNullable<ChatJob['pr']>['state'], string> = { open: 'te
 export function JobPrText({ pr }: { pr: NonNullable<ChatJob['pr']> }) {
   const { chat } = useDetailed();
   return (
-    <button type="button" onClick={() => openWebLink(pr.url, chat)} className={`inline-flex shrink-0 items-baseline gap-1 rounded-sm text-ui hover:underline ${PR_TEXT[pr.state]}`} aria-label={jobPrLabel(pr)!} data-tooltip="Open on GitHub" data-job-pr={pr.number}>
+    <button type="button" onClick={() => openWebLink(pr.url, chat)} className={`relative z-10 inline-flex shrink-0 items-baseline gap-1 rounded-sm text-ui hover:underline ${PR_TEXT[pr.state]}`} aria-label={jobPrLabel(pr)!} data-tooltip="Open on GitHub" data-job-pr={pr.number}>
       <GitPullRequest size={12} aria-hidden className="shrink-0 self-center" />#{pr.number} {pr.state}
     </button>
   );
 }
 
-/** One of its sessions as a row: its lane, title, pull request, state and age. A queued start has no session to open yet. */
-export function SessionRow({ job, onOpen, tooltip }: { job: string; onOpen(event: MouseEvent): void; tooltip?: string }) {
+/** One of its sessions as a row: its lane, title, pull request, state and age. `opens`: with a button for the session, where a click on the row does something else. A queued start has no session to open yet. */
+export function SessionRow({ job, onOpen, tooltip, opens = false }: { job: string; onOpen(event: MouseEvent): void; tooltip?: string; opens?: boolean }) {
   const chat = useDetailed();
   const known = chat.jobs.get(job);
   const queued = isQueuedJob(job) ? chat.model.asks.queued.get(job) : undefined;
@@ -149,6 +176,7 @@ export function SessionRow({ job, onOpen, tooltip }: { job: string; onOpen(event
       {known.pr && <JobPrChip pr={known.pr} />}
       <JobState job={known} />
       <span className="w-9 shrink-0 text-right text-meta text-faint tabular-nums">{shortAge(known.at, chat.now)}</span>
+      {opens && <OpenSessionButton job={known} />}
     </li>
   );
 }
@@ -175,16 +203,16 @@ function StandsAt({ job }: { job: string }) {
 
 /**
  * The sessions a thread's turns started. `onOpen`: what a click does (its conversation in the thread, or the session);
- * `stands`: with where the companion says each stands, in the thread itself.
+ * `stands`: with where the companion says each stands, in the thread itself; `opens`: each row with a button for its session.
  */
-export function StartedList({ jobs, onOpen, tooltip, stands = false }: { jobs: readonly string[]; onOpen(job: string, event: MouseEvent): void; tooltip?: string; stands?: boolean }) {
+export function StartedList({ jobs, onOpen, tooltip, stands = false, opens = false }: { jobs: readonly string[]; onOpen(job: string, event: MouseEvent): void; tooltip?: string; stands?: boolean; opens?: boolean }) {
   const [all, setAll] = useState(false);
   const rest = jobs.length - SHOWN;
   return (
     <ul className="grid min-w-0 gap-0.5" aria-label="Sessions it started" data-started-list={jobs.length}>
       {(all || rest <= 0 ? jobs : jobs.slice(0, SHOWN)).map((job) => (
         <Fragment key={job}>
-          <SessionRow job={job} onOpen={(event) => onOpen(job, event)} {...(tooltip ? { tooltip } : {})} />
+          <SessionRow job={job} opens={opens} onOpen={(event) => onOpen(job, event)} {...(tooltip ? { tooltip } : {})} />
           {stands && <StandsAt job={job} />}
         </Fragment>
       ))}
@@ -273,8 +301,8 @@ export function StartedLine({ count, open, onToggle }: { count: number; open: bo
 /** How many sessions a request names before "+N". */
 const NAMED = 2;
 
-/** "↳", then the sessions a request started as their chips, each with its pull request; more than two fold behind "+N". */
-function StartedChips({ thread, state }: { thread: ChatThread; state: ReactNode }) {
+/** "↳", then the sessions a request started by name, each with its pull request and its own way to the session; more than two fold behind "+N". `onOpen` opens the thread. */
+function StartedNames({ thread, state, onOpen }: { thread: ChatThread; state: ReactNode; onOpen(): void }) {
   const chat = useDetailed();
   const [open, toggle] = useOpenKey(`started:${chat.chat}:${thread.root}`);
   // A session that is gone has nothing to say.
@@ -287,16 +315,17 @@ function StartedChips({ thread, state }: { thread: ChatThread; state: ReactNode 
         <CornerDownRight size={13} aria-hidden className="shrink-0 translate-y-0.5 text-muted" />
         <div className="flex min-w-0 flex-wrap items-baseline gap-x-2.5 gap-y-1">
           {jobs.slice(0, NAMED).map((job) => {
-            const pr = chat.jobs.get(job)?.pr;
+            const known = chat.jobs.get(job);
             return (
               <span key={job} className="inline-flex max-w-full min-w-0 items-baseline gap-1.5" data-thread-session-chip={job}>
-                {chat.jobs.has(job) ? <SessionChip job={job} /> : <QueuedChip title={chat.model.asks.queued.get(job)!.title} />}
-                {pr && <JobPrText pr={pr} />}
+                {known ? <StartedName job={known} onOpen={onOpen} /> : <QueuedChip title={chat.model.asks.queued.get(job)!.title} />}
+                {known?.pr && <JobPrText pr={known.pr} />}
+                {known && <OpenSessionButton job={known} className="relative z-10 -my-1 self-center" />}
               </span>
             );
           })}
           {more > 0 && (
-            <button type="button" onClick={toggle} aria-expanded={open} aria-label={`${more} more ${more === 1 ? 'session' : 'sessions'}`} data-tooltip={open ? 'Fold the list' : 'Show all the sessions it started'} className="shrink-0 rounded-sm px-0.5 text-muted tabular-nums hover:text-text" data-thread-more={more}>
+            <button type="button" onClick={toggle} aria-expanded={open} aria-label={`${more} more ${more === 1 ? 'session' : 'sessions'}`} data-tooltip={open ? 'Fold the list' : 'Show all the sessions it started'} className="relative z-10 shrink-0 rounded-sm px-0.5 text-muted tabular-nums hover:text-text" data-thread-more={more}>
               +{more}
             </button>
           )}
@@ -304,8 +333,8 @@ function StartedChips({ thread, state }: { thread: ChatThread; state: ReactNode 
         {state}
       </div>
       {open && more > 0 && (
-        <div className="w-full min-w-0 pb-1 pl-4.5">
-          <StartedList jobs={jobs} onOpen={(job, event) => opensJob(event, chat, job)} tooltip="Open the session (⌥-click for its thread)" />
+        <div className="relative z-10 w-full min-w-0 pb-1 pl-4.5">
+          <StartedList jobs={jobs} opens onOpen={(job, event) => (event.altKey ? chat.openJobThread(job) : onOpen())} tooltip="Open the thread" />
         </div>
       )}
     </>
@@ -331,7 +360,11 @@ function useWorkingIn(thread: ChatThread): ChatJob | undefined {
     .sort((a, b) => b.at - a.at || (a.id < b.id ? -1 : 1))[0];
 }
 
-/** Under the message a thread hangs off: the sessions its turns started, and in one line how much was said since and what was said last. `state`: where it stands, when no line with a name has it. */
+/**
+ * Under the message a thread hangs off: the sessions its turns started, and in one line how much was said since and what was said last.
+ * All of it opens the thread: the replies' button reaches over the lines above it, and what does something else sits on
+ * top of it. `state`: where it stands, when no line with a name has it.
+ */
 export function ThreadFoot({ thread, state = null }: { thread: ChatThread; state?: ReactNode }) {
   const chat = useDetailed();
   const count = chat.model.replies.get(thread.root) ?? 0;
@@ -343,14 +376,15 @@ export function ThreadFoot({ thread, state = null }: { thread: ChatThread; state
   const line = replying ? null : threadLine(chat.model.previews.get(thread.root) ?? null, working ? does : null);
   const when = !line ? null : line.live ? 'now' : line.at === null ? null : agoText(line.at, chat.now);
   const label = replying ? `${chat.companion.name} is replying…` : repliesLabel(count);
+  const open = () => chat.openThread(thread.root, count === 0);
   return (
-    <div className="mt-1.5 grid min-w-0 justify-items-start gap-0.5" data-thread-foot={thread.root}>
-      <StartedChips thread={thread} state={state} />
+    <div className="relative -mx-1.5 mt-1.5 grid min-w-0 justify-items-start gap-0.5 rounded-lg px-1.5 has-[[data-thread-replies]:hover,[data-session-chip]:hover]:bg-border/45" data-thread-foot={thread.root}>
+      <StartedNames thread={thread} state={state} onOpen={open} />
       <button
         type="button"
-        onClick={() => chat.openThread(thread.root, count === 0)}
+        onClick={open}
         aria-label={threadLineName(label, fresh, line, when)}
-        className={`-ml-1.5 flex h-7 min-w-0 items-center gap-1.5 rounded-lg px-1.5 text-ui hover:bg-border/45 ${line ? 'w-[calc(100%+0.75rem)]' : 'max-w-full'}`}
+        className="-ml-1.5 flex h-7 w-[calc(100%+0.75rem)] min-w-0 items-center gap-1.5 rounded-lg px-1.5 text-ui after:absolute after:inset-0 after:content-['']"
         data-thread-replies={count}
         data-thread-replying={replying || undefined}
       >

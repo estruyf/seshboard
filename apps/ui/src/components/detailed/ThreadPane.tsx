@@ -1,14 +1,15 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
-import { ArrowLeft, ArrowUpRight, Bell, BellOff, Maximize2, Minimize2, X } from 'lucide-react';
+import { ArrowLeft, ArrowUpRight, Bell, BellOff, X } from 'lucide-react';
 import { repliesLabel, type ChatThread } from '@seshboard/protocol/client';
 import { matches } from '../../lib/shortcuts.ts';
 import { escapeTarget } from '../../state/companionNavigation.ts';
+import { usePreferences } from '../../state/preferencesStore.ts';
 import { COMPANION_COMPOSER_FOOT } from '../companions/companionChatLayout.ts';
 import { JobAnsweredLines } from '../companions/JobQuestionCard.tsx';
 import { CHAT_COLUMN, COMPANION_SCROLL } from '../transcript/chatColumn.ts';
 import type { RenderItem } from '../transcript/displayItems.ts';
 import { OVERLAY_SELECTOR } from '../session/permissionKeys.ts';
-import { PanelResizeEdge } from '../transcript/PanelSize.tsx';
+import { PanelResizeEdge, PanelSize } from '../transcript/PanelSize.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Checkbox } from '../ui/Checkbox.tsx';
 import { SegmentedControl } from '../ui/SegmentedControl.tsx';
@@ -57,11 +58,10 @@ export function AlsoToChat({ checked, onChange }: { checked: boolean; onChange(c
  * A thread, on the right of Messages or in its place: the message it hangs off with the sessions it started, what was
  * said since, and its own box. A session's conversation opens inside it, under a way back.
  */
-export function ThreadPane({ root, beside, width, onWidth, full, onFull, onClose, roots, onStep, session, onSession, sessionView, said, flash, scrollRef, streaming, asks, upNext, to, composer }: {
+export function ThreadPane({ root, beside, width, full, onFull, onClose, roots, onStep, session, onSession, sessionView, said, flash, scrollRef, streaming, asks, upNext, to, composer }: {
   root: string;
   beside: boolean;
   width: number;
-  onWidth(width: number): void;
   full: boolean;
   /** Null while it is over Messages anyway. */
   onFull: ((full: boolean) => void) | null;
@@ -141,6 +141,8 @@ export function ThreadPane({ root, beside, width, onWidth, full, onFull, onClose
     return () => cancelAnimationFrame(frame);
   }, [flash, session, scrollRef]);
 
+  const sizing = usePreferences((s) => s.prefs.companionThreadSizing);
+  const update = usePreferences((s) => s.update);
   const followed = chat.follows(root);
   const count = model.replies.get(root) ?? 0;
   const known = session ? chat.jobs.get(session) : undefined;
@@ -154,8 +156,8 @@ export function ThreadPane({ root, beside, width, onWidth, full, onFull, onClose
       data-companion-thread={root}
       data-companion-thread-mode={full ? 'full' : beside ? 'beside' : 'replace'}
     >
-      {beside && !full && <PanelResizeEdge width={width} onWidth={onWidth} label="Resize the thread" />}
-      <header className="flex h-10 shrink-0 items-center gap-1 pr-2 pl-3" data-companion-thread-header>
+      {beside && !full && <PanelResizeEdge width={width} onWidth={(next) => update({ companionThreadWidth: next, companionThreadSizing: 'side' })} label="Resize the thread" />}
+      <header className="@container/toolbar flex h-10 shrink-0 items-center gap-1 pr-2 pl-3" data-companion-thread-header>
         {!beside && <Button variant="quiet" size="sm" iconOnly icon={<ArrowLeft size={14} aria-hidden />} aria-label="Back to Messages" onClick={onClose} data-companion-thread-back />}
         <h2 className="min-w-0 flex-1 truncate px-1 text-body font-semibold">Thread</h2>
         {chat.setFollow && (
@@ -171,7 +173,7 @@ export function ThreadPane({ root, beside, width, onWidth, full, onFull, onClose
             {followed ? 'Following ✓' : 'Follow'}
           </Button>
         )}
-        {onFull && <Button variant="quiet" size="sm" iconOnly icon={full ? <Minimize2 size={13} /> : <Maximize2 size={13} />} aria-label={full ? 'Show it beside Messages' : 'Fill the pane'} aria-pressed={full} onClick={() => onFull(!full)} data-thread-full={full} />}
+        {onFull && <PanelSize full={full} onChange={onFull} own={{ sizing, onSizing: (next) => update({ companionThreadSizing: next }) }} />}
         <Button variant="quiet" size="sm" iconOnly icon={<X size={14} />} aria-label="Close the thread" kbd="escape" onClick={onClose} data-companion-thread-close />
       </header>
       {session ? (

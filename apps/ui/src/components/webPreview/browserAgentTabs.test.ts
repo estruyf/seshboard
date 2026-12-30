@@ -6,7 +6,7 @@ vi.mock('../../state/browserHistory.ts', async (original) => ({ ...(await origin
 vi.mock('./webPreviewPages.ts', () => ({ previewPage: () => ({ contentsId: () => 1, draw: () => {}, placed: true }) }));
 
 const { usePreferences } = await import('../../state/preferencesStore.ts');
-const { useWebPreview } = await import('../../state/webPreviewStore.ts');
+const { sessionWebs, useWebPreview } = await import('../../state/webPreviewStore.ts');
 const { NO_TABS, ownerTabs } = await import('./browserTabs.ts');
 const { parseHandoff } = await import('./browserHandoff.ts');
 const { browserAgentTarget } = await import('./browserAgentTarget.ts');
@@ -74,12 +74,24 @@ describe('the agent’s tab, in the real tabs', () => {
 
   it('stays the tab in front when the session comes back from a window of its own on the same page', async () => {
     await ask('s1', { open: 'http://localhost:5173/' });
-    web().handOver('s1', { url: 'http://localhost:5173/', phone: true, seq: 1 });
+    web().handOver('s1', { url: 'http://localhost:5173/', phone: true, profileId: null, seq: 1 });
     expect(ownerTabs(web(), 's1')).toMatchObject([{ agent: true, phone: true }]);
     // Somewhere else there: a tab of yours.
-    web().handOver('s1', { url: 'http://localhost:5173/mine', phone: false, seq: 2 });
+    web().handOver('s1', { url: 'http://localhost:5173/mine', phone: false, profileId: null, seq: 2 });
     expect(ownerTabs(web(), 's1').map((t) => t.url)).toEqual(['http://localhost:5173/', 'http://localhost:5173/mine']);
     expect(await ask('s1', { watch: true })).toMatchObject({ url: 'http://localhost:5173/' });
+  });
+
+  it('keeps its browser profile when its session moves to another window and back', () => {
+    // As a pop-out gets it: no tab there yet.
+    web().handOver('s1', { url: 'http://localhost:5173/', phone: false, profileId: 'admin', seq: 1 });
+    expect(ownerTabs(web(), 's1')).toMatchObject([{ url: 'http://localhost:5173/', profileId: 'admin' }]);
+    // Back on the same page: the same tab. On that page in another profile: a tab of its own, the first one as it was.
+    web().handOver('s1', { url: 'http://localhost:5173/', phone: false, profileId: 'admin', seq: 2 });
+    expect(ownerTabs(web(), 's1')).toHaveLength(1);
+    web().handOver('s1', { url: 'http://localhost:5173/', phone: false, profileId: null, seq: 3 });
+    expect(ownerTabs(web(), 's1').map((t) => t.profileId)).toEqual(['admin', null]);
+    expect(sessionWebs(web()).get('s1')).toMatchObject({ profileId: null });
   });
 
   it('gets its page back for someone who watches, behind your tab', async () => {
