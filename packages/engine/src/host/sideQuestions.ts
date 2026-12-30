@@ -78,10 +78,10 @@ export function refusalFor(name: string, input: Record<string, unknown>, reason:
  * commands that aren't reads (difftool, commit, push, `--help`), or count only in the user's own config.
  */
 const RISKY_KEY = /^(?:core\.(?:pager|sshcommand|gitproxy|askpass|alternaterefscommand)|pager\..+|diff\.external|diff\..+\.(?:command|textconv)|filter\..+\.(?:clean|smudge|process)|hook\..+\.command|gpg\.(?:.+\.)?program|credential\.(?:.+\.)?helper|remote\..+\.(?:uploadpack|vcs)|protocol\.(?:.+\.)?allow|gc\.recentobjectshook)$/s;
-/** The hook a read runs when it refreshes the index. */
-const READ_HOOKS = ['post-index-change'];
-/** In a partial clone also those of the fetch of a missing object. Not in any other: husky writes a `pre-auto-gc` in every repository. */
-const PARTIAL_CLONE_HOOKS = [...READ_HOOKS, 'reference-transaction', 'pre-auto-gc'];
+/** The hooks a read runs: when it refreshes the index, and when it writes a ref (a partial clone's fetch, a textconv's cache). */
+const READ_HOOKS = ['post-index-change', 'reference-transaction'];
+/** In a partial clone also the one of the clean-up after a fetch. Not in any other: husky writes a `pre-auto-gc` in every repository. */
+const PARTIAL_CLONE_HOOKS = [...READ_HOOKS, 'pre-auto-gc'];
 /** What makes a repository a partial clone. */
 const PARTIAL_CLONE_KEY = /^(?:extensions\.partialclone|remote\..+\.(?:promisor|partialclonefilter))$/s;
 /** `core.fsmonitor` as a boolean is git's own daemon; any other value is a program it runs. */
@@ -139,20 +139,21 @@ async function readRepoConfigRuns(cwd: string, left: { submodules: number; until
   let hooksScope: string | null = null;
   let hookNames = READ_HOOKS;
   let mergeDriver = false;
-  // Of these the last value counts, the user's own too: with it git runs what the repository or its submodules name.
-  let diffMerges = '';
-  let diffSubmodule = '';
+  // Any value counts, the user's own too: git runs what the repository or its submodules name, and a later value it
+  // doesn't know, or one that means "as it was" (`on`), leaves the earlier one.
+  let remerges = false;
+  let submoduleDiffs = false;
   for (const { scope, key, value } of configEntries(await read(['config', '--list', '--show-scope', '--includes', '-z']))) {
     const own = scope === 'local' || scope === 'worktree';
     if (own && (RISKY_KEY.test(key) || (key === 'core.fsmonitor' && !GIT_BOOL.test(value)))) return true;
     if (own && /^merge\..+\.driver$/s.test(key)) mergeDriver = true;
     if (key === 'core.hookspath') hooksScope = scope;
-    else if (key === 'log.diffmerges') diffMerges = value;
-    else if (key === 'diff.submodule') diffSubmodule = value;
+    else if (key === 'log.diffmerges') remerges ||= /^r(?:emerge)?$/.test(value);
+    else if (key === 'diff.submodule') submoduleDiffs ||= value === 'diff';
     else if (PARTIAL_CLONE_KEY.test(key)) hookNames = PARTIAL_CLONE_HOOKS;
   }
   // Refused as words too (`REFUSED_WORDS`). A merge driver alone is fine: only a remerge runs it.
-  if (diffSubmodule === 'diff' || (mergeDriver && /^r(?:emerge)?$/.test(diffMerges))) return true;
+  if (submoduleDiffs || (mergeDriver && remerges)) return true;
   const [top, hooks] = await Promise.all([
     read(['rev-parse', '--show-toplevel']).then(onePath),
     read(['rev-parse', '--git-path', 'hooks']).then(onePath),

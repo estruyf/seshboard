@@ -393,19 +393,17 @@ describe('read-only tools', () => {
       expect(await reads('git status', repo([key, 'touch pwned']))).toBe(false);
     });
 
-    it('refuses them with a post-index-change hook, also as the .exe git takes on Windows, and in a partial clone with those of its fetch', async () => {
+    it('refuses them with a hook a read runs, also as the .exe git takes on Windows, and in a partial clone with the one after its fetch', async () => {
       const hooked = (file: string, ...config: string[][]) => {
         const dir = repo(...config);
         writeFileSync(join(dir, '.git', 'hooks', file), '');
         return dir;
       };
       for (const end of ['', '.exe']) {
-        expect(await reads('git status', hooked(`post-index-change${end}`)), end).toBe(false);
-        for (const hook of ['reference-transaction', 'pre-auto-gc']) {
-          expect(await reads('git log -p', hooked(`${hook}${end}`)), `${hook}${end}`).toBe(true);
-          for (const partial of [['remote.origin.promisor', 'true'], ['remote.origin.partialCloneFilter', 'blob:none'], ['extensions.partialClone', 'origin']]) {
-            expect(await reads('git log -p', hooked(`${hook}${end}`, partial)), `${hook}${end} ${partial[0]}`).toBe(false);
-          }
+        for (const hook of ['post-index-change', 'reference-transaction']) expect(await reads('git status', hooked(`${hook}${end}`)), `${hook}${end}`).toBe(false);
+        expect(await reads('git log -p', hooked(`pre-auto-gc${end}`)), end).toBe(true);
+        for (const partial of [['remote.origin.promisor', 'true'], ['remote.origin.partialCloneFilter', 'blob:none'], ['extensions.partialClone', 'origin']]) {
+          expect(await reads('git log -p', hooked(`pre-auto-gc${end}`, partial)), `${end} ${partial[0]}`).toBe(false);
         }
       }
     });
@@ -422,6 +420,7 @@ describe('read-only tools', () => {
         expect(await reads(command, recipe), command).toBe(true);
       }
       expect(await reads('git log -m -p', repo(['merge.ours.driver', 'true'], ['log.diffMerges', 'first-parent']))).toBe(true);
+      expect(await reads('git log -m -p', repo(['log.diffMerges', 'remerge']))).toBe(true);
     });
 
     it('leaves the hooks in a folder the user’s own config names to them', async () => {
@@ -483,10 +482,20 @@ describe('read-only tools', () => {
           merged(dir, program);
           git(dir, 'config', '--file', global, 'log.diffMerges', 'r');
         }],
+        ['a merge driver, with remerge in the config and a later value that keeps it', 'git show -m', (dir, program) => {
+          merged(dir, program);
+          git(dir, 'config', 'log.diffMerges', 'remerge');
+          git(dir, 'config', '--add', 'log.diffMerges', 'on');
+        }],
         ['a submodule from the history', 'git log -p --submodule=diff', hadSubmodule],
         ['a submodule from the history, with its diff in the config', 'git log -p', (dir, program) => {
           hadSubmodule(dir, program);
           git(dir, 'config', 'diff.submodule', 'diff');
+        }],
+        ['a submodule from the history, with its diff in the config and a later value git doesn’t know', 'git log -p', (dir, program) => {
+          hadSubmodule(dir, program);
+          git(dir, 'config', 'diff.submodule', 'diff');
+          git(dir, 'config', '--add', 'diff.submodule', 'bogus');
         }],
         ['a submodule from the history whose folder is gone', 'git log -p', (dir, program) => {
           hadSubmodule(dir, program);
@@ -515,6 +524,12 @@ describe('read-only tools', () => {
         ['a post-index-change hook', 'git status', (dir, program) => {
           hook(dir, 'post-index-change', program);
           utimesSync(join(dir, 'a.txt'), 1, 1);
+        }],
+        ['a hook that hears of the cache of the user’s own textconv', 'git log -p', (dir, program) => {
+          git(dir, 'config', '--file', global, 'diff.x.textconv', 'cat');
+          git(dir, 'config', 'diff.x.cachetextconv', 'true');
+          attributes(dir, '* diff=x');
+          hook(dir, 'reference-transaction', program);
         }],
         ['a hook of a partial clone’s fetch', 'git log -p', (dir, program) => {
           git(dir, 'config', 'uploadpack.allowFilter', 'true');
