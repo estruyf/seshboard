@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import type { Contract, EventPayload } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../engine/useEngine.ts';
 import { newDraftKey } from './drafts.ts';
 import { useDrafts } from './draftsStore.ts';
@@ -8,6 +9,25 @@ import { shownElsewhere } from './popoutsStore.ts';
 import { usePreferences } from './preferencesStore.ts';
 import { localSessionId } from './remoteSelection.ts';
 import { useSessions } from './sessionsStore.ts';
+
+/** Context from the editor or the browser extension: into the box of its session, or of New session on its folder. */
+export function takeContext({ target, items, images, reveal }: Pick<EventPayload<Contract, 'companion.context'>, 'target' | 'items' | 'images' | 'reveal'>): void {
+  // A session in a window of its own gets it all there: its box is the one to write its draft.
+  if (target.kind === 'session' && shownElsewhere(target.sessionId)) return fillBox(target.sessionId, { text: '', items, images }, true, reveal);
+  const key = target.kind === 'session' ? target.sessionId : newDraftKey(target.cwd);
+  if (items.length) useDrafts.getState().addContext(key, items);
+  // Pictures (the browser extension's screenshot) go to the box as Attach images adds them, once it is on screen.
+  if (images?.length) useDrafts.getState().requestImages(key, images);
+  if (!reveal) return;
+  if (target.kind === 'session') {
+    useSessions.getState().select(target.sessionId);
+    useDrafts.getState().requestFocus(target.sessionId);
+  } else {
+    // New session on that folder, as a link would open it; the chips are already in its box.
+    void useLinks.getState().open({ action: 'new-session', cwd: target.cwd, prompt: null, project: null, repo: null, autostart: false, question: false });
+  }
+  window.seshboard?.focusWindow();
+}
 
 /**
  * The VS Code companion, window side: tells the engine which session is on screen (context goes there first) and
@@ -38,25 +58,7 @@ export function useCompanionSync(): void {
       client.on('companion.context', ({ deliveryId, target, items, images, reveal }) => {
         let error: string | null = null;
         try {
-          // A session in a window of its own gets it all there: its box is the one to write its draft.
-          if (target.kind === 'session' && shownElsewhere(target.sessionId)) {
-            fillBox(target.sessionId, { text: '', items, images }, true, reveal);
-          } else {
-            const key = target.kind === 'session' ? target.sessionId : newDraftKey(target.cwd);
-            if (items.length) useDrafts.getState().addContext(key, items);
-            // Pictures (the browser extension's screenshot) go to the box as Attach images adds them, once it is on screen.
-            if (images?.length) useDrafts.getState().requestImages(key, images);
-            if (target.kind === 'session') {
-              if (reveal) {
-                useSessions.getState().select(target.sessionId);
-                useDrafts.getState().requestFocus(target.sessionId);
-              }
-            } else {
-              // New session on that folder, as a link would open it; the chips are already in its box.
-              if (reveal) void useLinks.getState().open({ action: 'new-session', cwd: target.cwd, prompt: null, project: null, repo: null, autostart: false, question: false });
-            }
-            if (reveal) window.seshboard?.focusWindow();
-          }
+          takeContext({ target, items, images, reveal });
         } catch (e) {
           error = e instanceof Error ? e.message : String(e);
         }

@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { MessageChannel, type MessagePort } from 'node:worker_threads';
 import { DatabaseSync } from 'node:sqlite';
 import { once } from 'node:events';
@@ -2867,6 +2867,80 @@ describe('Claude profiles', () => {
     mkdirSync(join(repo, '.claude', 'worktrees', 'taken'), { recursive: true });
     await expect(client.call('session.create', { cwd: repo, prompt: 'hi', worktree: { name: 'taken', baseRef: { branch: 'main' } } })).rejects.toMatchObject({ code: 'GIT_FAILED' });
     expect(created).toEqual([]);
+  });
+
+  describe('a worktree whose session never got in it', () => {
+    const setUp = async () => {
+      const created: Array<{ cwd?: string }> = [];
+      const { client } = connect({ sdk: fakeSdk(created), path: process.env.PATH ?? '', spawnPty: async () => () => ({ pid: 999_996_001, onData: () => ({ dispose() {} }), onExit: () => ({ dispose() {} }), write() {}, resize() {}, kill() {} }) });
+      const repo = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-again-')));
+      cleanups.push(() => rmSync(repo, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }));
+      await git(repo, ['init', '-q', '-b', 'main']);
+      writeFileSync(join(repo, 'a.txt'), 'one\n');
+      writeFileSync(join(repo, '.env'), 'KEY=1\n');
+      writeFileSync(join(repo, '.gitignore'), '.env\n.claude\n');
+      writeFileSync(join(repo, '.worktreeinclude'), '.env\n');
+      await git(repo, ['add', '.']);
+      await git(repo, ['-c', 'user.name=T', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'first']);
+      await client.call('projects.add', { path: repo });
+      const start = async () => (await client.call('session.create', { cwd: repo, prompt: 'hi', worktree: { name: 'fox', baseRef: { branch: 'main' } } })).sessionId;
+      const failed = (id: string) => until(async () => (await client.call('hosts.list', {})).hosts.find((h) => h.sessionId === id)?.state === 'error');
+      return { client, created, repo, start, failed, folders: () => readdirSync(join(repo, '.claude', 'worktrees')), fox: join(repo, '.claude', 'worktrees', 'fox') };
+    };
+    const failingHook = (repo: string) => writeFileSync(join(repo, '.git', 'hooks', 'post-checkout'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+
+    it('is used by the next start when that one was stopped while git made it', async () => {
+      const { client, created, repo, start, folders, fox } = await setUp();
+      await client.call('actions.save', { projectRoot: repo, action: { id: 'install', name: 'Install', command: 'npm ci', runOnWorktreeCreate: true } });
+      await client.call('session.close', { sessionId: await start() });
+      const sessionId = await start();
+      await until(async () => created.length === 1);
+      expect([created[0]!.cwd, folders()]).toEqual([fox, ['fox']]);
+      // Set up once, for the session that is in it.
+      const setups = async () => (await client.call('terminal.list', {})).terminals.map((t) => t.sessionId);
+      await until(async () => (await setups()).includes(sessionId));
+      expect(await setups()).toEqual([sessionId]);
+      // A session got in it now, so its name is taken, also once that one ended.
+      await client.call('session.close', { sessionId });
+      await expect(start()).rejects.toMatchObject({ code: 'GIT_FAILED' });
+    });
+
+    it('is used by the next start when a post-checkout hook failed, with the files a new one gets', async () => {
+      const { created, repo, start, failed, folders, fox } = await setUp();
+      failingHook(repo);
+      await failed(await start());
+      expect(existsSync(join(fox, '.env'))).toBe(false);
+      await start();
+      await until(async () => created.length === 1);
+      expect([created[0]!.cwd, folders(), existsSync(join(fox, '.env'))]).toEqual([fox, ['fox'], true]);
+    });
+
+    it('stays as it is when it misses files, and the next starts go on in one with another name', async () => {
+      const { created, repo, start, failed, folders, fox } = await setUp();
+      failingHook(repo);
+      await failed(await start());
+      rmSync(join(fox, 'a.txt'));
+      // The hook fails for the new one too, so it takes one more.
+      await failed(await start());
+      await start();
+      await until(async () => created.length === 1);
+      const other = folders().filter((name) => name !== 'fox');
+      expect([other.length, created[0]!.cwd]).toEqual([1, join(repo, '.claude', 'worktrees', other[0]!)]);
+      expect(readdirSync(fox)).not.toContain('a.txt');
+    });
+
+    it('is left alone when another session is in it', async () => {
+      const { client, created, repo, start, failed, fox } = await setUp();
+      failingHook(repo);
+      await failed(await start());
+      await client.call('session.create', { cwd: fox, prompt: 'here' });
+      await failed(await start());
+      await start();
+      await until(async () => created.length === 2);
+      expect(created[0]!.cwd).toBe(fox);
+      expect(created[1]!.cwd).not.toBe(fox);
+      expect(dirname(created[1]!.cwd!)).toBe(dirname(fox));
+    });
   });
 
   it('switches the branch of a checkout, keeps uncommitted work and refuses while Claude works there', async () => {

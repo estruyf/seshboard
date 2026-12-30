@@ -22,8 +22,8 @@ export function restartAsNew(
   if (!first) {
     return { cwd: host.cwd, choices: { ...settings, workspace: 'current', baseRef: 'fresh', branch: '' }, worktree: false, currentBranch: null, profileId: host.profileId };
   }
-  // The session moves to its worktree once that is made (`.claude/worktrees/<name>`).
-  const made = first.worktree && host.cwd.replaceAll('\\', '/').concat('/').includes(`/.claude/worktrees/${first.worktreeName}/`);
+  // The session moves to its worktree once that is made, wherever a WorktreeCreate hook puts it. Until then it is where it started.
+  const made = first.worktree && host.cwd !== first.cwd;
   const { github, ...rest } = first;
   return {
     ...rest,
@@ -33,4 +33,16 @@ export function restartAsNew(
     profileId: host.profileId,
     ...(github ? { github: made ? { origin: github.origin } : github } : {}),
   };
+}
+
+/**
+ * The line under the message box of a session that doesn't run here. `restarts`: the session a message starts again
+ * (`restartAsNew`), else null.
+ */
+export function notRunningText(restarts: string | null, failed: boolean, elsewhere: string | null): string {
+  // Whether it asked for a new worktree isn't known here, so where it goes is said.
+  if (restarts && !startedWith.has(restarts)) return 'Sending starts it again in this folder, without a new worktree.';
+  if (failed) return 'Last run failed. Send a message to start it again.';
+  if (elsewhere) return `Open in ${elsewhere}, not in Seshboard.`;
+  return 'Not running in Seshboard. Send a message to pick it up here.';
 }

@@ -260,7 +260,7 @@ export type BrowserTabsHandoff = Record<string, unknown>;
 export const PAGE_TAB_PREFERENCE = "seshboardTab";
 
 /** What goes to a session's message in another window: a quote of a page or an element picked on it (from its browser window), or text and chips for a session that has a window of its own, such as what a canvas composed (from the main window). `soft`: a dialog or a permission card keeps the focus. */
-export type BrowserMessageItem = { kind: "quote"; text: string; url: string } | { kind: "element"; element: PickedElement } | { kind: "text"; text: string; items: ContextItem[]; soft: boolean; /** Pictures for the box, as Attach images adds them (the browser extension's screenshot). */ images?: ImageAttachment[] };
+export type BrowserMessageItem = { kind: "quote"; text: string; url: string } | { kind: "element"; element: PickedElement } | { kind: "text"; text: string; items: ContextItem[]; soft: boolean; /** Pictures for the box, as Attach images adds them (the browser extension's screenshot). */ images?: ImageAttachment[]; /** False: it only waits in the box, which doesn't take the focus. */ front?: boolean };
 
 /** A key press a pop-out hands to the main window (an app-wide shortcut: the palette, search, New session…). */
 export interface ForwardedKeys {

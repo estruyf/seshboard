@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { SessionHostInfo } from '@seshboard/protocol/client';
 import { startedWith, startNewSession, type NewSessionStart, type StartDeps } from '../newSession/startSession.ts';
-import { restartAsNew } from './restartAsNew.ts';
+import { notRunningText, restartAsNew } from './restartAsNew.ts';
 
 const host = (over: Partial<SessionHostInfo> = {}): SessionHostInfo => ({
   sessionId: 's1',
@@ -70,8 +70,29 @@ describe('a start in a new worktree that failed', () => {
 
   it('uses the worktree that was made before it failed', async () => {
     await startNewSession({ ...asked, worktreeName: 'calm-blue-fox' }, deps);
-    for (const cwd of ['/work/acme-store/.claude/worktrees/calm-blue-fox', 'C:\\acme\\.claude\\worktrees\\calm-blue-fox\\apps']) {
+    // The last one is where a WorktreeCreate hook may put it.
+    for (const cwd of ['/work/acme-store/.claude/worktrees/calm-blue-fox', 'C:\\acme\\.claude\\worktrees\\calm-blue-fox\\apps', '/trees/calm-blue-fox']) {
       expect(restartAsNew(host({ cwd }), fresh)).toMatchObject({ cwd, worktree: false, choices: { workspace: 'current', branch: '' } });
     }
+  });
+
+  it('asks for a new one from the subfolder it started in', async () => {
+    await startNewSession({ ...asked, cwd: '/work/acme-store/apps/web' }, deps);
+    expect(restartAsNew(host({ cwd: '/work/acme-store/apps/web' }), fresh)).toMatchObject({ cwd: '/work/acme-store/apps/web', worktree: true });
+  });
+
+  it('keeps the pull request it is for, whose branch the worktree has once it is made', async () => {
+    const github = { origin: { type: 'pr' as const, repo: 'o/r', number: 151, readOnly: false }, worktreeFrom: { branch: 'feat/issue-start', pullRequest: 151 } };
+    await startNewSession({ ...asked, github }, deps);
+    expect(restartAsNew(host(), fresh)!.github).toEqual(github);
+    expect(restartAsNew(host({ cwd: '/work/acme-store/.claude/worktrees/x' }), fresh)!.github).toEqual({ origin: github.origin });
+  });
+
+  it('says that no worktree is made when it isn’t known whether one was asked for', async () => {
+    await startNewSession(asked, deps);
+    expect(notRunningText('s1', true, null)).toBe('Last run failed. Send a message to start it again.');
+    expect(notRunningText('from-before-a-reload', true, null)).toBe('Sending starts it again in this folder, without a new worktree.');
+    expect(notRunningText(null, false, 'Terminal')).toBe('Open in Terminal, not in Seshboard.');
+    expect(notRunningText(null, false, null)).toBe('Not running in Seshboard. Send a message to pick it up here.');
   });
 });

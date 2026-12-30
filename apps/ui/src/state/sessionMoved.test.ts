@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { NO_TABS, ownerTabs } from '../components/webPreview/browserTabs.ts';
+import { canvasPageElement, canvasPageKey, dropCanvasPage, showCanvasPage } from '../components/canvas/canvasPages.ts';
 import { useCanvasPanels } from './canvasPanelStore.ts';
 import { useCanvasView } from './canvasViewStore.ts';
 import { useDiffComments } from './diffCommentsStore.ts';
@@ -61,6 +62,18 @@ describe('a session that goes on under another id', () => {
       [['s2', '/work'], ['s10', '/ten']],
       [['s2\nboard', '/other'], ['s10\nboard', '/else']],
     ]);
+  });
+
+  it('keeps the pages of its canvases', () => {
+    const element = { dataset: {}, style: {}, setAttribute: () => {}, addEventListener: () => {}, remove: () => {} };
+    vi.stubGlobal('document', { createElement: () => element, body: { append: () => {} } });
+    vi.stubGlobal('requestAnimationFrame', () => 1);
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+    showCanvasPage(canvasPageKey('s1', 'board'), 'board', 'http://127.0.0.1:1/', 'canvas-a', { isConnected: false } as HTMLElement)();
+    moveSessionState('s1', 's2');
+    expect(canvasPageElement(canvasPageKey('s2', 'board'))).toBe(element);
+    dropCanvasPage(canvasPageKey('s2', 'board'));
+    for (const name of ['document', 'requestAnimationFrame', 'cancelAnimationFrame']) vi.stubGlobal(name, undefined);
   });
 
   it('stays beside the canvas that shows it, and leaves the other canvases', () => {

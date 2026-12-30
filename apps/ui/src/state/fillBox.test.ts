@@ -51,9 +51,14 @@ describe('text and chips put in a message box', () => {
     useDrafts.setState({ images: null });
     usePopouts.getState().setIds(['s1']);
     fillBox('s1', { text: '', items: [], images }, true, false);
-    expect(bridge.browserToMessage).toHaveBeenCalledWith({ kind: 'text', text: '', items: [], soft: true, images }, 's1');
+    expect(bridge.browserToMessage).toHaveBeenCalledWith({ kind: 'text', text: '', items: [], soft: true, images, front: false }, 's1');
     expect(bridge.showSession).not.toHaveBeenCalled();
     expect(useDrafts.getState().images).toBeNull();
+    // In that window: they wait in the box, which leaves the focus where it is, as the main window does.
+    usePopouts.getState().setIds([]);
+    useDrafts.setState({ focus: null });
+    fillBox('s1', { text: '', items: [], images }, true, false);
+    expect([useDrafts.getState().images?.key, useDrafts.getState().focus]).toEqual(['s1', null]);
   });
 
   it('reach a companion whose chat has its own window', async () => {
