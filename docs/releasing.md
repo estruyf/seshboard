@@ -49,3 +49,18 @@ The website (`website/`, published at https://seshboard.app/) documents every fe
 Docs cover macOS and Windows. Shortcuts go through `<Kbd shortcut="…">` (or `keys="mod+…"`), which shows each reader the keys of their platform; words that differ use `<Os mac="Finder" windows="File Explorer" />`, and whole passages for one platform `<OnlyOn os="windows">`. Never type ⌘ or Ctrl in the text for a shortcut.
 
 The keyboard shortcuts page and the changelog page are generated at build time from `apps/ui/src/lib/shortcuts.ts` and `CHANGELOG.md`, so they need no edits. Writing rules for the docs are the same as for the app ([AGENTS.md](../AGENTS.md#ui), Copy): plain short sentences, no em dashes, the exact labels from the UI.
+
+## Where the website is hosted
+
+Cloudflare Pages (project `switchboard`, address `switchboard-3c7.pages.dev`) builds the site on every push and serves it:
+
+| Branch | Address | Search engines |
+|---|---|---|
+| `main` (the production branch) | https://seshboard.app/ | Indexed. Canonical links, sitemap and social images say `https://seshboard.app`. |
+| `dev` | https://beta.seshboard.app/ | `noindex`, with the deployment's own address |
+| Any other branch, pull requests | `https://<branch>.switchboard-3c7.pages.dev` | `noindex`, with the deployment's own address |
+
+- `buildTarget` (`website/src/plugins/indexing.mjs`) tells them apart by `CF_PAGES_BRANCH`. When the production branch changes in Cloudflare, change `PRODUCTION_BRANCH` there too: otherwise the real site says `noindex`, and no build can see that.
+- Every build checks itself at the end (`indexingProblems`) and fails on `noindex` or another address in production, and on a preview without `noindex`. Cloudflare keeps the last good deployment when a build fails.
+- `.github/workflows/website.yml` only checks that the site builds, on pull requests and on `main`. It publishes nothing.
+- After a release, check the live site: `curl -s https://seshboard.app/ | grep -oE '<(meta name="robots"|link rel="canonical")[^>]*>'` shows the canonical link on seshboard.app and nothing else.
