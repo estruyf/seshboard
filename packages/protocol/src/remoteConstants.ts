@@ -326,6 +326,16 @@ export const REMOTE_FEATURE_GIT = 'git';
 /** In `hello`'s `features`: `browser.picture`, and `browser` in `access.get`: a picture of the page a session's agent has open (#551). */
 export const REMOTE_FEATURE_AGENT_BROWSER = 'agent.browser';
 
+/** In `hello`'s `features`: the `canvases.*` methods, and for a paired computer the `canvas` stream (docs/canvases.md, On another device). */
+export const REMOTE_FEATURE_CANVASES = 'canvases';
+/** The most of a canvas's answer in one message, in bytes: small enough that a chat on the same connection doesn't wait for it. */
+export const REMOTE_CANVAS_PIECE = 192 * 1024;
+/** The same in base64. */
+export const REMOTE_CANVAS_BODY_CHARS = 256 * 1024;
+/** The most a canvas's page may send in one request, in bytes, under the channel's 4 MB line, and the same in base64. */
+export const REMOTE_CANVAS_UPLOAD = 2_500_000;
+export const REMOTE_CANVAS_UPLOAD_CHARS = 3_333_336;
+
 /** In `hello`'s `features`, to a paired computer only: `projects.icons` answers, with the pictures and emoji of the projects there. */
 export const REMOTE_FEATURE_PROJECT_ICONS = 'projects.icons';
 

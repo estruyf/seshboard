@@ -13,6 +13,7 @@ import {
   REMOTE_CHANGED_FILES,
   REMOTE_DESKTOP_ORIGIN,
   generateKeyPair,
+  isRemoteCanvasPartition,
   parseRemoteLink,
   parseBriefs,
   parseRunBriefs,
@@ -54,7 +55,8 @@ import { dialWebSocket, type ComputerLink } from './computerLink.ts';
 import { DeviceStore } from './devices.ts';
 import { TerminalManager } from '../terminals/terminalManager.ts';
 import type { SharedTerminals } from './terminalStream.ts';
-import { RemoteHub, remoteAppOrigins, type RemoteFromDevice, type RemotePipelines, type SharedGit } from './remoteHub.ts';
+import { RemoteHub, remoteAppOrigins, type RemoteFromDevice, type RemotePipelines, type SharedCanvases, type SharedGit } from './remoteHub.ts';
+import type { SharedCanvas } from './remoteView.ts';
 import { autoOf, capDiff, projectIdOf, remoteCatchUp, remoteDefaults, remoteSessions, sessionChoice, transcriptPage, type GlobalModel, type LinkWithComputer, type SessionChoice } from './remoteView.ts';
 import { APP_ORIGIN, client, handshake, open } from './testPhone.ts';
 import { generateVapidKeys } from './webPush.ts';
@@ -126,7 +128,7 @@ function runOf(id: string, parent: string | null): PipelineRunState {
   };
 }
 
-async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string; companionStarted?: string[]; relayFails?: Error; followed?: Record<string, string>; folder?: string; changesRead?: () => void; takenIdleMs?: number; agentPage?: { open: boolean; still?: boolean; busy?: Promise<void> }; filesRead?: () => void; gitAsked?: (method: string) => unknown; agentPageAsked?: () => unknown; icons?: Record<string, ProjectIcon | null>; nextPage?: () => Promise<{ at: number; line: AgentPageLine }>; statuses?: RemoteStatus[]; listed?: string[]; terminals?: TerminalInfo[] | SharedTerminals; setFlags?: (sessionId: string, flags: { pinned?: boolean; archived?: boolean }) => void | Promise<void>; scratchpads?: string } = {}) {
+async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string; companionStarted?: string[]; relayFails?: Error; followed?: Record<string, string>; folder?: string; changesRead?: () => void; takenIdleMs?: number; agentPage?: { open: boolean; still?: boolean; busy?: Promise<void> }; filesRead?: () => void; gitAsked?: (method: string) => unknown; agentPageAsked?: () => unknown; icons?: Record<string, ProjectIcon | null>; nextPage?: () => Promise<{ at: number; line: AgentPageLine }>; statuses?: RemoteStatus[]; listed?: string[]; terminals?: TerminalInfo[] | SharedTerminals; setFlags?: (sessionId: string, flags: { pinned?: boolean; archived?: boolean }) => void | Promise<void>; scratchpads?: string; canvases?: SharedCanvases } = {}) {
   const pushes: Array<{ url: string; urgency: string }> = [];
   /** Each push's VAPID header and body, apart so the tests that only count pushes stay as they are. */
   const pushBodies: Array<{ authorization: string; body: Uint8Array }> = [];
@@ -361,6 +363,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
       options.changesRead?.();
       return list;
     },
+    ...(options.canvases ? { canvases: options.canvases } : {}),
     changesNow: async (cwd) => {
       const list = await listChanges(cwd, 'uncommitted');
       options.changesRead?.();
@@ -3745,6 +3748,126 @@ describe('transcript pages', () => {
   });
 });
 
+/** Canvases as the engine gives them, each with a page of its own on a real port. `state` changes one. */
+async function fakeCanvases(of: Record<string, Array<Partial<SharedCanvas> & { id: string }>>) {
+  const opened: string[] = [];
+  const viewing = new Map<string, number>();
+  const all = new Map<string, SharedCanvas>();
+  const lists: Record<string, SharedCanvas[]> = {};
+  for (const [sessionId, canvases] of Object.entries(of)) {
+    lists[sessionId] = [];
+    for (const c of canvases) {
+      const site = http.createServer((request, response) => {
+        let body = '';
+        request.on('data', (d) => (body += d)).on('end', () => response.end(`${c.id} ${request.method} ${request.url} ${body}`));
+      });
+      await new Promise<void>((resolve) => site.listen(0, '127.0.0.1', resolve));
+      cleanups.push(() => (site.closeAllConnections(), site.close()));
+      const canvas = { source: 'project', folder: '/secret/web', cwd: '/secret/web', name: c.id, description: null, dir: '/secret/web/.seshboard/canvases/x', hash: 'h', trusted: true, state: 'stopped', held: false, url: null, title: null, partition: 'p', icon: null, error: null, newer: false, badge: null, project: null, own: false, ...c, port: (site.address() as AddressInfo).port } as SharedCanvas & { port: number };
+      all.set(c.id, canvas);
+      lists[sessionId].push(canvas);
+    }
+  }
+  const canvases: SharedCanvases = {
+    list: (sessionId) => (lists[sessionId] ?? []).map((c) => ({ ...c })),
+    open: async (_cwd, id) => {
+      opened.push(id);
+      const c = all.get(id)! as SharedCanvas & { port: number };
+      Object.assign(c, { state: 'running', url: `http://127.0.0.1:${c.port}/start` });
+      return { url: c.url!, title: 'This week' };
+    },
+    view: (_cwd, id, _viewer, on) => void viewing.set(id, (viewing.get(id) ?? 0) + (on ? 1 : -1)),
+  };
+  return { canvases, opened, viewing, change: (id: string, change: Partial<SharedCanvas>) => void Object.assign(all.get(id)!, change) };
+}
+
+describe('the canvases of a session on another device', () => {
+  const body = (answer: { body: string }) => Buffer.from(answer.body, 'base64').toString();
+
+  it('open on a phone through its connection, and only a trusted one that nobody stopped', async () => {
+    const fake = await fakeCanvases({ [SESSION]: [{ id: 'week', name: 'Weekly overview' }, { id: 'new', trusted: false }, { id: 'off', held: true }, { id: 'any', folder: null }], [HIDDEN]: [{ id: 'hidden' }] });
+    const { hub, port, on, dir } = await setup({ canvases: fake.canvases });
+    await on();
+    const { remote, connected } = await pair(hub, port);
+    const { canvases } = await remote.call('canvases.list', { sessionId: SESSION });
+    expect(canvases.map((c) => [c.name, c.trusted, c.held, c.needsProject])).toEqual([['Weekly overview', true, false, false], ['new', false, false, false], ['off', true, true, false], ['any', true, false, true]]);
+    // No folder, file or address of that computer.
+    expect(JSON.stringify(canvases)).not.toMatch(/secret|127\.0\.0\.1/);
+    const key = (id: string) => canvases.find((c) => c.id === id)!.key;
+    for (const [id, code] of [['new', 'UNTRUSTED'], ['off', 'HELD'], ['any', 'NEEDS_PROJECT']] as const) await expect(remote.call('canvases.open', { sessionId: SESSION, canvas: key(id) })).rejects.toMatchObject({ code });
+    await expect(remote.call('canvases.open', { sessionId: SESSION, canvas: 'made-up' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(remote.call('canvases.list', { sessionId: HIDDEN })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(fake.opened).toEqual([]);
+
+    const page = await remote.call('canvases.open', { sessionId: SESSION, canvas: key('week') });
+    expect(page).toMatchObject({ path: '/start', title: 'This week', canvas: { name: 'Weekly overview', state: 'running' } });
+    expect(fake.viewing.get('week')).toBe(1);
+    expect(body(await remote.call('canvases.request', { handle: page.handle, method: 'POST', path: '/api/log', body: Buffer.from('10 km').toString('base64') }))).toBe('week POST /api/log 10 km');
+    expect(readFileSync(join(dir, 'remote.log'), 'utf8')).toContain('opened the canvas "Weekly overview"');
+
+    // Another device can't use this one's handle.
+    const other = await pair(hub, port);
+    await expect(other.remote.call('canvases.request', { handle: page.handle, method: 'GET', path: '/' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+
+    // Stopped there: said so, not started again by a request.
+    fake.change('week', { state: 'stopped', url: null, held: true });
+    await new Promise((resolve) => setTimeout(resolve, 2_100));
+    await expect(remote.call('canvases.request', { handle: page.handle, method: 'GET', path: '/' })).rejects.toMatchObject({ code: 'CANVAS_STOPPED' });
+    expect(fake.opened).toEqual(['week']);
+    // The phone goes: nobody has it open any more.
+    connected.ws.close();
+    await until(() => fake.viewing.get('week') === 0);
+  });
+
+  it('tell the phone that listed them when they change, and nobody else', async () => {
+    const fake = await fakeCanvases({ [SESSION]: [{ id: 'week' }] });
+    const { hub, port, on } = await setup({ canvases: fake.canvases });
+    await on();
+    const events: Array<{ name: string; payload: unknown }> = [];
+    const { here, id } = await pairComputerHere(hub, port, (event) => events.push(event));
+    const changes = () => events.filter((e) => e.name === 'canvases.changed');
+    fake.change('week', { badge: '1' });
+    hub.canvasesChanged();
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(changes()).toEqual([]);
+    await here.call(id, 'canvases.list', { sessionId: SESSION });
+    // Nothing in it changed: nothing is sent.
+    hub.canvasesChanged();
+    await new Promise((resolve) => setTimeout(resolve, 250));
+    expect(changes()).toEqual([]);
+    fake.change('week', { state: 'failed', error: 'It broke' });
+    hub.canvasesChanged();
+    await until(() => changes().length === 1);
+    expect(changes()[0]!.payload).toMatchObject({ sessionId: SESSION, canvases: [{ state: 'failed', error: 'It broke' }] });
+  });
+
+  it('open on a paired computer with Sessions access, on a port that reaches that canvas only', async () => {
+    const fake = await fakeCanvases({ [SESSION]: [{ id: 'week', name: 'Weekly overview' }, { id: 'new', trusted: false }] });
+    const { hub, port, on } = await setup({ canvases: fake.canvases });
+    await on();
+    const { here, id } = await pairComputerHere(hub, port);
+    const { canvases } = (await here.call(id, 'canvases.list', { sessionId: SESSION })) as { canvases: Array<{ key: string }> };
+    let gone = () => {};
+    const window = { onDispose: (cleanup: () => void) => void (gone = cleanup) };
+    await expect(here.openCanvas(id, SESSION, canvases[1]!.key, window)).rejects.toMatchObject({ code: 'UNTRUSTED' });
+    const view = await here.openCanvas(id, SESSION, canvases[0]!.key, window);
+    expect(isRemoteCanvasPartition(view.partition)).toBe(true);
+    expect(view.url).toMatch(/^http:\/\/127\.0\.0\.1:\d+\/start$/);
+    const local = new URL(view.url);
+    // The canvas has that port on this same computer here, so its view got another.
+    expect(await (await fetch(view.url, { method: 'POST', body: 'hi' })).text()).toBe('week POST /start hi');
+    // Full access is still what a server or a terminal takes.
+    await expect(here.forward(id, SESSION)).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    here.closeCanvas(view.id);
+    expect(await refusal(Number(local.port))).toBe('ECONNREFUSED');
+    await until(() => fake.viewing.get('week') === 0);
+    // The window goes, and takes what it had open with it.
+    const again = await here.openCanvas(id, SESSION, canvases[0]!.key, window);
+    gone();
+    expect(await refusal(Number(new URL(again.url).port))).toBe('ECONNREFUSED');
+  });
+});
+
 describe('a companion as its own app on a phone', () => {
   const OTHER = '33333333-3333-4333-8333-333333333333';
   const other = () => ({ ...summary(OTHER, true), title: 'Not for the app' });
@@ -3783,6 +3906,31 @@ describe('a companion as its own app on a phone', () => {
     const next = parseRemoteLink(new URL(hub.startAppPairing('c1', 'Coach 2').url).hash);
     expect(next?.kind === 'app' && next.app.id).toBe(link.app.id);
     expect(next?.kind === 'app' && next.secret).not.toEqual(link.secret);
+  });
+
+  it('opens its companion’s canvases, and no other', async () => {
+    const fake = await fakeCanvases({ [SESSION]: [{ id: 'week', own: true, error: '/secret/web/canvas.mjs:3 broke', state: 'failed' }, { id: '~mine', source: 'user', name: 'My money' }], [OTHER]: [{ id: 'theirs', own: true }] });
+    const { hub, port, on, late } = await setup({ companionChat: SESSION, canvases: fake.canvases });
+    late.push(other());
+    await on();
+    const { remote, hello } = await pairApp(hub, port);
+    expect(hello.features).toContain('canvases');
+    const { canvases } = await remote.call('canvases.list', { sessionId: SESSION });
+    expect(canvases.map((c) => c.id)).toEqual(['week']);
+    expect(JSON.stringify(canvases)).not.toMatch(/secret|money/);
+    await expect(remote.call('canvases.list', { sessionId: OTHER })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    // The others by their key, which a phone with the whole remote app gets: refused all the same.
+    const phone = await pair(hub, port);
+    const mine = (await phone.remote.call('canvases.list', { sessionId: SESSION })).canvases.find((c) => c.id === '~mine')!;
+    const theirs = (await phone.remote.call('canvases.list', { sessionId: OTHER })).canvases[0]!;
+    await expect(remote.call('canvases.open', { sessionId: SESSION, canvas: mine.key })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(remote.call('canvases.open', { sessionId: SESSION, canvas: theirs.key })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(remote.call('canvases.open', { sessionId: OTHER, canvas: theirs.key })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    const page = await phone.remote.call('canvases.open', { sessionId: OTHER, canvas: theirs.key });
+    await expect(remote.call('canvases.request', { handle: page.handle, method: 'GET', path: '/' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(fake.opened).toEqual(['theirs']);
+    const own = await remote.call('canvases.open', { sessionId: SESSION, canvas: canvases[0]!.key });
+    expect(Buffer.from((await remote.call('canvases.request', { handle: own.handle, method: 'GET', path: '/x' })).body, 'base64').toString()).toBe('week GET /x ');
   });
 
   it('gets its chat over its connection, and no other session, project or event', async () => {

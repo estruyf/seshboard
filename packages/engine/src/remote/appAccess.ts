@@ -1,4 +1,4 @@
-import { remoteContract, replyImageFile, RpcError, type EventName, type EventPayload, type HandlerContext, type Handlers, type MethodName, type ParamsOf, type RemoteCompanion, type RemoteContract, type RemoteSession, type RemoteSessions, type TranscriptMessage } from '@seshboard/protocol';
+import { remoteContract, openedCanvases, replyImageFile, RpcError, sameCanvasName, type EventName, type EventPayload, type HandlerContext, type Handlers, type MethodName, type ParamsOf, type RemoteCompanion, type RemoteContract, type RemoteSession, type RemoteSessions, type TranscriptMessage } from '@seshboard/protocol';
 
 /*
  * What a companion's app on a phone may do (docs/remote-access.md, A companion as its own app): a paired device that is
@@ -67,6 +67,14 @@ export const APP_REQUESTS: { readonly [M in Method]?: Check<M> } = {
   // It only ends this connection's own watch.
   'transcript.unwatch': always,
   'session.visual': ownChat,
+  // Which canvases these are is `appCanvases`, for the list and for opening one.
+  'canvases.list': ownChat,
+  'canvases.open': ownChat,
+  // They take a handle this very connection got from `canvases.open`, and nothing else does.
+  'canvases.request': always,
+  'canvases.read': always,
+  'canvases.cancel': always,
+  'canvases.close': always,
   'session.send': ownChat,
   'session.queue.remove': ownChat,
   'session.queue.sendNow': ownChat,
@@ -127,6 +135,7 @@ const APP_EVENTS: { readonly [E in EventName<RemoteContract>]?: (payload: EventP
   'session.stream': ownChat,
   'upNext.changed': ownChat,
   'midTurnReplies.changed': ownChat,
+  'canvases.changed': ownChat,
   'limits.changed': ownChat,
   'companion.cards': ownCompanion,
   'companion.seen': ownCompanion,
@@ -250,4 +259,22 @@ const written = (text: string): string[] => {
 export function namesImage(messages: readonly TranscriptMessage[], path: string): boolean {
   if (replyImageFile(path, { relative: true }) === null) return false;
   return messages.some((m) => m.role === 'assistant' && m.blocks.some((b) => b.type === 'text' && b.text.includes('![') && written(b.text).some((text) => text.includes(path))));
+}
+
+/** What `appCanvases` reads of a canvas. */
+interface ScopedCanvas {
+  id: string;
+  name: string;
+  source: 'project' | 'user';
+  project: string | null;
+  own: boolean;
+}
+
+/**
+ * The canvases a companion's app has: its companion's own, those of the projects you picked for it, and those it opened
+ * in this chat itself. Not every other one the companion could reach: with All projects that would be a list of them.
+ */
+export function appCanvases<T extends ScopedCanvas>(canvases: readonly T[], scope: AppScope, messages: readonly TranscriptMessage[]): T[] {
+  const opened = openedCanvases(messages);
+  return canvases.filter((c) => c.own || (scope.ownProjects && c.source === 'project') || opened.some((o) => (sameCanvasName(o.canvas, c.id) || sameCanvasName(o.canvas, c.name)) && (o.project === null || c.project === null || sameCanvasName(o.project, c.project))));
 }

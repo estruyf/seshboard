@@ -1,8 +1,7 @@
 import { useEffect, useEffectEvent, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
-import { agentName, isQueuedJob, readThreads, simplePrompt, simpleQuestions, VISUAL_TOOL, type CompanionCard, type Computer, type Contract, type PlainPlaces, type RemoteCompanion, type ReplyTarget, type RemoteMessage, type RemoteSession, type RpcClient } from '@seshboard/protocol/client';
+import { type CanvasChangeCall, agentName, isQueuedJob, readThreads, simplePrompt, simpleQuestions, VISUAL_TOOL, type CompanionCard, type Computer, type Contract, type PlainPlaces, type RemoteCompanion, type ReplyTarget, type RemoteMessage, type RemoteSession, type RpcClient } from '@seshboard/protocol/client';
 import { useStableCallback } from '../../lib/useStableCallback.ts';
 import { toast } from '../../state/toastStore.ts';
-import { CanvasChangeCard } from '../canvas/CanvasChangeCard.tsx';
 import { chatItems } from '../companions/chatItems.ts';
 import { CompanionCardView } from '../companions/CompanionCardView.tsx';
 import type { SimpleChatValue, SimpleJob } from '../simple/SimpleChatContext.ts';
@@ -26,8 +25,10 @@ import { RemoteVisual } from '../transcript/RemoteVisual.tsx';
  * Simple chat for a session on another computer: the same rows as a chat here (`simpleItems`), drawn as remote text and
  * answered there. Null in Detailed. A quote goes to its message, reading older ones first when it isn't here yet.
  */
-export function useRemoteSimpleChat({ on, client, computer, session, rowId, companion, messages, items, cards, jobs, working, send, reply, scroller, atBottom, loadEarlier }: {
+export function useRemoteSimpleChat({ on, changeCard, client, computer, session, rowId, companion, messages, items, cards, jobs, working, send, reply, scroller, atBottom, loadEarlier }: {
   on: boolean;
+  /** What a canvas's action changed, as in Detailed. */
+  changeCard(call: CanvasChangeCall): ReactNode;
   client: RpcClient<Contract>;
   computer: Computer;
   session: RemoteSession;
@@ -138,8 +139,7 @@ export function useRemoteSimpleChat({ on, client, computer, session, rowId, comp
       if (!companion) return;
       await callComputer(client, computer.id, 'companion.question', { id: companion.id, questionId: asked.id, ...(choice === null ? { action: 'not-now' as const } : { action: 'answer' as const, choice }) });
     },
-    // The canvas runs on that computer: the card only says what changed, without Show and Undo.
-    changeCard: (call) => <CanvasChangeCard call={call} color={companion?.color ?? null} canvasName={companion?.canvasName ?? call.canvas} />,
+    changeCard: (call) => changeCard(call),
     now,
   };
   const renderTurn = (turn: string, steps: readonly unknown[]) => {

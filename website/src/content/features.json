@@ -4978,7 +4978,7 @@
     },
     {
       "id": "feature:access-panel",
-      "name": "What an agent uses now and what it can reach, in the Access panel",
+      "name": "What an agent uses now and what it can reach, with its permission rules, in the Access panel; Add folder… gives a session or its project another folder",
       "page": "sessions/tool-rail"
     },
     {
@@ -6675,6 +6675,11 @@
       "id": "feature:canvases",
       "name": "Canvases: a project's own web apps (.seshboard/canvases) on a session's rail, each in a side panel, run after you trust it; the agent lists, opens and uses them, and writes one when asked",
       "page": "canvases/overview"
+    },
+    {
+      "id": "feature:remote-canvases",
+      "name": "Canvases on other devices: a session's or companion's canvases open beside its chat on a paired computer, full screen on your phone and in a companion's own app (that companion's only); they run on their own computer, need trust there, and are offered when the agent opens or names one, never opened by themselves",
+      "page": "remote-access"
     },
     {
       "id": "feature:my-canvases",

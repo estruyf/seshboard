@@ -7,6 +7,7 @@ import { useDiffComments } from './diffCommentsStore.ts';
 import { panelDraft, usePanelDrafts } from './panelDraftsStore.ts';
 import { usePreferences } from './preferencesStore.ts';
 import { commitsOf } from '../components/computers/changesThere.ts';
+import { keepRemoteCanvases, useRemoteCanvasStore, type RemoteCanvasView } from './remoteCanvasStore.ts';
 import { moveSessionState } from './sessionMoved.ts';
 import { readSessionView } from './sessionView.ts';
 import { useWebPreview } from './webPreviewStore.ts';
@@ -74,6 +75,25 @@ describe('a session that goes on under another id', () => {
     expect(canvasPageElement(canvasPageKey('s2', 'board'))).toBe(element);
     dropCanvasPage(canvasPageKey('s2', 'board'));
     for (const name of ['document', 'requestAnimationFrame', 'cancelAnimationFrame']) vi.stubGlobal(name, undefined);
+  });
+
+  it('keeps the ports of its canvases on another computer, and asks again for one still opening', () => {
+    const view: RemoteCanvasView = { computerId: 'mac', id: 'v1', url: 'http://127.0.0.1:1/', partition: 'p', opening: false, problem: null, stale: false, usedAt: 1 };
+    const [from, to] = ['remote:mac:s1', 'remote:mac:s2'];
+    useRemoteCanvasStore.setState({
+      lists: new Map([[from, []]]),
+      views: new Map([[canvasPageKey(from, 'board'), view], [canvasPageKey(from, 'late'), { ...view, id: null, opening: true }], [canvasPageKey('remote:mac:s10', 'board'), view]]),
+    });
+    const call = vi.fn(async () => ({}));
+    // As `useCanvasSync` does whenever the open panels change.
+    const off = useCanvasPanels.subscribe(({ open }) => keepRemoteCanvases({ call } as never, new Set([...open].flatMap(([id, keys]) => [...keys].map((key) => canvasPageKey(id, key))))));
+    useCanvasPanels.setState({ open: new Map([[from, ['board', 'late']], ['remote:mac:s10', ['board']]]), folders: new Map(), projects: new Map() });
+    moveSessionState(from, to);
+    off();
+    const { views, lists } = useRemoteCanvasStore.getState();
+    expect([...views.keys()]).toEqual([canvasPageKey(to, 'board'), canvasPageKey('remote:mac:s10', 'board')]);
+    expect([...lists.keys()]).toEqual([to]);
+    expect(call).not.toHaveBeenCalled();
   });
 
   it('stays beside the canvas that shows it, and leaves the other canvases', () => {

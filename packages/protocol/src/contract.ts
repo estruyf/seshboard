@@ -92,7 +92,7 @@ import { PersonaDraftSchema, PersonaIdSchema, PersonaSchema } from './personaSch
 import { PromptScope, SavedPrompt, SavedPromptId, SavedPromptInput } from './savedPromptSchema.ts';
 import { GithubIssueDetail, GithubOrigin, GithubPrDetail, GithubReason, GithubSearchResult } from './github.ts';
 import { CompanionTarget, TabMode } from './companion.ts';
-import { AgentPageInput, AgentPageLine, AgentPolicySchema, DeviceName, RemoteSettings, RemoteStatus, RemoteTheme } from './remote.ts';
+import { AgentPageInput, AgentPageLine, AgentPolicySchema, DeviceName, RemoteCanvas, RemoteSettings, RemoteStatus, RemoteTheme } from './remote.ts';
 import { AGENT_LEVELS } from './agentPolicy.ts';
 import { COMPUTER_ACCESS } from './computerConstants.ts';
 import { ComputerColorSchema, ComputerEvent, ComputerMethodSchema, ComputerNameSchema, ComputerNotifySchema, ComputersStatus, ForwardedServer } from './computers.ts';
@@ -1036,10 +1036,17 @@ export const contract = {
       params: z.object({ sessionId: SessionId.optional(), cwd: AbsolutePath, refresh: z.boolean().default(false), reload: z.boolean().default(false), profileId: ProfileId.optional() }),
       result: Capabilities,
     },
-    /** What a session may reach without asking: folders, web sites and its sandbox (the Access panel). */
+    /** What a session may reach without asking: folders, permission rules, web sites and its sandbox (the Access panel). */
     'session.access': { params: z.object({ sessionId: SessionId, cwd: AbsolutePath }), result: SessionAccess },
     /** Takes a site back from a session, or from its whole project: the browser tools ask again there. */
     'session.access.removeSite': { params: z.object({ sessionId: SessionId, site: AccessSite }), result: z.object({}) },
+    /**
+     * Adds a folder to a Claude Code session, as if it were its own, or to every session of its project. A running one
+     * has it at once, and it stays when the session stops and starts again.
+     */
+    'session.access.addFolder': { params: z.object({ sessionId: SessionId, cwd: AbsolutePath, path: AbsolutePath, scope: z.enum(['session', 'project']) }), result: z.object({}) },
+    /** Removes a folder added there (`AccessFolder.added`). One from a settings file or a card stays. */
+    'session.access.removeFolder': { params: z.object({ sessionId: SessionId, cwd: AbsolutePath, path: AbsolutePath, scope: z.enum(['session', 'project']) }), result: z.object({}) },
     /**
      * Drops every cached list of skills and commands, so skills added or removed on disk show up.
      * Running sessions re-read their skill folders when they next list them; windows get `commands.changed`.
@@ -2410,6 +2417,15 @@ export const contract = {
      * when it is taken over. It ends with the watching, and when the connection drops. What is typed is never logged.
      */
     'computers.pageInput': { params: z.object({ computerId: z.string().min(1).max(100), sessionId: SessionId, input: AgentPageInput }), result: z.object({}) },
+    /**
+     * Opens a canvas of a session on another computer (`canvases.list` there): it runs there, and its page comes through
+     * a port here, open until `computers.closeCanvas` or until the window goes. `canvas` is what it is now.
+     */
+    'computers.openCanvas': {
+      params: z.object({ computerId: z.string().min(1).max(100), sessionId: SessionId, canvas: z.string().min(1).max(100) }),
+      result: z.object({ id: z.string(), url: z.string(), title: z.string().nullable(), partition: z.string(), canvas: RemoteCanvas }),
+    },
+    'computers.closeCanvas': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({}) },
     'computers.unwatchPage': { params: z.object({ computerId: z.string().min(1).max(100), sessionId: SessionId }), result: z.object({}) },
     /**
      * Continues a session in an editor's Claude Code extension: stops it here and waits for its process to exit,

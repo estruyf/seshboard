@@ -1811,4 +1811,15 @@ export const migrations: readonly string[] = [
   ALTER TABLE companions ADD COLUMN duties_untold INTEGER NOT NULL DEFAULT 0;
   UPDATE companions SET duties_untold = 1 WHERE id IN (SELECT companion_id FROM companion_duties WHERE on_ = 1);
   `,
+  // v133: folders you added in the Access panel (`AddedFolders`), for one session (`owner` is its id) or for every session
+  // of a project (its root). Your choice: keep it.
+  `
+  CREATE TABLE access_folders (
+    scope    TEXT NOT NULL CHECK (scope IN ('session', 'project')),
+    owner    TEXT NOT NULL,
+    path     TEXT NOT NULL,
+    added_at INTEGER NOT NULL,
+    PRIMARY KEY (scope, owner, path)
+  );
+  `,
 ];
