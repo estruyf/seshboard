@@ -43,17 +43,16 @@ export class RoutedHostManager extends HostManager {
   }
 
   override async interrupt(sessionId: string, upNext: 'hold' | 'continue' = 'hold', background: 'spare' | 'stop' = 'spare'): Promise<void> {
-    const other = this.providerRunning(sessionId);
+    // Not `providerRunning`: a message can be on its way while the session closes or opens.
+    const other = this.providerFor(sessionId);
     if (!other) return super.interrupt(sessionId, upNext, background);
     if (background === 'stop') await other.stopBackground(sessionId);
     return other.interrupt(sessionId, upNext);
   }
 
   override inTurn(sessionId: string): boolean {
-    const other = this.providerRunning(sessionId);
-    if (!other) return super.inTurn(sessionId);
-    const state = other.list().hosts.find((h) => h.sessionId === sessionId)?.state;
-    return state === 'starting' || state === 'running' || state === 'needs-you';
+    const other = this.providerFor(sessionId);
+    return other ? other.inTurn(sessionId) : super.inTurn(sessionId);
   }
 
   override stopBackground(sessionId: string): Promise<void> {
@@ -128,7 +127,7 @@ export class RoutedHostManager extends HostManager {
 
   /** Another provider's session is stopped: the next message starts it again, with its new settings. */
   override async restart(sessionId: string): Promise<void> {
-    const other = this.providerRunning(sessionId);
+    const other = this.providerFor(sessionId);
     if (other) return other.close(sessionId);
     return super.restart(sessionId);
   }
@@ -152,7 +151,7 @@ export class RoutedHostManager extends HostManager {
   }
 
   override async release(sessionId: string): Promise<void> {
-    const other = this.providerRunning(sessionId);
+    const other = this.providerFor(sessionId);
     return other ? other.close(sessionId) : super.release(sessionId);
   }
 
@@ -168,7 +167,7 @@ export class RoutedHostManager extends HostManager {
   }
 
   override async sendQueuedNow(sessionId: string, id: string): Promise<void> {
-    const other = this.providerRunning(sessionId);
+    const other = this.providerFor(sessionId);
     return other ? other.sendQueuedNow(sessionId, id) : super.sendQueuedNow(sessionId, id);
   }
 
@@ -216,7 +215,7 @@ export class RoutedHostManager extends HostManager {
   }
 
   override close(sessionId: string): void {
-    const other = this.providerRunning(sessionId);
+    const other = this.providerFor(sessionId);
     if (other) void other.close(sessionId);
     else super.close(sessionId);
   }

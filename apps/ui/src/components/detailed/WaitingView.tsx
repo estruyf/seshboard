@@ -137,7 +137,7 @@ export function WaitingView({ hidden }: { hidden: boolean }) {
     );
   const handledCount = chat.handled.length + handledJobs.length;
   return (
-    <div ref={root} onKeyDown={onKeyDown} className={`min-h-0 flex-1 flex-col ${hidden ? 'hidden' : 'flex'}`} data-waiting-view={mode}>
+    <div ref={root} onKeyDown={onKeyDown} {...chat.links} className={`min-h-0 flex-1 flex-col ${hidden ? 'hidden' : 'flex'}`} data-waiting-view={mode}>
       <div className="flex shrink-0 items-center gap-2 px-6 pt-3 pb-2 @max-[560px]:px-3">
         <SegmentedControl<Mode>
           mode="radio"

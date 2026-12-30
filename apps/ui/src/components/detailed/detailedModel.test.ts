@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { parseCompanionReply, questionAnswerMessage, writeCompanionReply, writeSessionUpdate, type ThreadJob } from '@seshboard/protocol/client';
-import { groupActivity, type DisplayItem } from '../transcript/displayItems.ts';
+import { groupActivity, type DisplayItem, type RenderItem } from '../transcript/displayItems.ts';
 import { detailedModel, firstLineOf, latestAbout, newFrom, newInChat, saidOf, threadEntries, threadReply, threadSeen } from './detailedModel.ts';
 
 const LOGIN: ThreadJob = { id: 'job-a', title: 'Fix login redirect', startedAt: 2 };
@@ -105,6 +105,17 @@ describe('a thread’s pane', () => {
     const made = model(items);
     expect(made.inThread('one').map((row) => row.key)).toEqual(['s1', 'r1', 'both']);
     expect(threadEntries(made, made.asks.threads.get('two')!).map((entry) => entry.key)).toEqual(['s2', 'link:both']);
+  });
+
+  it('has the place of a request, and what you answered for it on a line in the thread and the chat', () => {
+    at = 0;
+    const items = [user('one', 'Login'), starts('a', LOGIN), says('s1')];
+    const call = { toolUseId: 'a', createdAt: 2 };
+    const answered = { kind: 'companion-question', key: 'answered', at: 9, answered: { call } } as unknown as RenderItem;
+    const made = detailedModel({ rows: [...groupActivity(items), answered], flow: items, jobs: [LOGIN], questions: [], handled: [], now: 1_000 });
+    expect(made.placeRequest(call)).toBe('one');
+    expect(made.inThread('one').map((row) => row.key)).toContain('answered');
+    expect(made.main.map((row) => row.key)).toContain('answered');
   });
 
   it('sends the companion a reply to its root, also one nobody wrote in yet', () => {

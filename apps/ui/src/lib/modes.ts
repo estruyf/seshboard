@@ -32,6 +32,14 @@ export const MODE_DOT: Partial<Record<PermissionMode, string>> = {
 /** Modes offered in menus. Bypass is left out on purpose. */
 export const MODE_CHOICES: PermissionMode[] = ['default', 'acceptEdits', 'plan', 'auto', 'dontAsk'];
 
+/**
+ * The modes a menu offers for a session: its provider's own (`own`), else Claude Code's. The current one is always
+ * there, so the checked one shows.
+ */
+export function offeredModes(own: readonly Pick<ProviderMode, 'value'>[] | null | undefined, current: PermissionMode): PermissionMode[] {
+  return [...new Set([...(own ? own.map((m) => m.value) : MODE_CHOICES), current])];
+}
+
 /** ⇧Tab cycles like the Claude Code CLI. */
 export function nextMode(mode: PermissionMode): PermissionMode {
   const cycle: PermissionMode[] = ['default', 'acceptEdits', 'plan'];

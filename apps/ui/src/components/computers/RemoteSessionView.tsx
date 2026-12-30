@@ -3,7 +3,7 @@ import { RemoteOrchestratorCrumb, RemoteOrchestratorOverview } from '../orchestr
 import { lazy, Suspense, useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
 import { ArrowDown, BookOpen, ChevronDown, ChevronRight, CornerDownLeft, Ellipsis, GitBranch, LoaderCircle, RefreshCw } from 'lucide-react';
-import { agentName, apiRetryLine, applyUpdate, NO_CONVERSATION, textAfterSend, triggerOriginOf, withEarlier, withNewest, type Computer, type Contract, type GitChanges, type PermissionDecision, type PermissionMode, type RemotePermissionMode, type QueuedMessage, type RemoteLimitStanding, type RemoteMessage, type RemotePrompt, type RemoteSession, type RpcClient, type SendMode, type SlashCommand } from '@seshboard/protocol/client';
+import { agentName, apiRetryLine, applyUpdate, NO_CONVERSATION, textAfterSend, triggerOriginOf, withEarlier, withNewest, type Computer, type Contract, type GitChanges, type PermissionDecision, type PermissionMode, type RemotePermissionMode, type QueuedMessage, type RemoteLimitStanding, type RemoteMessage, type RemotePrompt, type RemoteSession, type RpcClient, type SendMode, type SlashCommand, providerProfileOf, REMOTE_FEATURE_PROVIDER_EFFORT, type RemoteModel, type Effort } from '@seshboard/protocol/client';
 import { MODE_DOT, MODE_LABEL } from '../../lib/modes.ts';
 import { ariaKeysFor, ariaShortcut, formatKeys, keysFor, matches, modKey, shortcutGlyphs } from '../../lib/shortcuts.ts';
 import { draftAfterSend, loadRemoteDraft, remoteSessionDraftKey, saveRemoteDraft } from '../../state/remoteDrafts.ts';
@@ -112,7 +112,7 @@ import { applyStream, awayBanner, inBackground, NOT_STREAMING, remoteDisplay, re
 import { keepTranscript, keptTranscript } from './keptTranscripts.ts';
 import { RemoteAttachButton, RemoteAttachmentList, useRemoteAttachments } from './RemoteAttachments.tsx';
 import { useRemoteOptions } from './RemoteChips.tsx';
-import { remoteModelChoice, remoteModelLabel, remoteTakesEffort } from './remoteNewSession.ts';
+import { remoteModelChoice, remoteModelLabel, remoteTakesEffort, remoteProviderChips } from './remoteNewSession.ts';
 import { ComposerChipRow } from '../composer/ComposerChips.tsx';
 import { ComposerTray } from '../composer/ComposerTray.tsx';
 import { ReadOnlyNotice } from '../providers/ReadOnlyNotice.tsx';
@@ -159,7 +159,9 @@ import { RelayRow, ReplyQuote, ReplyStrip } from '../companions/CompanionReplyPa
 import { useCompanionReplies } from '../../state/companionReplyStore.ts';
 import { tabPanelId } from '../detailed/CompanionTabs.tsx';
 import { DetailedChatContext } from '../detailed/DetailedChatContext.ts';
+import { threadDraftKey } from '../detailed/useDetailedChat.ts';
 import { saidOf } from '../detailed/detailedModel.ts';
+import { AskInChat, ChatAsks } from '../detailed/asks.tsx';
 import { MessageFrame } from '../detailed/MessageFrame.tsx';
 import { FIND_ROOM, NewsPill } from '../detailed/NewsPill.tsx';
 import { WritingRow } from '../detailed/MessageRow.tsx';
@@ -797,7 +799,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
       />
     </Suspense>
   );
-  // Anywhere else in the view (reading mode, a companion's thread, the Ask panel, a plan's card) links go to the system
+  // Anywhere else in the view (reading mode, the Ask panel, a plan's card) links go to the system
   // browser; a localhost one is still on that computer. It sits on the view's root, so a new panel can't miss it.
   const openLinkOutside = (event: ReactMouseEvent<HTMLElement>) => {
     if (!linkTarget(event, false, false)) return;
@@ -870,7 +872,9 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
       const item = items.find((i) => i.key === key);
       return item && (item.kind === 'user' || item.kind === 'text') ? (item.kind === 'user' ? replyWords(item.text) : item.text) : null;
     },
-    onQuote: (text, part) => {
+    onQuote: (text, part, from) => {
+      if (detailed?.root != null && from.closest('[data-companion-thread]')) return useDrafts.getState().requestQuote(threadDraftKey(rowId, detailed.root), text);
+      if (from.closest('[data-companion-view]')) detailed?.showMessages();
       const to = session.readOnly ? null : bubblePart(part, text);
       if (!to) return useDrafts.getState().requestQuote(draftKey, text);
       useCompanionReplies.getState().setReplyTo(rowId, to);
@@ -1024,6 +1028,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     active: pane.active && !conversationHidden,
     room: threadRoomOf(bodyWidth, right.tab || showLauncher ? panelWidth : 0),
     scroller,
+    links: { onClick: openLink, onContextMenu: remember.handlers.onContextMenu },
     simple,
     streaming: written && <div className="pt-3">{written}</div>,
     composer: (sent, thread, destination, hint) =>
@@ -1248,6 +1253,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
                 <SimpleTyping line={retry ? 'This takes a little longer than usual…' : null}>{streaming.kind === 'text' && streaming.text ? <RemoteText text={streaming.text} /> : null}</SimpleTyping>
               </div>
             )}
+            {inDetailed && loaded && <ChatAsks className="" />}
             {inDetailed && !detailed?.elsewhere && written}
             {!simpleChat && !inDetailed && streaming.kind === 'text' && streaming.text && (
               <div className="text-body">
@@ -1338,7 +1344,10 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
           {runState && <RemoteRunCard client={client} computer={computer} state={runState} now={runNow} />}
           {connected && prompts.length > 0 && (
             <div className="-m-1 grid max-h-[55vh] gap-2 overflow-y-auto p-1" data-permissions>
-              {prompts.map(promptCard)}
+              {prompts.map((prompt) => {
+                const place = detailed?.value?.ownPlaces.get(prompt.requestId);
+                return place ? <AskInChat key={prompt.requestId} id={prompt.requestId} root={place.root} title={place.title}>{promptCard(prompt)}</AskInChat> : promptCard(prompt);
+              })}
             </div>
           )}
           {connected &&
@@ -1668,25 +1677,53 @@ function RemoteComposer({ client, computer, session, working, answering, onSent,
     </>
   );
   const model = options ? remoteModelChoice(options.models, session) : null;
+  // Another provider's session there has its own models, efforts and modes, asked while it runs there.
+  const providerProfile = providerProfileOf(options, session);
+  const providerProfileId = running ? (providerProfile?.id ?? null) : null;
+  const [providerModels, setProviderModels] = useState<{ profileId: string; models: RemoteModel[]; hidden: RemoteModel[]; problem: string | null } | null>(null);
+  useEffect(() => {
+    if (!providerProfileId) return;
+    let current = true;
+    // Asked again when the session's model changes: the list may have changed there since.
+    void callComputer(client, computer.id, 'providers.ready', { profileId: providerProfileId }).then(
+      (result) => current && setProviderModels({ profileId: providerProfileId, models: result.models, hidden: result.hidden ?? [], problem: result.problem }),
+      () => {},
+    );
+    return () => {
+      current = false;
+    };
+  }, [client, computer.id, providerProfileId, session.model]);
+  // Signed out or not installed there: no chips.
+  const providerChips =
+    providerProfile && options && providerModels?.profileId === providerProfile.id && !providerModels.problem
+      ? remoteProviderChips(providerProfile.provider, providerModels!, session, options.efforts, computer.features.includes(REMOTE_FEATURE_PROVIDER_EFFORT))
+      : null;
+  const setModel = (value: string) => void callComputer(client, computer.id, 'session.setModel', { sessionId: session.id, model: value || null }).catch(fail);
+  const setEffort = (effort: Effort | '') => void callComputer(client, computer.id, 'session.setEffort', { sessionId: session.id, effort: effort || null }).catch(fail);
+  // Bypass or Don't ask shows when that computer set it, but only it can pick it.
+  const setMode = (mode: PermissionMode) => {
+    if ((options?.modes as PermissionMode[] | undefined)?.includes(mode)) void callComputer(client, computer.id, 'session.setPermissionMode', { sessionId: session.id, mode: mode as RemotePermissionMode }).catch(fail);
+  };
   const controls =
-    running && options && model ? (
+    running && options && (session.provider ? providerChips : model) ? (
       <ComposerChipRow
         lead={lead}
         profile={null}
-        model={{ ...model, onChange: (value) => void callComputer(client, computer.id, 'session.setModel', { sessionId: session.id, model: value || null }).catch(fail) }}
-        effort={
-          // Only from a Seshboard that sends the effort, and for a model that takes one.
-          session.effort !== undefined && options.efforts.length > 0 && remoteTakesEffort(options.models, session.model)
-            ? { value: session.effort ?? '', levels: options.efforts, onChange: (effort) => void callComputer(client, computer.id, 'session.setEffort', { sessionId: session.id, effort: effort || null }).catch(fail) }
-            : null
-        }
-        mode={{
-          value: session.permissionMode!,
-          // Bypass shows when that computer set it, but only it can pick it.
-          onChange: (mode) => {
-            if ((options.modes as PermissionMode[]).includes(mode)) void callComputer(client, computer.id, 'session.setPermissionMode', { sessionId: session.id, mode: mode as RemotePermissionMode }).catch(fail);
-          },
-        }}
+        {...(providerChips
+          ? {
+              model: { ...providerChips.model, onChange: setModel },
+              effort: providerChips.effort && { ...providerChips.effort, onChange: setEffort },
+              mode: providerChips.mode && { ...providerChips.mode, onChange: setMode },
+            }
+          : {
+              model: { ...model!, onChange: setModel },
+              // Only from a Seshboard that sends the effort, and for a model that takes one.
+              effort:
+                session.effort !== undefined && options.efforts.length > 0 && remoteTakesEffort(options.models, session.model)
+                  ? { value: session.effort ?? '', levels: options.efforts, onChange: setEffort }
+                  : null,
+              mode: { value: session.permissionMode!, onChange: setMode },
+            })}
         disabled={!connected}
         names={REMOTE_CHIP_NAMES}
       />

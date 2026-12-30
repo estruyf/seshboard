@@ -16,6 +16,7 @@ import { useSessions } from '../../state/sessionsStore.ts';
 import { useTerminalsSync } from '../../state/terminalsStore.ts';
 import { useThemesSync } from '../../state/themeStore.ts';
 import { useUpNextSync } from '../../state/upNextStore.ts';
+import { useCanvasSync } from '../../state/useCanvasSync.ts';
 import { useCatchUpSync } from '../../state/useCatchUpSync.ts';
 import { useLooseEndsSync } from '../../state/looseEndsStore.ts';
 import { useReminderClear } from '../../state/useReminderClear.ts';
@@ -25,6 +26,7 @@ import { useHostsSync } from '../../state/useHostsSync.ts';
 import { useModsSync } from '../../state/useModsSync.ts';
 import { usePopoutsSync } from '../../state/usePopoutsSync.ts';
 import { useBrowserPopoutsSync } from '../../state/browserWindow.ts';
+import { useBrowserPanelSync } from '../../state/useBrowserPanelSync.ts';
 import { useRemoteSync } from '../../state/useRemoteSync.ts';
 import { useSessionsSync } from '../../state/useSessionsSync.ts';
 import { AddContextDialogHost } from '../composer/AddContextDialog.tsx';
@@ -88,6 +90,10 @@ export function PopoutApp({ sessionId: opened }: { sessionId: string }) {
   usePopoutsSync();
   // The session's browser can be in a window of its own: its tabs come back here when that window goes.
   useBrowserPopoutsSync();
+  // The Browser panel's profiles, favourites, bookmarks and history.
+  useBrowserPanelSync();
+  // Its canvases: the one its agent opens shows here, in the theme's colours, and the engine knows this window has it open.
+  useCanvasSync();
   useUsageSync();
   usePreferencesSync();
   useThemesSync();

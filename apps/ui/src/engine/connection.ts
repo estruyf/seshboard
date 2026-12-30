@@ -99,8 +99,9 @@ export class EngineConnection {
     }
     this.awaitingPort = false;
     const client = createRpcClient<Contract>(messagePortTransport(port));
-    // A smoke build gives the driver the port, so it can send an event the way the engine's reach the page (the render budget step).
-    if (RENDER_COUNTS) ((window as unknown as { __smoke?: { enginePort?: MessagePort } }).__smoke ??= {}).enginePort = port;
+    // A smoke build gives the driver the port, so it can send an event the way the engine's reach the page (the render budget step),
+    // and the client, to wait for what the engine says of a change the page shows ahead of it (sub-session groups).
+    if (RENDER_COUNTS) Object.assign(((window as unknown as { __smoke?: object }).__smoke ??= {}), { enginePort: port, engineClient: client });
     this.watch(client);
     this.setState({ status: 'connected', client, generation: this.generation });
   };

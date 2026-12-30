@@ -1,4 +1,5 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
+import { padTag } from '../components/composer/tags.ts';
 import {
   changedDrafts,
   countedPreview,
@@ -14,6 +15,7 @@ import {
   newDraftKey,
   newSessionDraftBanner,
   nextDraft,
+  ownDraft,
   parseDrafts,
   parseFirstPrompts,
   quitSummary,
@@ -75,6 +77,26 @@ describe('draftPreview', () => {
     expect(preview).toHaveLength(60);
     expect(preview.endsWith('…')).toBe(true);
     expect(draftPreview('word '.repeat(20), 12)).toBe('word word w…');
+  });
+
+  it('shows a tag as you see it, without the padding of its pill', () => {
+    expect(draftPreview(`fix ${padTag('@Pasted text')} `)).toBe('fix @Pasted text');
+  });
+
+  it('skips empty lines at the start, and takes Windows line ends', () => {
+    expect(draftPreview('\n\n  \r\n first\r\nsecond\r\n')).toBe('first');
+    expect(draftPreview('\n \n')).toBe('');
+  });
+
+  it('does not split the whole text for its first line', () => {
+    const split = vi.spyOn(String.prototype, 'split');
+    try {
+      const preview = draftPreview('a line\n'.repeat(4_000));
+      const calls = split.mock.calls.length;
+      expect([preview, calls]).toEqual(['a line', 0]);
+    } finally {
+      split.mockRestore();
+    }
   });
 });
 
@@ -203,6 +225,18 @@ describe('first prompts', () => {
     expect(settleFirstPrompts({ 's-1': failed }, {}, seen({ hosts: { 's-1': 'error' } }))).toBeNull();
   });
 
+  it('keeps a tag in the prompt written there a tag when a message comes back next to it', () => {
+    const tag = padTag('@Pasted text');
+    const settled = settleFirstPrompts({ 's-1': draft('Fix it', { form, startIn: '/work/app' }), [newDraftKey('/work/app')]: draft(`${tag} `) }, {}, seen());
+    expect(settled?.drafts[newDraftKey('/work/app')]!.text).toBe(`${tag}\n\nFix it`);
+    // The same for a tag in the message that comes back.
+    const back = settleFirstPrompts({ 's-1': draft(`fix ${tag} `, { form, startIn: '/work/app' }), [newDraftKey('/work/app')]: draft('Add dark mode') }, {}, seen());
+    expect(back?.drafts[newDraftKey('/work/app')]!.text).toBe(`Add dark mode\n\nfix ${tag}`);
+    // An earlier message ↑ put over it isn't what was written there.
+    const behind = settleFirstPrompts({ 's-1': draft('Fix it', { form, startIn: '/work/app' }), [newDraftKey('/work/app')]: draft('an earlier message', { behind: { text: 'mine', context: [] } }) }, {}, seen());
+    expect(behind?.drafts[newDraftKey('/work/app')]!.text).toBe('mine\n\nFix it');
+  });
+
   it('keeps a message that did start after all as an ordinary one', () => {
     const settled = settleFirstPrompts({ 's-1': draft('more', { form, startIn: '/work/app' }) }, {}, seen({ transcripts: ['s-1'] }));
     expect(settled?.drafts['s-1']).toEqual(draft('more'));
@@ -221,6 +255,42 @@ describe('first prompts', () => {
     // No first prompts saved: nothing to read; one without its choices can't go back to New session.
     expect(serializeDrafts({})).toEqual({ version: 1, drafts: {} });
     expect(parseFirstPrompts({ version: 1, drafts: {}, firstPrompts: { 's-1': { text: 'x', updatedAt: 1, images: 0, startIn: '/work/app' } } })).toEqual({});
+  });
+});
+
+describe('a draft behind an earlier message', () => {
+  const paste = { kind: 'text' as const, source: 'paste' as const, label: 'Pasted text', text: 'a log' };
+  const file = { kind: 'file' as const, path: '/repo/a.ts', directory: false };
+  const tag = padTag('@Pasted text');
+  const browsing = draft('an earlier message', { context: [{ ...file, id: 'c1' }], behind: { text: `see ${tag}`, context: [paste] } });
+
+  it('is what is kept, with its chips and those in the tray', () => {
+    const own = ownDraft(browsing)!;
+    expect(own.text).toBe(`see ${tag}`);
+    expect(own.behind).toBeUndefined();
+    expect(own.context!.map(({ id: _id, ...item }) => item)).toEqual([file, paste]);
+    expect(ownDraft(draft('mine'))).toEqual(draft('mine'));
+    // Nothing was typed: the earlier message is not yours to send.
+    expect(ownDraft(draft('an earlier message', { behind: { text: '', context: [] } }))).toBeNull();
+  });
+
+  it('is what is saved for after a restart', () => {
+    const back = parseDrafts(JSON.parse(JSON.stringify(serializeDrafts({ 's-1': browsing, 's-2': draft('an earlier message', { behind: { text: '', context: [] } }) }))));
+    expect(Object.keys(back)).toEqual(['s-1']);
+    expect(back['s-1']!.text).toBe(`see ${tag}`);
+    expect(back['s-1']!.context).toHaveLength(2);
+  });
+
+  it('stays while the box shows the earlier message, and goes when that is edited', () => {
+    const next = nextDraft(browsing, { text: 'an earlier message', attachments: [], context: [] }, 2_000);
+    expect(next?.behind).toBe(browsing.behind);
+    expect(nextDraft(browsing, { text: 'an earlier message', attachments: browsing.attachments, behind: { ...browsing.behind! } }, 2_000)).toBe(browsing);
+    expect(nextDraft(browsing, { text: 'edited', attachments: [], behind: null }, 2_000)?.behind).toBeUndefined();
+    // Only what is behind it changed: your own text is the same as the earlier message, or its chips are others.
+    const same = { text: 'an earlier message', attachments: browsing.attachments };
+    expect(nextDraft(browsing, { ...same, behind: null }, 2_000)?.behind).toBeUndefined();
+    expect(nextDraft(browsing, { ...same, behind: { ...browsing.behind!, text: 'other' } }, 2_000)?.behind?.text).toBe('other');
+    expect(nextDraft(browsing, { ...same, behind: { ...browsing.behind!, context: [] } }, 2_000)?.behind?.context).toEqual([]);
   });
 });
 

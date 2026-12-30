@@ -31,8 +31,7 @@ describe('Push helpers', () => {
   });
 });
 
-// Real pushes with hooks: slow when the whole suite runs at once.
-describe('commitAndOpen', { timeout: 30_000 }, () => {
+describe('commitAndOpen', () => {
   let repo: string;
   let remote: string;
   let scratch: string;
