@@ -270,7 +270,7 @@ import { TranscriptItem } from './TranscriptItem.tsx';
 import { useTranscript } from './useTranscript.ts';
 import { PromptOutline } from './PromptOutline.tsx';
 import { currentPrompt, isPrompt, LAND_OFFSET, MIN_PROMPTS, MIN_WIDTH, nextPrompt, outlinePrompts, previousPrompt, promptKeysBlocked, type OutlinePrompt } from './promptOutline.ts';
-import { startNewSession } from '../newSession/startSession.ts';
+import { startedWith, startNewSession } from '../newSession/startSession.ts';
 import { sameChanges } from './gitChangesRefresh.ts';
 import { restartAsNew } from './restartAsNew.ts';
 import { formatKeys, keysFor, matches as isShortcut } from '../../lib/shortcuts.ts';
@@ -2481,7 +2481,10 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
         <SavedSessionControls sessionId={sessionId} profileId={profileId} />
       ) : (
         <span className="min-w-0 truncate px-1.5 text-meta text-muted" data-session-elsewhere>
-          {hostState === 'error' ? (
+          {restart && !startedWith.has(sessionId) ? (
+            // Whether it asked for a new worktree isn't known here, so where it goes is said.
+            'Sending starts it again in this folder, without a new worktree.'
+          ) : hostState === 'error' ? (
             'Last run failed. Send a message to start it again.'
           ) : registryLive ? (
             `Open in ${ORIGIN_LABEL[registryLive.origin] || 'another Claude Code window'}, not in Seshboard.`

@@ -66,6 +66,18 @@ export function setCanvasPagesTheme(css: string): void {
 /** A page's key: the session that shows it and the canvas. */
 export const canvasPageKey = (sessionId: string, canvasId: string): string => `${sessionId}\n${canvasId}`;
 
+/** A session went on under another id (/clear): its pages are the new one's, so they stay as they are, not loaded again. */
+export function moveCanvasPages(from: string, to: string): void {
+  const prefix = canvasPageKey(from, '');
+  for (const [key, page] of [...pages]) {
+    if (!key.startsWith(prefix)) continue;
+    const next = canvasPageKey(to, key.slice(prefix.length));
+    page.element.dataset.canvasKey = next;
+    pages.delete(key);
+    pages.set(next, page);
+  }
+}
+
 /** Which pages go when there are more than `kept`: the parked ones shown longest ago. Pure, for its test. */
 export function pagesToDrop(all: ReadonlyArray<{ key: string; shown: boolean; shownAt: number }>, kept = CANVAS_PAGES_KEPT): string[] {
   const over = all.length - kept;

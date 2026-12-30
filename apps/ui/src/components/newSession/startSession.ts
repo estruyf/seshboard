@@ -106,6 +106,12 @@ export interface ClaudeSessionCreateParams {
   github?: GithubOrigin;
 }
 
+/**
+ * How each session started in this window was asked for, without its message: a start that fails before a transcript is
+ * started again the same way (`restartAsNew`). Not kept across a reload, which only costs that knowledge.
+ */
+export const startedWith = new Map<string, Omit<NewSessionStart, 'prompt' | 'attachments'>>();
+
 export type StartOutcome = { kind: 'started'; sessionId: string } | { kind: 'saved' } | { kind: 'stopped' };
 
 /** The branch to check out before starting: one other than the current, and never with a worktree. */
@@ -169,7 +175,9 @@ export const shouldPrewarm = (choices: Pick<Choices, 'workspace' | 'branch'>) =>
  * is choosing; the engine sends your message once it has picked. The prompt is kept until the session has a
  * transcript, so a Claude Code that fails before it writes one (no login) doesn't lose it.
  */
-export async function startNewSession(start: NewSessionStart, deps: StartDeps): Promise<StartOutcome> {
+export async function startNewSession(asked: NewSessionStart, deps: StartDeps): Promise<StartOutcome> {
+  // Its worktree's name is settled here, so a restart asks for the same one.
+  const start = asked.worktree ? { ...asked, worktreeName: asked.worktreeName || randomWorktreeName() } : asked;
   // Said before anything starts, instead of git's "fatal: '…' is already checked out at '…'".
   const blocked = branchBlocked(checkoutBranchFor(start.choices, start.worktree, start.currentBranch), start.checkedOutElsewhere);
   if (blocked) throw new Error(blocked);
@@ -191,6 +199,9 @@ export async function startNewSession(start: NewSessionStart, deps: StartDeps): 
   }
   const { sessionId } = created;
   deps.keep(sessionId, firstPromptOf(start));
+  // What belonged to this one start stays behind: the message, the lists as they were, what already happened.
+  const { prompt: _prompt, attachments: _attachments, saveForLater: _later, skipGate: _gate, addProject: _add, checkedOutElsewhere: _elsewhere, ...how } = start;
+  startedWith.set(sessionId, how);
   if (start.addProject && !start.fromLink) await deps.addProject(start.cwd).catch(() => {});
   deps.sidePanel?.(sessionId);
   deps.open(sessionId);

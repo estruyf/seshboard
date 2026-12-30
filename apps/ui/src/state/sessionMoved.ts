@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useEngineConnection } from '../engine/useEngine.ts';
+import { moveCanvasPages } from '../components/canvas/canvasPages.ts';
 import { moveAgentTabs } from '../components/webPreview/browserAgentTarget.ts';
 import { moveCommits } from '../components/computers/changesThere.ts';
 import { useCanvasPanels } from './canvasPanelStore.ts';
@@ -26,6 +27,8 @@ export function moveSessionState(from: string, to: string): void {
   writeSessionView(to, view);
   useDiffComments.getState().moveSession(from, to);
   usePanelDrafts.getState().moveSession(from, to);
+  // Before the panels move: what keeps pages then goes by the new id.
+  moveCanvasPages(from, to);
   useCanvasPanels.getState().moveSession(from, to);
   useCanvasView.getState().moveSession(from, to);
   moveCommits(from, to);

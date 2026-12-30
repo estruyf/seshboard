@@ -2,7 +2,9 @@ import { useEffect } from 'react';
 import { useEngineConnection } from '../engine/useEngine.ts';
 import { newDraftKey } from './drafts.ts';
 import { useDrafts } from './draftsStore.ts';
+import { fillBox } from './fillBox.ts';
 import { useLinks } from './linksStore.ts';
+import { shownElsewhere } from './popoutsStore.ts';
 import { usePreferences } from './preferencesStore.ts';
 import { localSessionId } from './remoteSelection.ts';
 import { useSessions } from './sessionsStore.ts';
@@ -36,20 +38,25 @@ export function useCompanionSync(): void {
       client.on('companion.context', ({ deliveryId, target, items, images, reveal }) => {
         let error: string | null = null;
         try {
-          const key = target.kind === 'session' ? target.sessionId : newDraftKey(target.cwd);
-          if (items.length) useDrafts.getState().addContext(key, items);
-          // Pictures (the browser extension's screenshot) go to the box as Attach images adds them, once it is on screen.
-          if (images?.length) useDrafts.getState().requestImages(key, images);
-          if (target.kind === 'session') {
-            if (reveal) {
-              useSessions.getState().select(target.sessionId);
-              useDrafts.getState().requestFocus(target.sessionId);
-            }
+          // A session in a window of its own gets it all there: its box is the one to write its draft.
+          if (target.kind === 'session' && shownElsewhere(target.sessionId)) {
+            fillBox(target.sessionId, { text: '', items, images }, true, reveal);
           } else {
-            // New session on that folder, as a link would open it; the chips are already in its box.
-            if (reveal) void useLinks.getState().open({ action: 'new-session', cwd: target.cwd, prompt: null, project: null, repo: null, autostart: false, question: false });
+            const key = target.kind === 'session' ? target.sessionId : newDraftKey(target.cwd);
+            if (items.length) useDrafts.getState().addContext(key, items);
+            // Pictures (the browser extension's screenshot) go to the box as Attach images adds them, once it is on screen.
+            if (images?.length) useDrafts.getState().requestImages(key, images);
+            if (target.kind === 'session') {
+              if (reveal) {
+                useSessions.getState().select(target.sessionId);
+                useDrafts.getState().requestFocus(target.sessionId);
+              }
+            } else {
+              // New session on that folder, as a link would open it; the chips are already in its box.
+              if (reveal) void useLinks.getState().open({ action: 'new-session', cwd: target.cwd, prompt: null, project: null, repo: null, autostart: false, question: false });
+            }
+            if (reveal) window.seshboard?.focusWindow();
           }
-          if (reveal) window.seshboard?.focusWindow();
         } catch (e) {
           error = e instanceof Error ? e.message : String(e);
         }
