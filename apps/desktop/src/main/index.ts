@@ -23285,7 +23285,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   // Needs "browser view" first: its tab and its pages in the history.
   await step('browser stop: the ✕ stops a new tab\'s first load', () => runBrowserStopStep(win, browserDeps));
   await step('browser text page: JSON and XML get a dark canvas in the dark', () => runBrowserTextPageStep(win, browserDeps));
-  await step('browser passkeys: a page, its frame from another site and its sign-in window hear at once that there are none', () => runBrowserPasskeysStep(win, browserDeps));
+  await step('browser passkeys: a page and its sign-in window hear at once that there are none, and main takes no message from them', () => runBrowserPasskeysStep(win, browserDeps));
   await step('browser suggestions: the address bar offers open tabs and pages from the history', () => runBrowserSuggestionsStep(win, browserDeps));
   await step('browser history: Back\'s list, History… by day with search, remove a page, ⌘Y and Clear all', () => runBrowserHistoryStep(win, browserDeps), { timeoutMs: 45_000 });
   await step('browser search: words refused with search off, a custom engine opens its results', () => runBrowserSearchStep(win, browserDeps));

@@ -2,7 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createServer, type Server, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
-import { BrowserWindow, session, webContents, type WebContents } from 'electron';
+import { BrowserWindow, ipcMain, session, webContents, type WebContents } from 'electron';
 import { setFieldValue, until, waitInPage } from './pageDriver.ts';
 import type { BrowserToolRequest, BrowserToolResult } from '@seshboard/protocol/bridge';
 import type { BrowserSearchEngine } from '@seshboard/protocol/client';
@@ -36,9 +36,8 @@ const PAGES: Record<string, string> = {
   '/behind-form': '<title>Smoke behind with a field</title><h1>Behind</h1><input id=words>',
   '/before-form': '<title>Smoke before the field</title><h1>Before</h1>',
   '/two-form': '<title>Smoke two with a field</title><h1>Two</h1><input id=words><div style="height:3000px"></div>',
-  // Asked before anything else in the page runs, as a sign-in does. The frame is on another site: localhost, not 127.0.0.1.
-  '/passkeys': `<title>Smoke passkeys</title>${ASK_PASSKEY}<script>const frame = document.createElement('iframe'); frame.allow = 'publickey-credentials-get *'; frame.src = 'http://localhost:' + location.port + '/passkeys-frame'; document.documentElement.append(frame);</script>`,
-  '/passkeys-frame': `<title>Smoke passkeys frame</title>${ASK_PASSKEY}`,
+  // Asked before anything else in the page runs, as a sign-in does.
+  '/passkeys': `<title>Smoke passkeys</title>${ASK_PASSKEY}`,
   // A title of its own, so "back and forward" doesn't find a tab another step left.
   '/sides': '<title>Smoke sides</title><h1>Sides</h1><a id=next href=/two>Two</a>',
   '/long': `<title>Smoke browser long ${'title '.repeat(40)}</title><h1>Long</h1>`,
@@ -1579,7 +1578,7 @@ export async function runBrowserStopStep(win: BrowserWindow, deps: BrowserSmokeD
 
 /**
  * "browser passkeys": a page that asks for a passkey hears at once that there are none (it would wait for good), and so
- * do its frame from another site and the sign-in window it opens. On Windows the system's own passkey window answers.
+ * does the sign-in window it opens. Main takes no message from either. On Windows the system's own passkey window answers.
  */
 export async function runBrowserPasskeysStep(win: BrowserWindow, deps: BrowserSmokeDeps): Promise<string> {
   if (process.platform === 'win32') return 'ok: not on Windows, which has passkeys of its own';
@@ -1598,21 +1597,25 @@ export async function runBrowserPasskeysStep(win: BrowserWindow, deps: BrowserSm
   try {
     if (!(await until(() => pageWithTitle('Smoke passkeys') !== undefined, 10_000))) return 'the page did not load';
     const page = pageWithTitle('Smoke passkeys')!;
-    const frame = () => page.mainFrame.framesInSubtree.find((f) => f.url.endsWith('/passkeys-frame'));
-    if (!(await until(() => frame() !== undefined, 5_000))) return 'its frame did not load';
     const before = new Set(BrowserWindow.getAllWindows().map((w) => w.id));
-    await page.executeJavaScript("window.open('/passkeys-frame', 'signin', 'width=400,height=400'); 1", true);
-    if (!(await until(() => (popup = BrowserWindow.getAllWindows().find((w) => !before.has(w.id) && !w.isDestroyed())) !== undefined && popup.webContents.getTitle() === 'Smoke passkeys frame', 5_000))) return 'the sign-in window did not open';
-    for (const [where, contents] of [['page', page], ['frame from another site', frame()!], ['sign-in window', popup!.webContents]] as const) {
+    await page.executeJavaScript("window.open('/passkeys', 'signin', 'width=400,height=400'); 1", true);
+    if (!(await until(() => (popup = BrowserWindow.getAllWindows().find((w) => !before.has(w.id) && !w.isDestroyed())) !== undefined && popup.webContents.getTitle() === 'Smoke passkeys', 5_000))) return 'the sign-in window did not open';
+    for (const [where, contents] of [['page', page], ['sign-in window', popup!.webContents]] as const) {
       const heard = String(await contents.executeJavaScript('window.passkey'));
       if (heard !== 'false, false, NotAllowedError') return `the ${where} heard: ${heard}`;
     }
+    // As if each had broken out of its renderer and sent main something (`refusePages`).
+    const senders: WebContents[] = [];
+    ipcMain.on('smoke-sender', (event) => senders.push(event.sender));
+    for (const sender of [page, popup!.webContents, win.webContents]) ipcMain.emit('smoke-sender', { sender });
+    if (senders.length !== 1 || senders[0] !== win.webContents) return `main took a message from ${senders.length} of a page, its sign-in window and the app's window, not from the app's window alone`;
   } finally {
+    ipcMain.removeAllListeners('smoke-sender');
     popup?.destroy();
     // The tab in front is the one this step opened.
     await js(`${q('[data-browser-tab-list] [data-browser-tab][aria-current="page"]')}?.dispatchEvent(new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true }))`);
   }
-  return 'ok: the page, its frame from another site and its sign-in window heard at once that there are no passkeys';
+  return 'ok: the page and its sign-in window heard at once that there are no passkeys, and main took no message from them';
 }
 
 /**

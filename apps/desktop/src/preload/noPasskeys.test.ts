@@ -34,13 +34,14 @@ it('refuses at once a sign-in only a passkey, a phone or this computer could ans
   await expect(credentials.get({ publicKey: {} })).rejects.toMatchObject(refused);
   await expect(credentials.get({ publicKey: { allowCredentials: [], userVerification: 'required' } })).rejects.toMatchObject(refused);
   await expect(credentials.get({ publicKey: { allowCredentials: [key('internal'), key('hybrid', 'internal')] } })).rejects.toMatchObject(refused);
+  await expect(credentials.get({ publicKey: { allowCredentials: [key('nfc', 'ble'), key('cable'), key('smart-card')] } })).rejects.toMatchObject(refused);
   await expect(credentials.get({ mediation: 'conditional', publicKey: { allowCredentials: [key('usb')] } })).rejects.toMatchObject(refused);
   await expect(credentials.create({ publicKey: { authenticatorSelection: { authenticatorAttachment: 'platform' } } })).rejects.toMatchObject(refused);
   await expect(credentials.create({ mediation: 'conditional', publicKey: {} })).rejects.toMatchObject(refused);
 });
 
 it('leaves what a USB security key can answer to Chromium', async () => {
-  for (const allowCredentials of [[key('usb')], [key('internal'), key('nfc', 'usb')], [key()], [{ id: new Uint8Array(1), type: 'public-key' }], [key('smart-card')]]) {
+  for (const allowCredentials of [[key('usb')], [key('internal'), key('nfc', 'usb')], [key()], [{ id: new Uint8Array(1), type: 'public-key' }]]) {
     await expect(credentials.get({ publicKey: { allowCredentials } })).resolves.toBe('chromium');
   }
   await expect(credentials.create({ publicKey: { authenticatorSelection: { authenticatorAttachment: 'cross-platform' } } })).resolves.toBe('chromium');
@@ -50,6 +51,12 @@ it('leaves what a USB security key can answer to Chromium', async () => {
 it('leaves other credentials, and requests that make no sense, to Chromium', async () => {
   for (const options of [undefined, null, {}, { password: true }, { publicKey: { allowCredentials: 1 } }, { publicKey: { allowCredentials: [null] } }]) await expect(credentials.get(options)).resolves.toBe('chromium');
   await expect(credentials.create({ password: { id: 'a', password: 'b' } })).resolves.toBe('chromium');
+});
+
+it('leaves a request that was cancelled already to Chromium, which gives its reason', async () => {
+  await expect(credentials.get({ signal: AbortSignal.abort(), publicKey: {} })).resolves.toBe('chromium');
+  await expect(credentials.create({ signal: AbortSignal.abort(), mediation: 'conditional', publicKey: {} })).resolves.toBe('chromium');
+  await expect(credentials.get({ signal: new AbortController().signal, publicKey: {} })).rejects.toMatchObject(refused);
 });
 
 it('says there are no passkeys, keeps the other abilities, and still looks native', async () => {

@@ -9,7 +9,7 @@ import type { LocalFilePages } from './localFilePages.ts';
 import { pageDebuggers } from './pageDebugger.ts';
 import { sentByMain, usedElsewhere } from './pageInput.ts';
 import { cancelPick, elementAt, pickElement, PICKER_WORLD } from './pagePicker.ts';
-import { acceptsLocalCertificate, audibleHold, cookieOfSite, downloadFileName, faviconCap, guardPreferences, partitionClearing, iconTooLarge, keyForWindow, CANVAS_CSS, needsCanvas, pageMenuEntries, type PageMenuEntryId, pagePermissionAllowed, popupTarget, previewKeyAction, previewNavigation, webviewAllowed } from './webPreviewRules.ts';
+import { acceptsLocalCertificate, audibleHold, cookieOfSite, downloadFileName, faviconCap, guardPreferences, partitionClearing, iconTooLarge, keyForWindow, CANVAS_CSS, lacksPasskeys, needsCanvas, pageMenuEntries, type PageMenuEntryId, pagePermissionAllowed, popupTarget, previewKeyAction, previewNavigation, webviewAllowed } from './webPreviewRules.ts';
 
 /**
  * Pages whose keys go to their window (`keysToWindow`): the window's document took the focus from them, which Chromium
@@ -163,8 +163,8 @@ function guardPartition(partition: string, deps: WebPreviewGuardDeps): Session {
   if (known) return known;
   const pageSession = session.fromPartition(partition);
   guardedSessions.set(partition, pageSession);
-  // In every page of the partition, sign-in windows and frames too: it gives a page nothing (docs/browser.md, Passkeys).
-  pageSession.registerPreloadScript({ type: 'frame', filePath: deps.pagePreload });
+  // In every page and sign-in window of the partition, not in their frames: it gives a page nothing (docs/browser.md, Passkeys).
+  if (lacksPasskeys(process.platform)) pageSession.registerPreloadScript({ type: 'frame', filePath: deps.pagePreload });
   // A few harmless ones are allowed (`pagePermissionAllowed`); the check answers as the request does.
   // A canvas's page and a sign-in window have no place the window reports (`setPageOnScreen`).
   const onScreen = (contents: WebContents | null) => isCanvasPartition(partition) || contents?.getType() !== 'webview' || pagesOnScreen.has(contents);
@@ -555,7 +555,7 @@ function guardPage(host: WebContents, guest: WebContents, deps: WebPreviewGuardD
     switch (popupTarget(url, deps.browser(), disposition)) {
       case 'window':
         // A real window, sandboxed, in the page's own session, so a sign-in reaches back to the page that opened it.
-        return { action: 'allow', overrideBrowserWindowOptions: { width: 520, height: 680, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: true } } };
+        return { action: 'allow', overrideBrowserWindowOptions: { width: 520, height: 680, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } } };
       case 'tab':
         send(host, { kind: 'popup', contentsId: guest.id, url: webPageUrl(url)! });
         break;
