@@ -62,6 +62,7 @@ function setup(extra: { reads?: boolean; turnStart?: (params: Record<string, unk
     },
     'turn/steer': () => (extra.steer?.() as never) ?? { turnId: 'turn-1' },
     'turn/interrupt': ({ turnId }) => (extra.interrupt?.(turnId) as never) ?? {},
+    'review/start': () => ({ turn: turn('turn-c'), reviewThreadId: T }),
     'thread/compact/start': () => (extra.compact?.() as never) ?? {},
     'thread/unsubscribe': () => ({}),
     'thread/backgroundTerminals/list': () => ({ data: (extra.terminals?.() ?? []) as never, nextCursor: null }),
@@ -1121,17 +1122,51 @@ describe('codexDriver', () => {
       await session.close();
     });
 
-    it('counts a message as sent when the session closes while Codex starts its turn', async () => {
-      let answer = () => {};
-      const { driver, turnStarts } = setup({ options: { messageIdMs: 200 }, turnStart: () => new Promise((resolve) => (answer = () => resolve({ turn: turn('turn-1') }))) });
+    // Your own `UserPromptSubmit` hook can still hold it then: Codex never shows it. A refused Stop says nothing about it.
+    it.each([
+      ['read', 200],
+      ['never read', 200],
+      ['never read', 1],
+      ['not known', 1],
+    ] as const)('knows whether the message that starts a turn was read when the session closes: %s (name within %i ms)', async (was, messageIdMs) => {
+      const clientId = () => all.turnStarts()[0]!.clientUserMessageId as string;
+      const all = setup({
+        options: { messageIdMs },
+        interrupt: () => {
+          if (was === 'not known') throw new Error('no active turn');
+          if (was === 'read') all.server.notify('item/started', reads(clientId()));
+          return {};
+        },
+      });
+      const { events, log } = recorder();
+      const session = await all.driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, events);
+      const sent = session.send('one', []).catch((error: Error) => error.message);
+      await vi.waitFor(() => expect(all.turnStarts()).toHaveLength(1));
+      await new Promise((resolve) => setTimeout(resolve, messageIdMs === 1 ? 20 : 0));
+      await session.close();
+      if (was === 'read') expect(await sent).toContain(`item-${clientId()}`);
+      else expect(await sent).toBe(messageIdMs === 1 ? clientId() : 'This Codex session was closed');
+      expect(log).toEqual(was === 'never read' && messageIdMs === 1 ? [`dropped ${clientId()}`] : []);
+    });
+
+    it('gives back the one that starts a turn when the app quits before Codex read it', async () => {
+      const { driver, turnStarts } = setup({ options: { messageIdMs: 1 } });
       const { events, log } = recorder();
       const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, events);
-      const sent = session.send('one', []);
-      await vi.waitFor(() => expect(turnStarts()).toHaveLength(1));
-      await session.close();
-      answer();
-      expect(await sent).toBe(turnStarts()[0]!.clientUserMessageId);
-      expect(log).toEqual([]);
+      await session.send('one', []);
+      await driver.dispose();
+      expect(log).toEqual([`dropped ${turnStarts()[0]!.clientUserMessageId}`]);
+    });
+
+    it.each(['/compact', '/review'])('gives back one that joined the turn of %s when Codex stops', async (command) => {
+      const { server, driver, turnStarts } = setup({ options: { messageIdMs: 1 }, turnStart: () => ({ turn: turn('turn-c') }) });
+      const { events, log } = recorder();
+      const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, events);
+      await session.send(command, []);
+      if (command === '/compact') server.notify('turn/started', { threadId: T, turn: turn('turn-c') });
+      await session.send('mine', []);
+      server.exit();
+      expect(log).toContain(`dropped ${turnStarts()[0]!.clientUserMessageId}`);
     });
 
     // The answer comes while `send` still waits for the message's name, and after that.
@@ -1392,7 +1427,7 @@ describe('codexDriver messages and settings that come at the wrong moment', () =
   });
 
   it('stops a compaction that Codex had not started yet when the session closes', async () => {
-    const { server, driver } = setup();
+    const { server, driver } = setup({ options: { closeWaitMs: 60_000 } });
     const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
     await session.send('/compact', []);
     const closing = session.close();
@@ -1419,17 +1454,86 @@ describe('codexDriver messages and settings that come at the wrong moment', () =
     expect(server.calls.at(-1)).toEqual({ method: 'turn/interrupt', params: { threadId: T, turnId: 'turn-1' } });
   });
 
-  it('leaves the thread to a session that opened it again while the old one still closed', async () => {
+  it.each(['has opened', 'is opening'] as const)('leaves the thread to a session that %s it again while the old one still closed', async (how) => {
     let stopped = () => {};
-    const { server, driver } = setup({ interrupt: () => new Promise((resolve) => (stopped = () => resolve({}))) });
+    let opened = () => {};
+    const { server, driver } = setup({ interrupt: () => new Promise((resolve) => (stopped = () => resolve({}))), ...(how === 'is opening' ? { resume: () => new Promise((resolve) => (opened = () => resolve({ thread: thread(T), model: 'gpt-5.5' }))) } : {}) });
     const old = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
     await old.send('one', []);
     const closing = old.close();
     await tick();
-    await driver.start({ cwd: CWD, model: null, permissionMode: 'default', resume: T }, recorder().events);
+    const again = driver.start({ cwd: CWD, model: null, permissionMode: 'default', resume: T }, recorder().events);
+    if (how === 'has opened') await again;
+    await vi.waitFor(() => expect(methods(server)).toContain('thread/resume'));
     stopped();
     await closing;
     expect(methods(server)).not.toContain('thread/unsubscribe');
+    opened();
+    await again;
+  });
+
+  it.each(['open', 'still opening'] as const)('leaves the thread to a session that is %s when an older start that hung is done and closes', async (how) => {
+    const opened: Array<() => void> = [];
+    const { server, driver, handled } = setup({ resume: () => new Promise((resolve) => opened.push(() => resolve({ thread: thread(T), model: 'gpt-5.5' }))) });
+    const open = () => driver.start({ cwd: CWD, model: null, permissionMode: 'default', resume: T }, recorder().events);
+    const old = open();
+    const again = open();
+    await vi.waitFor(() => expect(opened).toHaveLength(2));
+    if (how === 'open') {
+      opened[1]!();
+      await again;
+    }
+    opened[0]!();
+    await (await old).close();
+    expect(methods(server)).not.toContain('thread/unsubscribe');
+    opened[1]!();
+    await again;
+    server.notify('turn/started', { threadId: T, turn: turn('turn-1') });
+    expect(handled.at(-1)?.method).toBe(`${T} turn/started`);
+  });
+
+  it.each(['turn-1', 'turn-2'])('stops the turn it knows at once when it closes, and then the one that still started (%s)', async (id) => {
+    let answer = () => {};
+    const { server, driver, turnStarts } = setup({ reads: true, options: { messageIdMs: 1 }, turnStart: () => (turnStarts().length === 1 ? undefined : new Promise((resolve) => (answer = () => resolve({ turn: turn(id) })))) });
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+    await session.send('one', []);
+    const second = session.send('two', []).catch(() => {});
+    await vi.waitFor(() => expect(turnStarts()).toHaveLength(2));
+    const closing = session.close();
+    expect(server.calls.at(-1)).toEqual({ method: 'turn/interrupt', params: { threadId: T, turnId: 'turn-1' } });
+    await tick();
+    expect(methods(server)).not.toContain('thread/unsubscribe');
+    answer();
+    await Promise.all([closing, second]);
+    expect(server.calls.filter((c) => c.method === 'turn/interrupt').map((c) => (c.params as { turnId: string }).turnId)).toEqual([...new Set(['turn-1', id])]);
+    expect(methods(server).at(-1)).toBe('thread/unsubscribe');
+  });
+
+  it.each(['Stop', 'close'] as const)('waits for the second of two turns that start when the first is refused, on %s', async (how) => {
+    const starts: Array<{ resolve(value: unknown): void; reject(error: Error): void }> = [];
+    const { server, driver } = setup({ options: { messageIdMs: 1 }, turnStart: () => new Promise((resolve, reject) => starts.push({ resolve, reject })) });
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+    const first = session.send('one', []).catch((error: Error) => error.message);
+    const second = session.send('two', [], true).catch(() => {});
+    await vi.waitFor(() => expect(starts).toHaveLength(2));
+    starts[0]!.reject(new Error('refused'));
+    expect(await first).toBe('refused');
+    const done = how === 'Stop' ? session.interrupt() : session.close();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(methods(server).at(-1)).toBe('turn/start');
+    starts[1]!.resolve({ turn: turn('turn-2') });
+    await Promise.all([done, second]);
+    expect(server.calls.find((c) => c.method === 'turn/interrupt')?.params).toEqual({ threadId: T, turnId: 'turn-2' });
+    if (how === 'close') expect(methods(server).at(-1)).toBe('thread/unsubscribe');
+  });
+
+  it('keeps what you wrote with Keep planning when Codex refuses its turn', async () => {
+    const h = await hosted(setup({ turnStart: (params) => { if ((params.input as Array<{ text: string }>)[0]!.text !== 'first') throw new Error('overloaded'); } }), 'plan');
+    h.server.notify('item/completed', { threadId: T, turnId: 'turn-1', item: { type: 'plan', id: 'p', text: '# Plan' }, completedAtMs: 1 });
+    h.liveEvents[0]!.state('idle');
+    h.server.notify('turn/completed', ended('turn-1', 'completed'));
+    h.hosts.respond(h.permissions[0]!.requestId, { behavior: 'deny', message: 'Also Windows.' });
+    await vi.waitFor(() => expect(h.last()).toMatchObject({ state: 'error', error: 'overloaded', queueHold: 'error', queue: [{ text: 'Also Windows.' }] }));
   });
 
   it.each([1, 200])('gives back the message that starts a turn when a Stop came before your own hook let Codex read it (name within %i ms)', async (messageIdMs) => {
@@ -1461,7 +1565,7 @@ describe('codexDriver messages and settings that come at the wrong moment', () =
   });
 
   it.each([true, false])('has a steer in Up next when the app quits before Codex read it (an agent’s: %s)', async (agent) => {
-    const h = await hosted(setup({ options: { messageIdMs: 200 } }));
+    const h = await hosted(setup({ reads: true, options: { messageIdMs: 200 } }));
     const sent = h.hosts.send({ sessionId: h.id, text: 'late', attachments: [], mode: 'steer', agent }).catch(() => {});
     await vi.waitFor(() => expect(methods(h.server).at(-1)).toBe('turn/steer'));
     await tick();
@@ -1481,6 +1585,9 @@ describe('codexDriver messages and settings that come at the wrong moment', () =
     server.notify('item/started', { threadId: T, turnId: 'turn-1', item: { type: 'userMessage', id: 'i', clientId: turnStarts()[0]!.clientUserMessageId, content: [] }, startedAtMs: 1 });
     server.notify('turn/completed', ended('turn-1', 'interrupted'));
     await session.send('crash', []);
+    server.exit();
+    // Also not by the crash or close after the next one.
+    await session.send('next', []);
     server.exit();
     await session.close();
     expect(rec.log.filter((line) => line.startsWith('dropped'))).toEqual([]);

@@ -152,8 +152,8 @@ interface Host {
   queue: StoredUpNext[];
   /** Messages handed over during the turn under way, by the id the driver gave them: one it drops unread goes back to Up next. */
   handed: Map<string, StoredUpNext>;
-  /** Messages being handed over into the turn under way, until the provider confirms them: a quit puts them in Up next. */
-  steering: Set<StoredUpNext>;
+  /** Messages being handed over, until the provider confirms them: a quit puts them in Up next. */
+  sending: Set<StoredUpNext>;
   /** Only tools that read run (a pipeline's read-only step): every other request is denied before you are asked. */
   readOnly: boolean;
   /** An orchestrator (docs/orchestrator.md): it starts with Seshboard's `orchestrator` MCP server. */
@@ -208,6 +208,8 @@ export class ProviderHosts {
   private readonly closing = new Map<string, Promise<void>>();
   /** What is on its way to each session: the one place that knows whether Stop was pressed meanwhile. */
   private readonly coming = new Map<string, Set<Coming>>();
+  /** Put in Up next by a quit while they were handed over: what their refusal would keep is there already. */
+  private readonly savedAtQuit = new WeakSet<StoredUpNext>();
   /** The folder the last move asked for while the session was starting. */
   private readonly wantedCwd = new Map<string, string>();
 
@@ -300,7 +302,7 @@ export class ProviderHosts {
         this.holdUnsent(host, message, way.stopped);
       } else {
         try {
-          host.handed.set(await this.deliver(host, params.prompt, params.attachments), message);
+          await this.deliver(host, message);
         } catch (error) {
           // Stopped before the provider read it: the session is there, so its message waits in it.
           if (!(error instanceof UnreadError) || !this.current(host)) throw error;
@@ -352,18 +354,15 @@ export class ProviderHosts {
       return { sessionId: params.sessionId, messageUuid: message.id, queued: true };
     }
     const steers = host.inTurn;
-    if (steers) host.steering.add(message);
     try {
-      const messageUuid = await this.deliver(host, params.text, params.attachments, steers, !agentSteer);
-      host.handed.set(messageUuid, message);
+      const messageUuid = await this.deliver(host, message, steers, !agentSteer);
       return { sessionId: params.sessionId, messageUuid, queued: false };
     } catch (error) {
       if (!agentSteer || !steers) throw error;
       // Nobody is there to send it again. After a timeout the provider may have it already: twice is better than never.
       this.deps.log('warn', `A steer for ${params.sessionId} waits in Up next: ${(error as Error).message}`);
       if (!this.current(host)) {
-        // Unless the app quit: it is there already.
-        if (host.steering.has(message)) this.keep(params.sessionId, [message]);
+        this.keep(params.sessionId, [message]);
         return { sessionId: params.sessionId, messageUuid: message.id, queued: true };
       }
       host.queue.push(message);
@@ -374,8 +373,6 @@ export class ProviderHosts {
       else if (host.info.state === 'error' && !this.deps.limits?.of(host.info.profileId)) this.update(host, { queueHold: 'error' });
       void this.next(host);
       return { sessionId: params.sessionId, messageUuid: message.id, queued: true };
-    } finally {
-      host.steering.delete(message);
     }
   }
 
@@ -991,11 +988,11 @@ export class ProviderHosts {
   }
 
   async closeAll(): Promise<void> {
-    // The app quits, and nothing can be saved a moment later, when these are refused.
+    // The app quits, and nothing can be saved a moment later, when these are refused. One the provider still took is there twice.
     for (const host of this.hosts.values()) {
-      if (!host.steering.size) continue;
-      host.queue.push(...host.steering);
-      host.steering.clear();
+      if (!host.sending.size) continue;
+      host.queue.unshift(...host.sending);
+      for (const message of host.sending) this.savedAtQuit.add(message);
       this.queueChanged(host);
     }
     await Promise.all([...new Set([...this.hosts.keys(), ...this.starting.keys()])].map((id) => this.close(id)));
@@ -1089,9 +1086,9 @@ export class ProviderHosts {
   }
 
   /** Hands a message to the provider (`handOver`); one that fails is the app's error, for whoever sent it. */
-  private async deliver(host: Host, text: string, attachments: readonly ImageAttachment[], steer = false, lifts = false): Promise<string> {
+  private async deliver(host: Host, message: StoredUpNext, steer = false, lifts = false): Promise<string> {
     try {
-      return await this.handOver(host, text, attachments, steer, lifts);
+      return await this.handOver(host, message, steer, lifts);
     } catch (error) {
       throw error instanceof UnreadError || error instanceof RpcError ? error : await this.failed(host.adapter, error);
     }
@@ -1101,18 +1098,21 @@ export class ProviderHosts {
    * Hands a message to the provider (`steer`: into the turn under way). `lifts`: a message that isn't an agent's steer
    * ends the hold on Up next, as with Claude Code, unless it fails. The one place that lifts a hold for a message.
    */
-  private async handOver(host: Host, text: string, attachments: readonly ImageAttachment[], steer: boolean, lifts: boolean): Promise<string> {
+  private async handOver(host: Host, message: StoredUpNext, steer: boolean, lifts: boolean): Promise<string> {
     // Closed while the message was made ready: it must not show as running again.
     if (!this.current(host)) throw new RpcError('NOT_RUNNING', CLOSED);
     const id = host.info.sessionId;
+    const { text, attachments } = message;
     const held = lifts ? host.info.queueHold : null;
     if (!steer) {
       host.inTurn = true;
       host.stopping = false;
     }
     this.update(host, { state: host.permissions.size ? 'needs-you' : 'running', promptedAt: Date.now(), error: null, unsent: undefined, suggestion: undefined, ...(held ? { queueHold: null } : {}) });
+    host.sending.add(message);
     try {
       const sent = await host.session!.send(this.expand(id, text), attachments, steer);
+      host.handed.set(sent, message);
       // Not when the session was closed and opened again meanwhile: what failed there is another one.
       if (this.current(host)) this.undelivered.delete(id);
       return sent;
@@ -1131,6 +1131,8 @@ export class ProviderHosts {
         this.update(host, { state: 'error', error: (error as Error).message, unsent: 1, ...(holds ? { queueHold: 'error' as const } : {}) });
       }
       throw error;
+    } finally {
+      host.sending.delete(message);
     }
   }
 
@@ -1173,7 +1175,7 @@ export class ProviderHosts {
     this.queueChanged(host);
     try {
       // It can join a turn that a refused steer started just before.
-      host.handed.set(await this.handOver(host, message.text, message.attachments, false, true), message);
+      await this.handOver(host, message, false, true);
     } catch (error) {
       this.deps.log('warn', `Up next for ${host.info.sessionId}: ${(error as Error).message}`);
       if (!this.current(host)) return this.keep(host.info.sessionId, [message], true);
@@ -1197,7 +1199,9 @@ export class ProviderHosts {
   }
 
   /** Puts messages that failed after their session closed back in Up next (`first`: at its head), where the session is now. */
-  private keep(sessionId: string, messages: StoredUpNext[], first = false): void {
+  private keep(sessionId: string, failed: StoredUpNext[], first = false): void {
+    const messages = failed.filter((m) => !this.savedAtQuit.has(m));
+    if (!messages.length) return;
     this.editQueue(sessionId, (queue) => void (first ? queue.unshift(...messages) : queue.push(...messages)));
     const host = this.hosts.get(sessionId);
     if (host) void this.next(host);
@@ -1234,7 +1238,7 @@ export class ProviderHosts {
       stopping: false,
       queue: [],
       handed: new Map(),
-      steering: new Set(),
+      sending: new Set(),
       readOnly: false,
       orchestrator: false,
       appendSystem: null,

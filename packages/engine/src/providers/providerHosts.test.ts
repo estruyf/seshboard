@@ -2033,6 +2033,48 @@ describe('ProviderHosts Stop and close while a session starts', () => {
     expect(calls).toEqual([]);
   });
 
+  it.each(['from Up next', 'of yours'] as const)('has a message %s in Up next when the app quits while it is handed over', async (from) => {
+    const { hosts, session, calls, saved, turn } = setup();
+    await send(hosts, 'first');
+    turn.start();
+    if (from === 'from Up next') await send(hosts, 'mine');
+    await send(hosts, 'waits');
+    if (from === 'of yours') await hosts.interrupt(ID);
+    const texts = () => saved.get(ID)!.map((m) => m.text);
+    let refuse = () => {};
+    session.send = (text) => (calls.push(`send:${text}`), new Promise((_resolve, reject) => (refuse = () => reject(new Error('closed')))));
+    const sent = from === 'from Up next' ? turn.end() : send(hosts, 'mine').catch(() => {});
+    await vi.waitFor(() => expect(calls.at(-1)).toBe('send:mine'));
+    expect(texts()).toEqual(['waits']);
+    void hosts.closeAll();
+    // At once: nothing is saved any more after this.
+    expect(texts()).toEqual(['mine', 'waits']);
+    refuse();
+    await sent;
+    await tick();
+    expect(texts()).toEqual(['mine', 'waits']);
+  });
+
+  it('has nothing in Up next of a message the provider took before the app quits', async () => {
+    const { hosts, saved } = setup();
+    await send(hosts, 'first');
+    await hosts.closeAll();
+    expect(saved.get(ID)).toEqual([]);
+  });
+
+  it('leaves Up next alone when the first message of a new session is refused as unread after you closed it', async () => {
+    const { hosts, session, saved } = setup();
+    let refuse = () => {};
+    session.send = () => new Promise((_resolve, reject) => (refuse = () => reject(new UnreadError('stopped'))));
+    const created = hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null }).catch((error: Error) => error.message);
+    await tick();
+    await hosts.close(ID);
+    saved.set(ID, [kept]);
+    refuse();
+    expect(await created).toBe('stopped');
+    expect(saved.get(ID)).toEqual([kept]);
+  });
+
   it('lets go of a session closed while it opens, and opens it again for the next message', async () => {
     const { hosts, calls, last, waiting } = slowStart();
     const sent = send(hosts, 'mine').catch((error: Error) => error.message);
