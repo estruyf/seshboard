@@ -232,6 +232,7 @@ export async function runBrowserTypingStep(win: BrowserWindow, deps: BrowserAgen
     if (!(await until(() => (yours = webContents.getAllWebContents().find((c) => !c.isDestroyed() && c.getURL().endsWith('?yours'))) !== undefined && !yours.isLoading(), 5_000))) return 'your own page did not open';
     await yours!.executeJavaScript("document.title = 'Yours'; 0");
     await js("document.querySelector('[data-smoke-yours]').focus(); 0");
+    if (!(await until(() => Boolean(yours!.focusedFrame), 2_000))) return 'your own page did not get the keyboard';
     const other = await typing(win, 'input', { yourPage: yours });
     await js("document.querySelector('[data-smoke-yours]').remove(); 0");
     if (other) return `you in another tab's page: ${other}`;
@@ -240,7 +241,11 @@ export async function runBrowserTypingStep(win: BrowserWindow, deps: BrowserAgen
     // it. From then on the page notices again when you leave.
     await page.executeJavaScript(reset);
     await js(`document.querySelector('${composer}').focus(); 0`);
-    await run('click', { ref: await refOf('button "Fruit"') });
+    const opening = run('click', { ref: await refOf('button "Fruit"') });
+    // A key that comes in the few ms a stop beside the page has the focus, as after the agent's Tab.
+    const stopped = await waitInPage(win, `(() => { const stop = document.querySelector('[data-focus-stop]'); if (!stop) return false; stop.focus(); stop.dispatchEvent(new KeyboardEvent('keydown', { key: 'a', bubbles: true })); return document.activeElement === document.querySelector('${composer}'); })()`, 1_000);
+    await opening;
+    if (!stopped) return 'a key typed while the focus was beside the page did not go to the message box';
     await new Promise((resolve) => setTimeout(resolve, 700));
     await js(`window.smokePressed = 0; ${webview}.addEventListener('pointerdown', () => window.smokePressed++, { once: true }); 0`);
     const list = (await page.executeJavaScript("(() => { const { x, y, width, height } = document.querySelector('#list button').getBoundingClientRect(); return [x + width / 2, y + height / 2]; })()")) as [number, number];
@@ -253,8 +258,11 @@ export async function runBrowserTypingStep(win: BrowserWindow, deps: BrowserAgen
     await js(`document.querySelector('${composer}').focus(); 0`);
     if (!(await waitInPage({ webContents: page }, 'list.hidden', 2_000))) return 'the page did not notice that you left it';
 
-    // You go into the page with Tab: your keys are the page's, also after a click of the agent's.
+    // You go into the page with Tab: your keys are the page's, also after a click of the agent's. The page notices when
+    // you leave.
     await js(`{ const beside = document.createElement('button'); beside.dataset.smokeBeside = ''; ${webview}.before(beside); beside.focus(); } 0`);
+    await run('click', { ref: await refOf('button "Go"') });
+    await new Promise((resolve) => setTimeout(resolve, 700));
     for (const type of ['keyDown', 'keyUp'] as const) win.webContents.sendInputEvent({ type, keyCode: 'Tab' });
     const inPage = await waitInPage(win, `document.activeElement === ${webview}`, 2_000);
     await js("document.querySelector('[data-smoke-beside]').remove(); 0");
@@ -263,6 +271,9 @@ export async function runBrowserTypingStep(win: BrowserWindow, deps: BrowserAgen
     const clicked = await run('click', { ref: await refOf('button "Go"') });
     await typeInWindow(win, 'm');
     if (!(await waitInPage({ webContents: page }, "window.keys === 'm'", 2_000)) || !(await js(`document.activeElement === ${webview}`))) return `you in the page, after a click of the agent's (${clicked.text}): the page got "${await page.executeJavaScript('window.keys')}", the focus is on ${await js('document.activeElement?.tagName')}`;
+    await page.executeJavaScript('list.hidden = false; 0');
+    await js(`document.querySelector('${composer}').focus(); 0`);
+    if (!(await waitInPage({ webContents: page }, 'list.hidden', 2_000))) return 'the page did not notice that you left it after Tab';
 
     await js("document.querySelector('[data-go-home]').click()");
     if (!(await waitInPage(win, "!document.querySelector('[data-current-session]')", 3_000))) return 'the session stayed on screen';

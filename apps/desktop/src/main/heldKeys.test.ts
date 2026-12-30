@@ -63,3 +63,15 @@ it('leaves the page its keys once someone clicks in it', () => {
   vi.advanceTimersByTime(10);
   expect(vi.getTimerCount()).toBe(0);
 });
+
+it('sends them before the next key, when that one reaches the other page first', () => {
+  const { held, sent, type } = setup();
+  held.hold(1, 7);
+  type(1, 'a');
+  held.first(8);
+  expect(sent).toEqual([]);
+  held.first(7);
+  type(7, 'b');
+  vi.advanceTimersByTime(600);
+  expect(sent).toEqual(['a>7', 'b']);
+});

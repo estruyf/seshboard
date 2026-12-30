@@ -9,6 +9,9 @@ export type KeysFor = number | null;
 /**
  * Keys typed right after main pressed a page, by its contents id. Chromium gives that page the keyboard until the
  * window has given it back (`keepFocusScript`). What comes in there meanwhile waits for that and goes to who had it.
+ *
+ * shortcut: who goes into the page without a click (Tab) in that half second has the first keys go to who had it before.
+ * Telling them apart needs the window to say so; worth it once someone runs into it.
  */
 export class HeldKeys {
   private readonly pages = new Map<number, { to: KeysFor; until: number; waiting: Array<(to: KeysFor) => void> }>();
@@ -33,6 +36,11 @@ export class HeldKeys {
       this.flush(contentsId);
     }, AGAIN_MS);
     return true;
+  }
+
+  /** This page gets a key itself: what waits for it goes first. */
+  first(contentsId: number): void {
+    for (const [id, it] of this.pages) if (it.to === contentsId) this.flush(id);
   }
 
   /** Someone here went into the page, or it closed. */

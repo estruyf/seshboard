@@ -679,6 +679,7 @@ function guardPage(host: WebContents, guest: WebContents, deps: WebPreviewGuardD
   guest.on('before-input-event', (event, input) => {
     // Meant for the page: in the window it would land in the message box, or run a shortcut.
     if (sentByMain()) return;
+    heldKeys.first(guest.id);
     const key = keyForWindow(input);
     const pass = (to: KeysFor) => {
       const target = to === null ? host : webContents.fromId(to);

@@ -66,12 +66,15 @@ export const keepFocusScript = (contentsId: number, press: boolean): string => `
         it.at && it.at !== document.body && it.at.isConnected ? it.at.focus({ preventScroll: true }) : stops[0].blur();
       }
     };
-    // Not on the event: a window that isn't in front has none.
+    // A key that comes while a stop has the focus: what it types goes to what gets the focus back here.
+    addEventListener('keydown', it.look, true);
+    // Not on the focus event: a window that isn't in front has none.
     const timer = setInterval(() => {
       it.look();
       if (Date.now() < it.until) return;
       clearInterval(timer);
       for (const kind of kinds) removeEventListener(kind, quiet, true);
+      removeEventListener('keydown', it.look, true);
       for (const stop of stops) stop.remove();
       kept.delete(${contentsId});
     }, 4);
