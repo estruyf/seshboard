@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { ContextItem } from '@seshboard/protocol/client';
-import { MAX_PROMPT_LENGTH } from '@seshboard/protocol/client';
-import { addChips, chipLabel, chipToken, chipsSummary, contextFromPrompt, fenceFor, fileLinesItem, isLongPaste, mentionFor, PASTE_CARD_CHARS, PASTE_CARD_LINES, pastedItem, pasteSize, pasteTooLongReason, promptWithContext, searchResultsItem, tooLongReason } from './contextItems.ts';
-import { padTag } from './tags.ts';
+import { MAX_CONTEXT_ITEMS, MAX_PROMPT_LENGTH } from '@seshboard/protocol/client';
+import { addChips, chipLabel, chipsForText, chipToken, chipsSummary, contextFromPrompt, fenceFor, fileLinesItem, isLongPaste, longText, mentionFor, PASTE_CARD_CHARS, PASTE_CARD_LINES, pastedItem, pasteSize, pasteTooLongReason, promptWithContext, searchResultsItem, tooLongReason, withPasteTag } from './contextItems.ts';
+import { padTag, tagIndex } from './tags.ts';
 
 const file = (path: string, extra: Partial<Extract<ContextItem, { kind: 'file' }>> = {}): Extract<ContextItem, { kind: 'file' }> => ({ kind: 'file', path, directory: false, ...extra });
 
@@ -73,6 +73,52 @@ describe('pasted text', () => {
     expect(isLongPaste('a\n'.repeat(PASTE_CARD_LINES + 1))).toBe(true);
   });
 
+  it('becomes an item when it is long, and stays text when it is short or the box keeps no chips', () => {
+    const long = 'a\n'.repeat(PASTE_CARD_LINES + 1);
+    expect(longText(long, [])).toEqual({ item: pastedItem(long, []) });
+    expect(longText('short', [])).toBeNull();
+    expect(longText(long, null)).toBeNull();
+  });
+
+  it('is refused when it is longer than a message, or the box is full', () => {
+    const tooLong = 'x'.repeat(MAX_PROMPT_LENGTH + 1);
+    expect(longText(tooLong, [])).toEqual({ refused: pasteTooLongReason(tooLong) });
+    expect(longText(tooLong, null)).toEqual({ refused: pasteTooLongReason(tooLong) });
+    const chips = Array.from({ length: MAX_CONTEXT_ITEMS }, (_, i) => file(`/${i}.ts`));
+    const long = 'x'.repeat(PASTE_CARD_CHARS + 1);
+    expect(longText(long, chips)).toEqual({ refused: 'Not added: the message box holds up to 100 items. Remove one, then try again.' });
+    expect(longText(long, chips.slice(1))).toHaveProperty('item');
+    expect(longText('short', chips)).toBeNull();
+  });
+
+  it('keeps the same text pasted twice, each behind its own tag', () => {
+    const long = 'x'.repeat(PASTE_CARD_CHARS + 1);
+    const first = addChips([], [pastedItem(long, [])]);
+    const both = addChips(first, [pastedItem(long, first)]);
+    expect(both.map((chip) => chipToken(chip, null))).toEqual(['@Pasted text', '@Pasted text 2']);
+    expect(promptWithContext('@Pasted text and @Pasted text 2', both, null)).not.toContain('@Pasted');
+    // Read back from a saved draft, or added again under its own name, it is there once.
+    expect(addChips(both, both)).toHaveLength(2);
+  });
+
+  it('puts its tag where the text would have gone, with a space on each side', () => {
+    const tag = padTag('@Pasted text');
+    expect(withPasteTag('', 0, 0, 'Pasted text')).toEqual({ text: `${tag} `, caret: tag.length + 1 });
+    // At the start, in the middle of a word and between words, over a selection, and after a line break.
+    expect(withPasteTag('fix this', 0, 0, 'Pasted text').text).toBe(`${tag} fix this`);
+    expect(withPasteTag('fix this', 5, 5, 'Pasted text')).toEqual({ text: `fix t ${tag} his`, caret: 5 + tag.length + 2 });
+    expect(withPasteTag('fix this', 3, 3, 'Pasted text').text).toBe(`fix ${tag} this`);
+    expect(withPasteTag('fix this now', 4, 8, 'Pasted text').text).toBe(`fix ${tag} now`);
+    expect(withPasteTag('fix\n', 4, 4, 'Pasted text').text).toBe(`fix\n${tag} `);
+  });
+
+  it('keeps the tag before it a tag', () => {
+    const first = padTag('@Pasted text');
+    const { text } = withPasteTag(`${first} more`, first.length, first.length, 'Pasted text 2');
+    expect(tagIndex(text, first)).toBe(0);
+    expect(tagIndex(text, padTag('@Pasted text 2'))).toBe(first.length + 1);
+  });
+
   it('is numbered after the first, and says its size', () => {
     const first = pastedItem('one\ntwo\n', []);
     expect(first).toEqual({ kind: 'text', source: 'paste', label: 'Pasted text', text: 'one\ntwo\n' });
@@ -131,6 +177,37 @@ describe('linked sessions', () => {
     expect(chipsSummary([file('/a'), session('id-1', 'One'), session('id-2', 'Two')])).toBe('1 file and 2 linked sessions');
     expect(addChips([], [session('id-1', 'One'), session('id-1', 'One')])).toHaveLength(1);
     expect(chipLabel(session('id-1', 'One'), null).label).toBe('One');
+  });
+});
+
+describe('chipsForText: new text in place of the box’s', () => {
+  const paste = (label: string, text: string): ContextItem => ({ kind: 'text', source: 'paste', label, text });
+  const session = (sessionId: string, label: string): ContextItem => ({ kind: 'session', sessionId, label });
+  const bare = (chips: ReturnType<typeof addChips>) => chips.map(({ id: _id, ...item }) => item);
+  const tag = (label: string) => padTag(`@${label}`);
+
+  it('drops the old text’s pasted text for a new one of the same name', () => {
+    const chips = chipsForText(addChips([], [paste('Pasted text', 'old')]), `fix ${tag('Pasted text')} `, `${tag('Pasted text')}\n\n`, [paste('Pasted text', 'new')], '/repo');
+    expect(bare(chips)).toEqual([paste('Pasted text', 'new')]);
+  });
+
+  it('drops every chip that had its tag in the old text, and keeps the tray’s', () => {
+    const current = addChips([], [paste('Pasted text', 'old'), session('s1', 'Shop'), file('/repo/a.ts'), file('/repo/b.ts')]);
+    expect(bare(chipsForText(current, `${tag('Pasted text')} ${tag('Shop')} ${tag('a.ts')}`, 'other', [], '/repo'))).toEqual([file('/repo/b.ts')]);
+  });
+
+  it('gives a chip from the tray a name of its own when a new one takes its name, so it stays in the tray', () => {
+    const current = addChips([], [paste('Pasted text', 'one'), paste('Pasted text 2', 'two'), session('s1', 'Shop')]);
+    const next = `${tag('Pasted text')} ${tag('Shop')}`;
+    const chips = chipsForText(current, '', next, [session('s2', 'Shop'), paste('Pasted text', 'new')], '/repo');
+    expect(bare(chips)).toEqual([paste('Pasted text 3', 'one'), paste('Pasted text 2', 'two'), session('s1', 'Shop (2)'), session('s2', 'Shop'), paste('Pasted text', 'new')]);
+    expect(chips.filter((chip) => tagIndex(next, padTag(chipToken(chip, '/repo')!)) >= 0)).toHaveLength(2);
+  });
+
+  it('keeps a chip whose tag the new text still has, and brings one from the tray back under the name the text uses', () => {
+    const kept = addChips([], [paste('Pasted text', 'old')]);
+    expect(chipsForText(kept, tag('Pasted text'), `${tag('Pasted text')} and more`, [], '/repo')).toEqual(kept);
+    expect(bare(chipsForText(addChips([], [session('s1', 'Shop (2)')]), '', tag('Shop'), [session('s1', 'Shop')], '/repo'))).toEqual([session('s1', 'Shop')]);
   });
 });
 

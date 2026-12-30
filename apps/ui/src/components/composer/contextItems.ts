@@ -1,6 +1,6 @@
-import { isAbsolutePath, joinPath, MAX_CONTEXT_ITEMS, MAX_PROMPT_LENGTH, parseBriefs, parseGithubBlocks, pathInside, separatorOf, writeGithubStub, writeStub, type ContextItem } from '@seshboard/protocol/client';
+import { isAbsolutePath, joinPath, MAX_CONTEXT_ITEMS, MAX_PROMPT_LENGTH, parseBriefs, parseGithubBlocks, pathInside, separatorOf, uniqueLabel, writeGithubStub, writeStub, type ContextItem } from '@seshboard/protocol/client';
 import { basename } from '../../lib/format.ts';
-import { splitTags, stripTagPads, tagIndex } from './tags.ts';
+import { isSpace, padTag, splitTags, stripTagPads, tagIndex } from './tags.ts';
 
 /** A chip in the context tray: an item to send with the message, and an id to remove it by. */
 export type ContextChip = ContextItem & { id: string };
@@ -9,10 +9,10 @@ let nextId = 0;
 /** Ids only need to be unique while the app runs (chips are saved with drafts, and get new ids when read back). */
 const newId = () => `ctx-${Date.now().toString(36)}-${(nextId++).toString(36)}`;
 
-/** The same file and lines, or the same text from the same place: added twice, it shows once. */
+/** The same file and lines, or the same text from the same place: added twice, it shows once. A pasted text's name counts too: its tag in the message goes by it. */
 export function sameItem(a: ContextItem, b: ContextItem): boolean {
   if (a.kind === 'file' && b.kind === 'file') return a.path === b.path && a.range?.start === b.range?.start && a.range?.end === b.range?.end;
-  if (a.kind === 'text' && b.kind === 'text') return a.source === b.source && a.text === b.text && a.path === b.path;
+  if (a.kind === 'text' && b.kind === 'text') return a.source === b.source && a.text === b.text && a.path === b.path && (a.source !== 'paste' || a.label === b.label);
   if (a.kind === 'session' && b.kind === 'session') return a.sessionId === b.sessionId;
   if (a.kind === 'github' && b.kind === 'github') return a.type === b.type && a.number === b.number && a.repo.toLowerCase() === b.repo.toLowerCase();
   return false;
@@ -27,6 +27,27 @@ export function addChips(current: readonly ContextChip[], items: readonly Contex
     next.push({ ...item, id: newId() } as ContextChip);
   }
   return next;
+}
+
+/**
+ * A box's chips once its text `old` makes way for `next`, which brings `items`. A chip whose tag was in the old text goes
+ * with it, unless the new one still has that tag; one from the tray stays. When an item has its name, it gets another:
+ * one tag would stand for both, and the text you don't see would go out too.
+ */
+export function chipsForText(current: readonly ContextChip[], old: string, next: string, items: readonly ContextItem[], cwd: string | null): ContextChip[] {
+  const tagged = (text: string, chip: ContextItem) => {
+    const token = chipToken(chip, cwd);
+    return token !== null && tagIndex(text, padTag(token)) >= 0;
+  };
+  const named = new Set(items.map((item) => chipToken(item, cwd)));
+  let kept = current.filter((chip) => !items.some((item) => sameItem(item, chip)) && (!tagged(old, chip) || (tagged(next, chip) && !named.has(chipToken(chip, cwd)))));
+  for (const chip of kept) {
+    if (!named.has(chipToken(chip, cwd))) continue;
+    const others = [...items, ...kept];
+    if (chip.kind === 'text') kept = kept.map((c) => (c === chip ? { ...chip, label: pastedItem(chip.text, others).label } : c));
+    else if (chip.kind === 'session') kept = kept.map((c) => (c === chip ? { ...chip, label: uniqueLabel(chip.label, others.flatMap((o) => (o.kind === 'session' || o.kind === 'text' ? [o.label] : []))) } : c));
+  }
+  return addChips(kept, items);
 }
 
 /**
@@ -66,7 +87,7 @@ export const GITHUB_CHIP_HINT = 'Claude gets the title, link, labels and text. F
 
 const lineCount = (text: string) => text.replace(/\n+$/, '').split('\n').length;
 
-/** A paste longer than this many characters, or lines, becomes a Pasted text card rather than text in the box. */
+/** A paste or a dropped text longer than this many characters, or lines, becomes a Pasted text card rather than text in the box. */
 export const PASTE_CARD_CHARS = 2_000;
 export const PASTE_CARD_LINES = 25;
 
@@ -92,16 +113,39 @@ export function pastedItem(text: string, chips: readonly ContextItem[]): Extract
   return { kind: 'text', source: 'paste', label: n === 1 ? 'Pasted text' : `Pasted text ${n}`, text };
 }
 
+/**
+ * What a pasted or dropped text becomes in a box with these chips (null: a box that keeps none): a Pasted text when it is
+ * long, or why it can't be added. Null leaves it to the browser, as text.
+ */
+export function longText(text: string, chips: readonly ContextItem[] | null): { refused: string } | { item: ReturnType<typeof pastedItem> } | null {
+  const refused = pasteTooLongReason(text);
+  if (refused) return { refused };
+  if (!chips || !isLongPaste(text)) return null;
+  if (chips.length >= MAX_CONTEXT_ITEMS) return { refused: `Not added: the message box holds up to ${MAX_CONTEXT_ITEMS} items. Remove one, then try again.` };
+  return { item: pastedItem(text, chips) };
+}
+
+/**
+ * The box's text with a pasted text's tag where the text would have gone (from `start`, over what is selected up to
+ * `end`), as a pill with a space on each side so it reads as a tag, and the caret after it.
+ */
+export function withPasteTag(text: string, start: number, end: number, label: string): { text: string; caret: number } {
+  const before = text.slice(0, start);
+  // Right after another pill too: its padding is no space, and without one it would stop being a tag.
+  const tag = `${before && !isSpace(before.at(-1)!) ? ' ' : ''}${padTag(`@${label}`)} `;
+  return { text: `${before}${tag}${text.slice(end).replace(/^ /, '')}`, caret: start + tag.length };
+}
+
 /** Why a message can't be sent as it is (null when it can): over the length a message can hold. */
 export function tooLongReason(prompt: string): string | null {
   if (prompt.length <= MAX_PROMPT_LENGTH) return null;
   return `Too long to send: ${characters(prompt.length)}, and a message holds up to ${MAX_PROMPT_LENGTH.toLocaleString('en-US')}. Shorten it or remove a pasted text.`;
 }
 
-/** Why a paste can't be added (null when it can): longer than a whole message can be. */
+/** Why a paste or a dropped text can't be added (null when it can): longer than a whole message can be. */
 export function pasteTooLongReason(text: string): string | null {
   if (text.length <= MAX_PROMPT_LENGTH) return null;
-  return `Not pasted: ${characters(text.length)} is more than a message holds (${MAX_PROMPT_LENGTH.toLocaleString('en-US')}). Drop the file on the message box instead, and Claude reads what it needs.`;
+  return `Not added: ${characters(text.length)} is more than a message holds (${MAX_PROMPT_LENGTH.toLocaleString('en-US')}). Drop the file on the message box instead, and Claude reads what it needs.`;
 }
 
 /**

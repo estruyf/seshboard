@@ -165,6 +165,8 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 - **A session of another agent that hangs while it closes no longer blocks your next message.**
 - **Codex loses fewer messages.** One you sent right after closing a session, one that was being sent as you quit, one you stopped or closed before your own `UserPromptSubmit` hook ran, and your answer to a plan could get lost. They now arrive or wait in Up next.
 - **Codex follows what you set.** Going back to the default model or effort while a turn is starting now counts from the next message, and your own sandbox settings stay when Codex restarts. Closing a session right after `/compact` stops the compaction.
+- **A long text you drop in the message box becomes a tag.** More than 2,000 characters or 25 lines dropped in the box now goes in as a **Pasted text** tag, as when you paste it, instead of filling the box and making it slow. A text longer than a message can hold is refused, and the box says why. The same long text pasted or dropped twice now keeps both. Typing at the end of a message of thousands of lines is quicker too.
+- **A pasted text you no longer see isn't sent.** When New session from selection put its prompt over one that had a long pasted text, or a linked session with the same name, the old one stayed out of sight and went to Claude too. It now goes with the text it was in.
 
 ## [1.6.0] - 2026-12-16
 

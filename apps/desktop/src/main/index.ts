@@ -11409,6 +11409,57 @@ async function runStartFromSelectionStep(win: BrowserWindow): Promise<string> {
 }
 
 /**
+ * New session from a long selection, over a box that holds one already: each goes in as "Pasted text", and only the last,
+ * the one you see, goes out. Once with New session still open and once after leaving it. Started with a stand-in, as above.
+ */
+async function runLongSelectionTwiceStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  if (!smokeSessionId) return 'ok: no session open to select from';
+  const parentId = smokeSessionId;
+  const view = '[data-new-session-view]';
+  const createdLog = join(app.getPath('userData'), 'smoke-created.jsonl');
+  const created = () => (existsSync(createdLog) ? readFileSync(createdLog, 'utf8').split('\n').filter(Boolean) : []);
+  const before = created().length;
+  const back = async () => {
+    await js(`document.querySelector('[data-session-id="${parentId}"]')?.click()`);
+    return waitInPage(win, `!!document.querySelector('[data-current-session="${parentId}"]') && !document.querySelector('${view}')`, 5_000);
+  };
+  const select = async (what: string) => {
+    const text = Array.from({ length: 40 }, (_, i) => `${what} line ${i + 1}`).join('\n');
+    sendToWindow(win, IpcChannel.mainRequested, { kind: 'new-session-from', text, origin: { kind: 'session', sessionId: parentId } } satisfies MainWindowRequest);
+    const pill = `document.querySelector('${view} [data-tag-kind="paste"]')`;
+    if (!(await waitInPage(win, `!!${pill}`, 5_000))) return `the ${what} selection did not go in as a Pasted text tag`;
+    await settle(win);
+    return null;
+  };
+  let started = '';
+  let cwd = '';
+  try {
+    const first = await select('first');
+    cwd = (await js(`document.querySelector('${view} [data-folder-select]')?.dataset.value ?? ''`)) as string;
+    const failed = first ?? (await select('second')) ?? ((await back()) ? null : 'New session did not close') ?? (await select('third'));
+    if (failed) return failed;
+    engine.send({ type: 'smokeStubCreate', on: true });
+    await js(`document.querySelector('${view} [data-composer]').focus()`);
+    pressKey(win, 'Return', ['meta']);
+    if (!(await until(() => created().length > before, 8_000))) return 'Start did not create a session';
+    const made = JSON.parse(created().at(-1)!) as { sessionId: string; prompt: string };
+    started = made.sessionId;
+    if (!(await waitInPage(win, `!!document.querySelector('[data-current-session="${started}"]')`, 10_000))) return 'the new session did not open';
+    const sent = ['first', 'second', 'third'].filter((what) => made.prompt.includes(`${what} line 40`));
+    return sent.join() === 'third' ? 'ok: only the last of three long selections went out' : `sent the ${sent.join(' and the ')} selection, and the box showed only the third`;
+  } finally {
+    engine.send({ type: 'smokeStubCreate', on: false });
+    if (started) {
+      engine.send({ type: 'smokeQueueHost', sessionId: started, cwd, state: 'closed' });
+      await waitInPage(win, `!document.querySelector('[data-session-list] [data-session-id="${started}"]')`, 5_000);
+    }
+    win.webContents.send(IpcChannel.draftsRelayed, { ...(started ? { [started]: null } : {}), ...(cwd ? { [`new:${cwd}`]: null } : {}) });
+    await back();
+  }
+}
+
+/**
  * New session from selection's menu entry and key, without starting anything: right-click on selected text in a reply
  * offers New session (with ⌥⌘N as its hint), right-click with nothing selected does not; then ⌥⌘N on a selection opens
  * New session with the text quoted. Nothing is sent; New session's box is emptied and the session shown again after.
@@ -14265,6 +14316,92 @@ async function runCompanionStep(win: BrowserWindow): Promise<string> {
     await js("document.querySelector('[data-pasted-text-remove]').click()");
     if (!(await waitInPage(win, `!document.querySelector('[data-pasted-text-dialog]') && !${pill} && ${box}.value === '' && ${chips} === 3`, 2_000))) return 'Remove did not take the Pasted text tag out of the box';
 
+    // Pasted over a selection, its tag takes the place of what was selected.
+    const longText = (what: string) => Array.from({ length: 40 }, (_, i) => `${what} line ${i + 1}`).join('\r\n');
+    const plain = `${box}.value.replace(/[\\u2004\\u2005]/g, '')`;
+    await setFieldValue(win, '[data-new-session-view] [data-composer]', 'fix this now');
+    await js(`(() => {
+      const box = ${box};
+      box.focus();
+      box.setSelectionRange(4, 8);
+      const data = new DataTransfer();
+      data.setData('text/plain', ${JSON.stringify(longText('over'))});
+      box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    })()`);
+    if (!(await waitInPage(win, `!!${pill} && ${plain} === 'fix @Pasted text now'`, 3_000))) return `a long paste did not take the place of the selected text (box: ${JSON.stringify(await js(plain))})`;
+    await setFieldValue(win, '[data-new-session-view] [data-composer]', '');
+    if (!(await waitInPage(win, `!${pill}`, 2_000))) return 'emptying the box did not take the pasted text out';
+
+    // A long text dropped in the box goes in the same way, at the pointer and not over the selection; the same one dropped
+    // on the first's pill goes after it, with its own text. A short one, and text dragged from the box itself, is left to
+    // the browser. `text` is code, so a very long one is made in the page. With a file, the drop is the drop zone's.
+    const dropText = (text: string, at: string, withFile = false) => js(`(() => {
+      const box = ${box};
+      const r = (${at}).getBoundingClientRect();
+      const data = new DataTransfer();
+      data.setData('text/plain', ${text});
+      if (${withFile}) data.items.add(new File(['x'], 'smoke.bin', { type: 'application/octet-stream' }));
+      return box.dispatchEvent(new DragEvent('drop', { dataTransfer: data, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true }));
+    })()`);
+    const dropped = JSON.stringify(longText('dropped'));
+    await setFieldValue(win, '[data-new-session-view] [data-composer]', 'fix this');
+    await js(`(() => { const box = ${box}; box.focus(); box.setSelectionRange(0, 8); })()`);
+    if (!(await dropText("'a short text'", box))) return 'a short text dropped in the box was not left to the browser';
+    await js(`${box}.dispatchEvent(new DragEvent('dragstart', { bubbles: true }))`);
+    const ownLeft = await dropText(dropped, box);
+    await js(`${box}.dispatchEvent(new DragEvent('dragend', { bubbles: true }))`);
+    if (!ownLeft) return 'text dragged inside the box was not left to the browser';
+    if (await dropText("'x'.repeat(1000001)", box)) return 'a text longer than a message went in the box';
+    if (!(await waitInPage(win, "document.querySelector('[data-new-session-view] [role=alert]')?.textContent.startsWith('Not added: 1,000,001 characters')", 2_000))) return 'the box did not say why it refused a text longer than a message';
+    await dropText(dropped, box, true);
+    await settle(win);
+    if ((await js(plain)) !== 'fix this' || (await js(`!!${pill}`))) return `a drop with a file put its text in the box too (box: ${JSON.stringify(await js(plain))})`;
+    if (await dropText(dropped, box)) return 'a long text dropped in the box went in as text';
+    if (!(await waitInPage(win, `!!${pill} && ${chips} === 3 && ${plain} === 'fix this @Pasted text '`, 3_000))) return `a long text dropped in the box did not become a Pasted text tag next to what was selected (box: ${JSON.stringify(await js(plain))})`;
+    if (await dropText(dropped, pill)) return 'a second long text went in as text';
+    if (!(await waitInPage(win, `document.querySelectorAll('[data-new-session-view] [data-tag-kind="paste"]').length === 2 && ${plain}.trim() === 'fix this @Pasted text @Pasted text 2'`, 3_000))) return `a long text dropped on a Pasted text tag did not go after it (box: ${JSON.stringify(await js(plain))})`;
+    await setFieldValue(win, '[data-new-session-view] [data-composer]', '');
+    if (!(await waitInPage(win, `!${pill} && ${chips} === 3`, 2_000))) return 'emptying the box did not take the dropped texts out';
+    // Into a scrolled box without the focus, its caret still at the start: at the pointer, and the box stays where it is.
+    await setFieldValue(win, '[data-new-session-view] [data-composer]', Array.from({ length: 300 }, (_, i) => `row ${i}`).join('\n'));
+    // The change scrolls to the caret in the next frame: past that, so it can't undo the scroll below.
+    await settle(win);
+    const scrolled = (await js(`(() => { const box = ${box}; box.setSelectionRange(0, 0); box.blur(); box.scrollTop = 3000; return box.scrollTop; })()`)) as number;
+    if (await dropText(dropped, box)) return 'a long text dropped in a scrolled box went in as text';
+    if (!(await waitInPage(win, `!!${pill} && document.activeElement === ${box} && ${box}.selectionStart > 0 && ${box}.selectionStart < ${box}.value.length`, 3_000))) return 'a long text dropped in a scrolled box did not go in at the pointer';
+    await settle(win);
+    const now = (await js(`${box}.scrollTop`)) as number;
+    if (scrolled < 1000 || Math.abs(now - scrolled) > 60) return `a long text dropped in a scrolled box moved it from ${scrolled} to ${now}px`;
+    await setFieldValue(win, '[data-new-session-view] [data-composer]', '');
+    if (!(await waitInPage(win, `!${pill} && ${chips} === 3`, 2_000))) return 'emptying the scrolled box did not take the dropped text out';
+    // The tag's row, with the caret after it, is in view: dropped at the end of the last row you see, where it wraps onto
+    // the next, and pasted at a caret you had scrolled away from.
+    const inView = `(() => { const box = ${box}.getBoundingClientRect(); const tag = [...(${pill}?.getClientRects() ?? [])].at(-1); return !!tag && tag.top >= box.top - 2 && tag.bottom <= box.bottom + 2; })()`;
+    await setFieldValue(win, '[data-new-session-view] [data-composer]', 'word '.repeat(4000));
+    await settle(win);
+    await js(`(() => { const box = ${box}; box.setSelectionRange(0, 0); box.scrollTop = 1000; })()`);
+    await dropText(dropped, '{ getBoundingClientRect: () => { const r = box.getBoundingClientRect(); return { left: r.right - 24, top: r.bottom - 12, width: 0, height: 0 }; } }');
+    if (!(await waitInPage(win, `!!${pill}`, 3_000))) return 'a long text dropped on the last row did not become a tag';
+    await settle(win);
+    if (!(await js(inView))) return 'a long text dropped at the end of the last row in view left the caret below the view';
+    await setFieldValue(win, '[data-new-session-view] [data-composer]', 'word '.repeat(4000));
+    if (!(await waitInPage(win, `!${pill}`, 2_000))) return 'new text did not take the dropped text out';
+    await settle(win);
+    await js(`(() => {
+      const box = ${box};
+      box.focus();
+      box.setSelectionRange(0, 0);
+      box.scrollTop = 1000;
+      const data = new DataTransfer();
+      data.setData('text/plain', ${dropped});
+      box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    })()`);
+    if (!(await waitInPage(win, `!!${pill}`, 3_000))) return 'a long paste in a scrolled box did not become a tag';
+    await settle(win);
+    if (!(await js(inView))) return 'a long paste in a box scrolled away from the caret did not scroll to its tag';
+    await setFieldValue(win, '[data-new-session-view] [data-composer]', '');
+    if (!(await waitInPage(win, `!${pill} && ${chips} === 3`, 2_000))) return 'emptying the box did not take the last pasted text out';
+
     // Removing every chip empties the box: no unsent prompt is left behind.
     // One at a time: a second click before the first removal renders would land on the same chip.
     for (let left = 3; left > 0; left--) {
@@ -14287,7 +14424,7 @@ async function runCompanionStep(win: BrowserWindow): Promise<string> {
     const status = (await js("document.querySelector('[data-companion-status]')?.innerText.trim() ?? 'no status'")) as string;
     await js("document.querySelector('[data-close-settings]').click()");
     if (!connected) return `Settings › Extensions did not show the connected editor (${status})`;
-    return `ok: hello with the token, chips from the socket showed in New session on the folder (${labels}), Start ready but not pressed, ⌘⇧A added notes.md, a long paste made a Pasted text tag that opens, all removed again; Settings › Extensions says "${status}"`;
+    return `ok: hello with the token, chips from the socket showed in New session on the folder (${labels}), Start ready but not pressed, ⌘⇧A added notes.md, a long paste and a long drop made Pasted text tags, a tag opens, all removed again; Settings › Extensions says "${status}"`;
   } finally {
     client.dispose();
     socket.destroy();
@@ -23101,6 +23238,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('remember this', () => runRememberStep(win));
   await step('selection toolbar', () => runSelectionToolbarStep(win));
   await step('start from selection: New session over a reply opens New session with the text quoted, a link and the session to go under', () => runStartFromSelectionStep(win));
+  await step('start from a long selection twice: only the text you see goes out', () => runLongSelectionTwiceStep(win));
   await step('new session from selection: the menu offers it only on a selection, and the key opens it', () => runNewSessionFromSelectionMenuStep(win));
   await step('run code blocks', () => runCodeRunStep(win));
   await step('unsent drafts', () => runDraftStep(win));

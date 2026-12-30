@@ -1,7 +1,7 @@
 import { create } from 'zustand';
 import { attachmentsAfterSend, textAfterSend } from '@seshboard/protocol/client';
 import type { ContextItem, ImageAttachment, SavedPrompt } from '@seshboard/protocol/client';
-import { addChips, contextFromPrompt } from '../components/composer/contextItems.ts';
+import { addChips, chipsForText, contextFromPrompt } from '../components/composer/contextItems.ts';
 import type { FillState } from '../components/savedPrompts/fillModel.ts';
 import { DRAFT_SETTLE_MS, isCountingDraft, nextDraft, settleFirstPrompts, type Draft, type DraftForm, type FirstPrompt, type SessionsSeen } from './drafts.ts';
 
@@ -42,6 +42,8 @@ interface DraftsState {
   setDraft(key: string, draft: { text: string; attachments: ImageAttachment[]; fill?: FillState | null }): void;
   /** Adds context chips to a box (from the editor, a drop, the Add context picker); one that is there already isn't added again. */
   addContext(key: string, items: readonly ContextItem[]): void;
+  /** The box's text makes way for `text`, which brings `items`: the old text's chips go with it (`chipsForText`). */
+  replaceContext(key: string, text: string, items: readonly ContextItem[], cwd: string | null): void;
   /** Removes chips by id (the × on a chip, or the ones that were just sent). */
   removeContext(key: string, ids: readonly string[]): void;
   /** Replaces the text of a text chip (a pasted text, edited); empty text removes the chip. */
@@ -150,6 +152,10 @@ export const useDrafts = create<DraftsState>()((set, get) => {
       const previous = get().drafts[key];
       const context = addChips(previous?.context ?? [], items);
       writeContext(key, previous, context);
+    },
+    replaceContext: (key, text, items, cwd) => {
+      const previous = get().drafts[key];
+      writeContext(key, previous, chipsForText(previous?.context ?? [], previous?.text ?? '', text, items, cwd));
     },
     removeContext: (key, ids) => {
       const previous = get().drafts[key];

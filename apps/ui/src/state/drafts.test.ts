@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   changedDrafts,
   countedPreview,
@@ -75,6 +75,22 @@ describe('draftPreview', () => {
     expect(preview).toHaveLength(60);
     expect(preview.endsWith('…')).toBe(true);
     expect(draftPreview('word '.repeat(20), 12)).toBe('word word w…');
+  });
+
+  it('skips empty lines at the start, and takes Windows line ends', () => {
+    expect(draftPreview('\n\n  \r\n first\r\nsecond\r\n')).toBe('first');
+    expect(draftPreview('\n \n')).toBe('');
+  });
+
+  it('does not split the whole text for its first line', () => {
+    const split = vi.spyOn(String.prototype, 'split');
+    try {
+      const preview = draftPreview('a line\n'.repeat(4_000));
+      const calls = split.mock.calls.length;
+      expect([preview, calls]).toEqual(['a line', 0]);
+    } finally {
+      split.mockRestore();
+    }
   });
 });
 
