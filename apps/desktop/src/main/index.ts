@@ -7,7 +7,7 @@ import { homedir, tmpdir } from 'node:os';
 import { createConnection } from 'node:net';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 import { app, BrowserWindow, clipboard, ClipboardItem, dialog, globalShortcut, ipcMain, Menu, MessageChannelMain, nativeImage, Notification, nativeTheme, powerMonitor, powerSaveBlocker, protocol, screen, shell, systemPreferences, Tray, webContents as electronWebContents, type MenuItemConstructorOptions, type NativeImage } from 'electron';
-import { APP_ICONS, asksSkimMarks, DEFAULT_PREFERENCES, followCanvasSession, IMAGE_EXTENSIONS, IpcChannel, MENU_BAR_QUERY, isPaused, pauseUntil, untilTurnedOff, QUICK_START_QUERY, REMOTE_LOG_FILE, isSoundId, isThemeId, POPOUT_QUERY, BROWSER_POPOUT_QUERY, resolveSound, sanitizePreferences, withSoundColumn, type AppInfo, type DeepLinkMessage, type StartFromPageRequest, type MainWindowRequest, type MenuBarCommand, type NotificationPause, type NotificationPermission, type OpenAtLogin, type Preferences, type RendererReadyReport, type SessionView, type BrowserTabsHandoff, type ShellCommandResult, type BrowserExtensionHostResult, type ThemeCommand, type UpdateCommand, type UpdateState, type BrowserToolRequest, type QuickStartScreenshot } from '@seshboard/protocol/bridge';
+import { APP_ICONS, asksSkimMarks, DEFAULT_PREFERENCES, followCanvasSession, IMAGE_EXTENSIONS, IpcChannel, MENU_BAR_QUERY, isPaused, pauseUntil, untilTurnedOff, QUICK_START_QUERY, REMOTE_LOG_FILE, isSoundId, isThemeId, POPOUT_QUERY, BROWSER_POPOUT_QUERY, resolveSound, sanitizePreferences, withSoundColumn, type AppInfo, type DeepLinkMessage, type StartFromPageRequest, type MainWindowRequest, type MenuBarCommand, type NotificationPause, type NotificationPermission, type OpenAtLogin, type Preferences, type RendererReadyReport, type SessionView, type ThreadRequest, type BrowserTabsHandoff, type ShellCommandResult, type BrowserExtensionHostResult, type ThemeCommand, type UpdateCommand, type UpdateState, type BrowserToolRequest, type QuickStartScreenshot } from '@seshboard/protocol/bridge';
 import { isAbsolutePath, isLocalAbsolutePath, isSameOrInside } from '@seshboard/protocol/paths';
 import type { RemoteContract } from '@seshboard/protocol';
 import { mainPortTransport } from '../shared/mainPortTransport.ts';
@@ -45,6 +45,7 @@ import { runCompanionAppStep, type RemoteSwitch } from './companionAppSmoke.ts';
 import { runRemoteCanvasStep } from './remoteCanvasSmoke.ts';
 import { runThreadsStep } from './threadsSmoke.ts';
 import { runThreadAsksStep } from './threadAsksSmoke.ts';
+import { runCompanionWindowStep, runRemoteCompanionWindowStep, runSimpleCompanionWindowStep, type PopoutSmoke } from './companionPopoutSmoke.ts';
 import { runCompanionNewsStep } from './companionNewsSmoke.ts';
 import { runSetupAgainStep, runSetupAgentsStep, runSetupLookStep, runSetupNotifyStep, runSetupReadyStep, runSetupSessionsStep, runSetupShellStep, type SetupSmoke } from './setupSmoke.ts';
 import { runDiffCommentsStep } from './diffCommentsSmoke.ts';
@@ -2253,6 +2254,14 @@ ipcMain.on(IpcChannel.popInBrowser, (event) => {
 ipcMain.on(IpcChannel.showSession, (_event, sessionId: unknown) => {
   if (typeof sessionId === 'string' && sessionId) openSession(sessionId);
 });
+// A companion's thread asked for in another window than its chat's: that window comes to the front and opens it.
+ipcMain.on(IpcChannel.openThread, (_event, request: unknown) => {
+  const { chat, job, ask } = (request ?? {}) as Partial<Record<keyof ThreadRequest, unknown>>;
+  if (typeof chat !== 'string' || !chat || typeof job !== 'string' || !job) return;
+  openSession(chat);
+  const win = sessionWindow(chat);
+  if (win) sendToWindow(win, IpcChannel.threadOpened, { chat, job, ask: ask === true } satisfies ThreadRequest);
+});
 // An app-wide shortcut pressed in a pop-out runs in the main window, which comes to the front for it.
 ipcMain.on(IpcChannel.forwardKeys, (_event, keys: unknown) => {
   if (!keys || typeof keys !== 'object' || typeof (keys as { key?: unknown }).key !== 'string') return;
@@ -2260,7 +2269,7 @@ ipcMain.on(IpcChannel.forwardKeys, (_event, keys: unknown) => {
 });
 // A view a pop-out doesn't have (Settings, Usage, a project, New session, Go to, Search) opens in the main window, which comes to the front.
 // A record by kind, so the typecheck fails when a request is added and not let through here: main drops it without a word.
-const MAIN_REQUESTS: Record<MainWindowRequest['kind'], true> = { settings: true, usage: true, project: true, 'new-session': true, 'new-session-from': true, 'go-to': true, search: true, navigate: true, upcoming: true, triggers: true, activity: true, browser: true, companion: true };
+const MAIN_REQUESTS: Record<MainWindowRequest['kind'], true> = { settings: true, usage: true, project: true, 'new-session': true, 'new-session-from': true, 'approval-editor': true, 'go-to': true, search: true, navigate: true, upcoming: true, triggers: true, activity: true, browser: true, companion: true };
 ipcMain.on(IpcChannel.showInMain, (_event, request: unknown) => {
   if (!request || typeof request !== 'object' || !Object.hasOwn(MAIN_REQUESTS, String((request as { kind?: unknown }).kind))) return;
   sendToWindow(showWindow(), IpcChannel.mainRequested, request);
@@ -23923,6 +23932,20 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('companions: Simple chat from Personal and Settings, bubbles, one plain line for its tools, its job on one line, chips answer its question', () => runSimpleChatStep(win, companionsDeps), { timeoutMs: 120_000 });
   await step('companions: Detailed, one request with two sessions is one thread under its message, Waiting on you, Later and Overview', () => runThreadsStep(win, companionsDeps), { timeoutMs: 120_000 });
   await step('companions: a permission of an open thread shows in it and in Messages, an answer in either settles both, one of no thread stays in Messages', () => runThreadAsksStep(win, companionsDeps), { timeoutMs: 120_000 });
+  const popoutDeps: PopoutSmoke = {
+    popoutOf: (id) => { const open = popouts.get(id); return open && !open.isDestroyed() ? open : undefined; },
+    focus: (target) => emulateFocus(target.webContents),
+    shotBothOf: async (target, name) => {
+      const before = preferences.get().colorScheme;
+      for (const colorScheme of ['light', 'dark'] as const) {
+        await setColorScheme(target, colorScheme);
+        await shot(target, `${name}-${colorScheme}.png`);
+      }
+      updatePreferences({ colorScheme: before });
+    },
+  };
+  await step('companions: in its own window, Detailed keeps its thread, answers a card there once, its Settings open here, a style change shows there', () => runCompanionWindowStep(win, { ...companionsDeps, ...popoutDeps }), { timeoutMs: 120_000 });
+  await step('companions: in its own window, Simple chat keeps its reply and canvas, a chip and its job’s card are answered there', () => runSimpleCompanionWindowStep(win, { ...companionsDeps, ...popoutDeps }), { timeoutMs: 120_000 });
   await step('companions: a pill over Messages goes to what is new or needs you, Waiting on you goes to the thread, ⌥⇧↓', () => runCompanionNewsStep(win, companionsDeps), { timeoutMs: 120_000 });
   const companionOrderDeps: CompanionOrderSmoke = {
     ...companionsDeps,
@@ -24205,6 +24228,14 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
     if (paired === null) return 'ok: skipped, no second computer (run through npm run smoke)';
     if (typeof paired === 'string') return paired;
     const result = await runRemoteCanvasStep(win, paired.id, { open: openSession, shotBoth }).catch((error: unknown) => `failed: ${error instanceof Error ? error.message : String(error)}`);
+    await forgetSmokeComputers(win, '[data-saved-prompt-row="smoke-remote-prompt"]');
+    return result;
+  }, { timeoutMs: 120_000 });
+  await step('other computers: a companion there has its own window here, with its canvas and what was typed', async () => {
+    const paired = await pairSmokeComputer(win);
+    if (paired === null) return 'ok: skipped, no second computer (run through npm run smoke)';
+    if (typeof paired === 'string') return paired;
+    const result = await runRemoteCompanionWindowStep(win, paired.id, popoutDeps).catch((error: unknown) => `failed: ${error instanceof Error ? error.message : String(error)}`);
     await forgetSmokeComputers(win, '[data-saved-prompt-row="smoke-remote-prompt"]');
     return result;
   }, { timeoutMs: 120_000 });

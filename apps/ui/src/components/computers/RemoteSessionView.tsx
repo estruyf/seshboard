@@ -145,6 +145,8 @@ import { waitingThere, waitingThereLine } from './computerApprovals.ts';
 import { approvalTextOf, newSessionOnFromSelection, remoteSessionEntries, respondRemote } from './remoteActions.ts';
 import { paneHandle, paneHeader, remoteLine, type PaneProps } from './ComputerView.tsx';
 import { PaneClose } from '../split/PaneClose.tsx';
+import { PopOutButton, TrafficLightRoom } from '../popout/WindowButtons.tsx';
+import { popoutSession } from '../../state/popoutsStore.ts';
 import { RemoteTriggerOriginBar } from '../triggers/TriggerOriginBar.tsx';
 import { bubbleQuote, parseCompanionReply, replyPrompt, replyWords, REMOTE_FEATURE_COMPANION_PANEL, REMOTE_FEATURE_COMPANION_RELAY_MODE, REMOTE_FEATURE_COMPANION_WORK, type ReplyTarget } from '@seshboard/protocol/client';
 import { COMPANION_HEADER } from '../companions/CompanionHeader.tsx';
@@ -1117,6 +1119,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
       {/* `@container`: the header compacts itself when the pane is narrow. The rail of tools sits beside it, as in a session here. */}
       <div className="@container flex min-w-0 flex-1 flex-col">
         <header className={`${companion ? COMPANION_HEADER : PANE_HEADER} ${remoteLine(pane)}`} data-companion-header={companion?.name} data-scrolled={!edge.atTop || undefined} data-remote-header {...paneHeader(pane)}>
+          <TrafficLightRoom />
           {companion ? companionHeader.heading(pane.tiled, simple) : <>
           <span className="flex shrink-0 @max-[400px]:hidden">
             <ProjectIcon project={undefined} root={remoteProjectKey(id, session.projectId)} name={session.projectName} size={22} remote />
@@ -1182,6 +1185,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
             }}
             data-remote-more
           />
+          {companion && popoutSession === null && <PopOutButton sessionId={rowId} />}
           <PaneClose id={pane.id} tiled={pane.tiled} closeTooltip={`Close session and go Home (it keeps running on ${name})`} />
         </header>
         {companionHeader.dialog}

@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron';
-import { BROWSER_POPOUT_QUERY, ENGINE_PORT_MESSAGE, IpcChannel, MENU_BAR_QUERY, POPOUT_QUERY, QUICK_START_QUERY, type MenuBarCommand, type QuickStartKey, type QuickStartScreenshot, type QuickStartStatus, type AppInfo, type DraftsChange, type ForwardedKeys, type MainWindowRequest, type DeepLinkMessage, type NotificationPermission, type OpenAtLogin, type PickedPath, type Preferences, type RendererReadyReport, type SessionView, type BrowserTabsHandoff, type BrowserMessageItem, type SaveImageRequest, type ShellCommandResult, type BrowserExtensionHostResult, type SoundList, type SeshboardBridge, type ThemeCommand, type UpdateState, type WebPreviewKeys, type WebPreviewEvent, type PickedElement, type PageNavigation, type BrowserAgentTarget, type BrowserAgentTargetRequest } from '@seshboard/protocol/bridge';
+import { BROWSER_POPOUT_QUERY, ENGINE_PORT_MESSAGE, IpcChannel, MENU_BAR_QUERY, POPOUT_QUERY, QUICK_START_QUERY, type MenuBarCommand, type QuickStartKey, type QuickStartScreenshot, type QuickStartStatus, type AppInfo, type DraftsChange, type ForwardedKeys, type MainWindowRequest, type DeepLinkMessage, type NotificationPermission, type OpenAtLogin, type PickedPath, type Preferences, type RendererReadyReport, type SessionView, type ThreadRequest, type BrowserTabsHandoff, type BrowserMessageItem, type SaveImageRequest, type ShellCommandResult, type BrowserExtensionHostResult, type SoundList, type SeshboardBridge, type ThemeCommand, type UpdateState, type WebPreviewKeys, type WebPreviewEvent, type PickedElement, type PageNavigation, type BrowserAgentTarget, type BrowserAgentTargetRequest } from '@seshboard/protocol/bridge';
 import type { ThemeFileCheck, ThemeState } from '@seshboard/protocol/theme-format';
 
 // MessagePorts can't cross contextBridge, so forward them to the page with window.postMessage.
@@ -250,6 +250,12 @@ const bridge: SeshboardBridge = {
   resetBrowserPartition: (partition, parts) =>
     ipcRenderer.invoke(IpcChannel.webPreviewResetPartition, partition, { cookies: parts?.cookies === true, siteData: parts?.siteData === true, cache: parts?.cache === true }) as Promise<void>,
   showInMain: (request) => ipcRenderer.send(IpcChannel.showInMain, request),
+  openThread: (request) => ipcRenderer.send(IpcChannel.openThread, request),
+  onThreadOpened(listener) {
+    const handler = (_event: unknown, request: ThreadRequest) => listener(request);
+    ipcRenderer.on(IpcChannel.threadOpened, handler);
+    return () => ipcRenderer.off(IpcChannel.threadOpened, handler);
+  },
   onMainRequest(listener) {
     const handler = (_event: unknown, request: MainWindowRequest) => listener(request);
     ipcRenderer.on(IpcChannel.mainRequested, handler);

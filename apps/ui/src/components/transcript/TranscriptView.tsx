@@ -5,7 +5,7 @@ import { NextWaitingLine, SessionAttentionChip } from '../attention/SessionAtten
 import { openSidePanelOnStart } from '../../state/sidePanelOnStart.ts';
 import { minimalAlert } from '../composer/minimalComposer.ts';
 import { useVirtualizer } from '@tanstack/react-virtual';
-import { ArrowDown, ChevronDown, CircleAlert, Coffee, GitBranch, ListTodo, LoaderCircle, NotebookPen, PictureInPicture2, SquareArrowDownLeft, X } from 'lucide-react';
+import { ArrowDown, ChevronDown, CircleAlert, Coffee, GitBranch, ListTodo, LoaderCircle, NotebookPen, PictureInPicture2, X } from 'lucide-react';
 import { lazy, memo, Suspense, useCallback, useContext, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react';
 import { apiRetryLine, canvasSessionKey, isAbsolutePath, joinPath, otherProviderOf, pathInside, projectPrBase, PROVIDER_NAMES, bubbleQuote, replyPrompt, replyWords, simpleQuestions, type CanvasChangeCall, type CanvasChangeStep, type ChangesBase, type GitChanges, type ImageAttachment, type PermissionRequest, type ProviderFeature, type ReplyTarget, type RewindResult, type SendMode, type SlashCommand, type WorkflowRun } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
@@ -36,7 +36,7 @@ import { optimisticAsk, useCompanionAsks, useSessionCompanionAsks } from '../../
 import { remoteCompanionEntries } from '../../state/remoteCompanions.ts';
 import { useComputers } from '../../state/computersStore.ts';
 import { popOut, popoutSession, showInMain, useBrowserPopouts } from '../../state/popoutsStore.ts';
-import { currentPlatform } from '../../lib/platform.ts';
+import { PopOutButton, PopoutWindowButtons, TrafficLightRoom } from '../popout/WindowButtons.tsx';
 import { openInProviderCli, runAndSendOutput, runInTerminal, useTerminals } from '../../state/terminalsStore.ts';
 import { sessionDraftBanner, draftMessage } from '../../state/drafts.ts';
 import { useDrafts, type ComposerDraft } from '../../state/draftsStore.ts';
@@ -3022,7 +3022,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
         data-pane={tiled ? sessionId : undefined}
         data-pane-active={tiled ? active : undefined}
       >
-        {inPopout && currentPlatform() === 'darwin' && <span className="w-11 shrink-0" aria-hidden />}
+        <TrafficLightRoom />
         {chatCompanion ? (
           <CompanionHeader companion={chatCompanion} tiled={tiled} simple={simple}
             canvas={itsCanvas && noCanvasRoom && !embedded && <ItsCanvasButton canvas={itsCanvas} name={itsCanvas.title ?? itsCanvas.name} shown={itsCanvasFront} news={!itsCanvasFront && itsCanvasChanged !== null && itsCanvasChanged > itsCanvasSeen} onToggle={() => pressItsCanvas(!itsCanvasFront)} />} />
@@ -3177,41 +3177,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
         />
         </>
         )}
-        {minimal && !inPopout ? null : !inPopout ? (
-          <Button
-            variant="quiet"
-            iconOnly
-            icon={<PictureInPicture2 size={15} aria-hidden />}
-            data-open-in-new-window
-            onClick={() => popOut(sessionId)}
-            aria-label="Pop out session"
-            shortcut="session.new-window"
-            className="no-drag shrink-0 @max-[420px]:hidden"
-          />
-        ) : (
-          <Button
-            variant="quiet"
-            iconOnly
-            icon={<SquareArrowDownLeft size={15} aria-hidden />}
-            data-move-to-main-window
-            onClick={() => window.seshboard?.popIn()}
-            data-tooltip="Move back to main window"
-            aria-label="Move back to main window"
-            className="no-drag shrink-0"
-          />
-        )}
-        {inPopout && (
-          <Button
-            variant="quiet"
-            iconOnly
-            icon={<X size={15} />}
-            data-close-window
-            onClick={() => window.close()}
-            data-tooltip="Close window (the session keeps running)"
-            aria-label="Close window"
-            className="no-drag shrink-0"
-          />
-        )}
+        {inPopout ? <PopoutWindowButtons /> : !minimal && <PopOutButton sessionId={sessionId} />}
         {!tiled && !inPopout && !embedded && (
           <Button
             variant="quiet"

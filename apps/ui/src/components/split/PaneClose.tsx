@@ -1,13 +1,16 @@
 import { X } from 'lucide-react';
+import { popoutSession } from '../../state/popoutsStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
+import { PopoutWindowButtons } from '../popout/WindowButtons.tsx';
 import { Button } from '../ui/Button.tsx';
 import { SplitDirectionControl } from './SplitDirectionControl.tsx';
 
 /**
  * The end of a pane's header, as in a local session's: with several panes, turn its split and close the pane;
- * alone, close the session and go Home (`closeTooltip` says what that leaves running).
+ * alone, close the session and go Home (`closeTooltip` says what that leaves running). In a pop-out: the window's buttons.
  */
 export function PaneClose({ id, tiled, closeTooltip }: { id: string; tiled: boolean; closeTooltip: string }) {
+  if (popoutSession !== null) return <PopoutWindowButtons />;
   if (!tiled) {
     return (
       <Button

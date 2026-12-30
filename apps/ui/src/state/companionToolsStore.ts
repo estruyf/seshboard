@@ -38,3 +38,10 @@ export const useCompanionTools = create<CompanionToolsState>()((set) => ({
       return { picks };
     }),
 }));
+
+/** Follows what another window picked, so this one never writes over it with its older copy. */
+export function followToolPicks(): () => void {
+  const onStorage = (event: StorageEvent) => event.key === STORAGE_KEY && useCompanionTools.setState({ picks: read() });
+  window.addEventListener('storage', onStorage);
+  return () => window.removeEventListener('storage', onStorage);
+}

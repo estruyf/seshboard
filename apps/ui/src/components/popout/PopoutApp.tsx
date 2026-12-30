@@ -2,33 +2,17 @@ import { useSelectAllInText } from '../transcript/useSelectAllInText.ts';
 import { QuickOpenHost } from '../files/QuickOpen.tsx';
 import { useEffect } from 'react';
 import { SelectionMenu } from '../SelectionMenu.tsx';
+import { useEngineConnection } from '../../engine/useEngine.ts';
 import { useReadyReport } from '../../engine/useReadyReport.ts';
 import { matches, type ShortcutId } from '../../lib/shortcuts.ts';
-import { useAskSync } from '../../state/askStore.ts';
-import { useLimitsSync } from '../../state/limitsStore.ts';
-import { useSignInSync } from '../../state/signInStore.ts';
 import { useOverlay } from '../../state/overlayStore.ts';
-import { usePreferencesSync } from '../../state/preferencesStore.ts';
-import { useProfilesSync } from '../../state/profilesStore.ts';
-import { useProjectsSync } from '../../state/projectsStore.ts';
 import { useFollowedSessionId } from '../../state/sessionMoved.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
-import { useTerminalsSync } from '../../state/terminalsStore.ts';
-import { useThemesSync } from '../../state/themeStore.ts';
-import { useUpNextSync } from '../../state/upNextStore.ts';
-import { useCanvasSync } from '../../state/useCanvasSync.ts';
-import { useCatchUpSync } from '../../state/useCatchUpSync.ts';
-import { useLooseEndsSync } from '../../state/looseEndsStore.ts';
-import { useReminderClear } from '../../state/useReminderClear.ts';
-import { useDraftsSync } from '../../state/useDraftsSync.ts';
+import { isActiveHost, useHosts } from '../../state/hostsStore.ts';
+import { popoutSession } from '../../state/popoutsStore.ts';
+import { usePopoutDraftsReady } from '../../state/useDraftsSync.ts';
+import { useSessionWindowSync } from '../../state/useSessionWindowSync.ts';
 import { usePopoutViewReport } from '../../state/useSessionViewSync.ts';
-import { useHostsSync } from '../../state/useHostsSync.ts';
-import { useModsSync } from '../../state/useModsSync.ts';
-import { usePopoutsSync } from '../../state/usePopoutsSync.ts';
-import { useBrowserPopoutsSync } from '../../state/browserWindow.ts';
-import { useBrowserPanelSync } from '../../state/useBrowserPanelSync.ts';
-import { useRemoteSync } from '../../state/useRemoteSync.ts';
-import { useSessionsSync } from '../../state/useSessionsSync.ts';
 import { AddContextDialogHost } from '../composer/AddContextDialog.tsx';
 import { ArchiveDraftDialog } from '../drafts/ArchiveDraftDialog.tsx';
 import { StopArchiveDialog } from '../sidebar/StopAndArchive.tsx';
@@ -43,12 +27,15 @@ import { PaletteDialogs } from '../palette/PaletteDialogs.tsx';
 import { RunTreeDialogs } from '../pipelines/RunTreeDialogs.tsx';
 import { useOverlayShortcuts } from '../palette/useOverlayShortcuts.ts';
 import { ShortcutsSheet } from '../shortcuts/ShortcutsSheet.tsx';
-import { useSavedPromptsSync } from '../savedPrompts/savedPromptsStore.ts';
 import { useSessionShortcuts } from '../session/useSessionShortcuts.ts';
+import { RemotePane } from '../computers/RemoteView.tsx';
+import { useComputers } from '../../state/computersStore.ts';
+import { localSessionId, parseRemoteRowId } from '../../state/remoteSelection.ts';
 import { TranscriptView } from '../transcript/TranscriptView.tsx';
+import { CompanionAppHost } from '../companions/CompanionAppDialog.tsx';
+import { RailRoomDialog } from '../companions/RailCompanions.tsx';
 import { ToastLayer } from '../ui/Toast.tsx';
 import { TooltipLayer } from '../ui/Tooltip.tsx';
-import { useUsageSync } from '../UsageBand.tsx';
 import { WebPreviewHost } from '../webPreview/WebPreviewHost.tsx';
 
 /**
@@ -76,37 +63,12 @@ const MAIN_WINDOW_KEYS: readonly ShortcutId[] = [
  * work the main window does (the first session shown at launch, links, the editor companion, queue toasts, updates).
  * Settings, Usage, project pages and New session open in the main window (`showInMain`), as do Go to, Search and the
  * palette's commands that start or find another session. The palette and the shortcuts sheet open here, for this session.
+ * The session can be a companion's chat on another computer (its row id).
  */
 export function PopoutApp({ sessionId: opened }: { sessionId: string }) {
   // /clear starts a new transcript under a new id: the window goes on with it.
   const sessionId = useFollowedSessionId(opened);
-  useSessionsSync();
-  useHostsSync();
-  useRemoteSync();
-  useProjectsSync();
-  useProfilesSync();
-  useTerminalsSync();
-  useDraftsSync();
-  usePopoutsSync();
-  // The session's browser can be in a window of its own: its tabs come back here when that window goes.
-  useBrowserPopoutsSync();
-  // The Browser panel's profiles, favourites, bookmarks and history.
-  useBrowserPanelSync();
-  // Its canvases: the one its agent opens shows here, in the theme's colours, and the engine knows this window has it open.
-  useCanvasSync();
-  useUsageSync();
-  usePreferencesSync();
-  useThemesSync();
-  useCatchUpSync();
-  useLooseEndsSync();
-  useReminderClear();
-  useUpNextSync();
-  useModsSync();
-  useLimitsSync();
-  useSignInSync();
-  useAskSync();
-  // Saved prompts reach the slash menu and the message box here too; a change made in any window shows in all.
-  useSavedPromptsSync();
+  useSessionWindowSync();
   useReadyReport();
   // Select all (⌘A) in the conversation selects only that text here too.
   useSelectAllInText();
@@ -114,20 +76,27 @@ export function PopoutApp({ sessionId: opened }: { sessionId: string }) {
   // Main keeps the session's panels, to give them back to the main window when this one goes.
   usePopoutViewReport(sessionId);
   // The terminal, Open in editor: as in the main window, for this window's session.
-  useSessionShortcuts(() => ({ terminalOwner: sessionId, sessionId }));
+  const remote = parseRemoteRowId(sessionId);
+  useSessionShortcuts(() => ({ terminalOwner: localSessionId(sessionId), sessionId: localSessionId(sessionId), readId: sessionId }));
   // The command palette (⌘K) and the shortcuts sheet (⌘/): here, with this session's commands.
   useOverlayShortcuts();
-  const shown = useSessions((s) => s.layout !== null);
+  const draftsReady = usePopoutDraftsReady();
+  const shown = useSessions((s) => s.layout !== null) && draftsReady;
   const overlay = useOverlay((s) => s.open);
 
   return (
     <div className="flex h-full">
-      <main className="relative flex min-w-0 flex-1 flex-col overflow-clip">{shown && <TranscriptView sessionId={sessionId} leading={false} />}</main>
+      <main className="relative flex min-w-0 flex-1 flex-col overflow-clip">
+        {shown && (remote ? <RemotePane remote={remote} pane={{ id: sessionId, tiled: false, active: true, leading: false }} /> : <TranscriptView sessionId={sessionId} leading={false} />)}
+      </main>
       <WebPreviewHost />
       {overlay === 'palette' && <CommandPalette />}
       {overlay === 'shortcuts' && <ShortcutsSheet />}
       <SelectionMenu />
       <PaletteDialogs />
+      {/* A companion's ⋯ menu: Use as an app on your phone…, and Pin to rail with the rail full. */}
+      <CompanionAppHost />
+      <RailRoomDialog />
       <QuickOpenHost />
       <RunTreeDialogs />
       <FilePreviewDialog />
@@ -162,7 +131,26 @@ function usePopoutWindow(sessionId: string): void {
     [],
   );
 
-  const title = useSessions((s) => s.sessions.get(sessionId)?.title ?? s.live.get(sessionId)?.name ?? null);
+  // Its session was deleted, here or in another window: nothing is left to show. A session that goes on under another id
+  // (/clear) can leave the list a moment before the window hears of the new one, and one that runs isn't gone.
+  const connection = useEngineConnection();
+  const client = connection.status === 'connected' ? connection.client : null;
+  useEffect(() => {
+    if (!client) return;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const gone = () => popoutSession === sessionId && !useSessions.getState().sessions.has(sessionId) && !isActiveHost(useHosts.getState().hosts.get(sessionId));
+    const off = client.on('sessions.changed', ({ removed }) => {
+      if (removed.includes(sessionId)) timer = setTimeout(() => gone() && window.close(), 1_000);
+    });
+    return () => (clearTimeout(timer), off());
+  }, [client, sessionId]);
+
+  const localTitle = useSessions((s) => s.sessions.get(sessionId)?.title ?? s.live.get(sessionId)?.name ?? null);
+  const remoteTitle = useComputers((s) => {
+    const remote = parseRemoteRowId(sessionId);
+    return remote ? (s.lists.get(remote.computerId)?.sessions.find((r) => r.id === remote.sessionId)?.title ?? null) : null;
+  });
+  const title = localTitle ?? remoteTitle;
   useEffect(() => {
     document.title = title ? `${title} · Seshboard` : 'Seshboard';
   }, [title]);

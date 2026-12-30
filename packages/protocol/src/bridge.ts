@@ -133,6 +133,8 @@ export const IpcChannel = {
   browserAgentTarget: "seshboard:browser-agent-target",
   browserAgentTargetReply: "seshboard:browser-agent-target-reply",
   showInMain: "seshboard:show-in-main",
+  openThread: "seshboard:open-thread",
+  threadOpened: "seshboard:thread-opened",
   mainRequested: "seshboard:main-requested",
   popoutsChanged: "seshboard:popouts-changed",
   /** Main to a window: it moved to or from the foreground (shown, not minimised, focused). */
@@ -372,7 +374,8 @@ export interface BrowserAgentTarget {
  */
 export type MainWindowRequest =
   /** `setting`: one setting on the page, by its id in Settings' search, brought into view. */
-  | { kind: "settings"; section: string | null; setting?: string }
+  /** `companion`: that companion's settings (Settings › Companions). */
+  | { kind: "settings"; section: string | null; setting?: string; companion?: string }
   | { kind: "usage"; profileId: string | null }
   | { kind: "project"; root: string; tab: string | null }
   /** `current`: in `cwd` as it is, whatever the defaults say about a worktree (New session in this worktree). */
@@ -387,7 +390,16 @@ export type MainWindowRequest =
   /** A companion, as its rail face opens it (Quick start): its view here, or its chat on `computerId`. */
   | { kind: "companion"; id: string; computerId: string | null }
   /** New session from text selected in a pop-out: New session opens here, filled in with it. */
-  | { kind: "new-session-from"; text: string; origin: SelectionOrigin };
+  | { kind: "new-session-from"; text: string; origin: SelectionOrigin }
+  /** Open in editor on an approval card: its draft in its editor, which answers the card. */
+  | { kind: "approval-editor"; request: { requestId: string; sessionId: string; editor: "pipeline" | "trigger" | "schedule" | "action"; draft: unknown } };
+
+/** A session's thread in a companion's chat, to open in the window that shows the chat. `ask`: at what the session asks you. */
+export interface ThreadRequest {
+  chat: string;
+  job: string;
+  ask: boolean;
+}
 
 /**
  * Where text selected for New session from selection came from: a session's conversation (a companion's chat, a job's
@@ -1945,6 +1957,10 @@ export interface SeshboardBridge {
   onWebPreviewKeys(listener: (keys: WebPreviewKeys) => void): () => void;
   /** From a pop-out: brings the main window to the front and shows this view there (Settings, Usage, a project, New session). */
   showInMain(request: MainWindowRequest): void;
+  /** Shows a companion's chat with a session's thread open, in whichever window has the chat, which comes to the front. */
+  openThread(request: ThreadRequest): void;
+  /** In the window that has the chat: open that thread. */
+  onThreadOpened(listener: (request: ThreadRequest) => void): () => void;
   /** In the main window: a view a pop-out asked it to show. */
   onMainRequest(listener: (request: MainWindowRequest) => void): () => void;
   /** Sends unsent messages that changed here to the other windows. */

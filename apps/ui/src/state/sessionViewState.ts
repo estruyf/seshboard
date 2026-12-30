@@ -1,5 +1,7 @@
 import { readTab, type RightTab } from '../components/ask/askWidth.ts';
+import type { ReplyTarget } from '@seshboard/protocol/client';
 import type { SessionAsk } from './ask.ts';
+import type { AnsweredQuestion } from './companionQuestions.ts';
 import type { SessionWeb } from './webPreviewStore.ts';
 
 /*
@@ -11,6 +13,28 @@ import type { SessionWeb } from './webPreviewStore.ts';
 
 /** The Ask thread on screen: the latest one, an empty new one, or a given one. */
 export type AskThreadView = 'latest' | 'new' | { id: string };
+
+/** What a companion's chat has open and holds, that no engine list has. */
+export interface ChatViewState {
+  /** The open thread (its root), and the session whose own conversation shows in it. */
+  thread: string | null;
+  threadSession: string | null;
+  threadFull: boolean;
+  /** The item open under Waiting on you. */
+  waiting: string | null;
+  /** The message you reply to in Simple chat. */
+  replyTo: ReplyTarget | null;
+  /** Show details: a Simple chat in Detailed for this visit. */
+  details: boolean;
+  /** The questions you answered in it, for their folded lines. */
+  answers: readonly AnsweredQuestion[];
+}
+
+/** A canvas open in a session's side panel, and the project it shows on when not the session's own. */
+export interface CanvasViewState {
+  id: string;
+  project: string | null;
+}
 
 /** One session's panels. Plain data, so main can hand it from window to window. */
 export interface SessionViewState {
@@ -31,6 +55,9 @@ export interface SessionViewState {
   terminalTab: string | null;
   /** The web preview, while its tab is open: the page (loaded again in the new window), the phone width and the browser profile (null: Default). */
   web: { url: string | null; phone: boolean; profileId: string | null } | null;
+  chat: ChatViewState;
+  /** The canvases open in the side panel, in the order they were opened, and the folder they run in. */
+  canvases: { folder: string | null; open: readonly CanvasViewState[] };
 }
 
 /** A panel with something picked in it (Agents, Commands). */
@@ -53,7 +80,12 @@ export interface ViewSlices {
   terminalMaximized: ReadonlySet<string>;
   terminalTab: ReadonlyMap<string, string>;
   web: ReadonlyMap<string, SessionWeb>;
+  chat: ReadonlyMap<string, ChatViewState>;
+  canvases: ReadonlyMap<string, SessionViewState['canvases']>;
 }
+
+export const NO_CHAT_VIEW: ChatViewState = Object.freeze({ thread: null, threadSession: null, threadFull: false, waiting: null, replyTo: null, details: false, answers: [] });
+export const NO_CANVASES: SessionViewState['canvases'] = Object.freeze({ folder: null, open: [] });
 
 const emptyAsk = (): Pick<SessionAsk, 'open' | 'threadId'> => ({ open: false, threadId: undefined });
 
@@ -77,6 +109,8 @@ export function collectView(sessionId: string, slices: ViewSlices): SessionViewS
     terminalMaximized: open && slices.terminalMaximized.has(sessionId),
     terminalTab: slices.terminalTab.get(sessionId) ?? null,
     web: web ? { url: web.url, phone: web.phone, profileId: web.profileId } : null,
+    chat: slices.chat.get(sessionId) ?? NO_CHAT_VIEW,
+    canvases: slices.canvases.get(sessionId) ?? NO_CANVASES,
   };
 }
 
@@ -97,6 +131,11 @@ function withEntry<T>(map: ReadonlyMap<string, T>, key: string, value: T | null,
   if (value === null) next.delete(key);
   else next.set(key, value);
   return next;
+}
+
+/** The map with plain data set for a session; the same map when it stands so already (`none`: what a session without an entry has). */
+function withPlain<T>(map: ReadonlyMap<string, T>, key: string, value: T, none: T): ReadonlyMap<string, T> {
+  return JSON.stringify(map.get(key) ?? none) === JSON.stringify(value) ? map : new Map(map).set(key, value);
 }
 
 /**
@@ -128,6 +167,8 @@ export function applyView(sessionId: string, view: SessionViewState, slices: Vie
     terminalTab: view.terminalTab === null ? slices.terminalTab : withEntry(slices.terminalTab, sessionId, view.terminalTab, (a, b) => a === b),
     // A new page (`seq`) only when the address or its browser profile (another login) changed: the same one stays as it is.
     web: withEntry(slices.web, sessionId, view.web && { ...view.web, seq: (slices.web.get(sessionId)?.seq ?? 0) + 1 }, (a, b) => a.url === b.url && a.phone === b.phone && a.profileId === b.profileId),
+    chat: withPlain(slices.chat, sessionId, view.chat, NO_CHAT_VIEW),
+    canvases: withPlain(slices.canvases, sessionId, view.canvases, NO_CANVASES),
   };
 }
 
@@ -137,6 +178,21 @@ export function sameView(a: SessionViewState, b: SessionViewState): boolean {
 
 const isFlag = (value: unknown): value is boolean => typeof value === 'boolean';
 const isText = (value: unknown): value is string | null => value === null || (typeof value === 'string' && value.length > 0 && value.length < 500);
+
+/** The chat's part of a view. Missing or of another shape: nothing open. */
+function parseChat(value: unknown): ChatViewState {
+  const c = value as Partial<Record<keyof ChatViewState, unknown>> | null | undefined;
+  if (!c || typeof c !== 'object' || !isText(c.thread) || !isText(c.threadSession) || !isText(c.waiting) || !Array.isArray(c.answers)) return NO_CHAT_VIEW;
+  const to = c.replyTo as ReplyTarget | null;
+  return { thread: c.thread, threadSession: c.threadSession, threadFull: c.threadFull === true, waiting: c.waiting, replyTo: to && typeof to === 'object' ? to : null, details: c.details === true, answers: c.answers as AnsweredQuestion[] };
+}
+
+function parseCanvases(value: unknown): SessionViewState['canvases'] {
+  const c = value as { folder?: unknown; open?: unknown } | null | undefined;
+  if (!c || typeof c !== 'object' || !Array.isArray(c.open)) return NO_CANVASES;
+  const open = (c.open as Array<Partial<CanvasViewState> | null>).flatMap((o) => (o && typeof o.id === 'string' && o.id ? [{ id: o.id, project: typeof o.project === 'string' ? o.project : null }] : []));
+  return { folder: typeof c.folder === 'string' ? c.folder : null, open };
+}
 
 /** A view that arrived from another window, or null when it isn't one (a newer or older shape: the panels stay as they are). */
 export function parseView(value: unknown): SessionViewState | null {
@@ -168,5 +224,7 @@ export function parseView(value: unknown): SessionViewState | null {
     terminalMaximized: v.terminalMaximized,
     terminalTab: v.terminalTab,
     web,
+    chat: parseChat(v.chat),
+    canvases: parseCanvases(v.canvases),
   };
 }

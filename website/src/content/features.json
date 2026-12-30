@@ -607,6 +607,11 @@
       "page": "sessions/own-window"
     },
     {
+      "id": "feature:companion-own-window",
+      "name": "A companion in its own window: its chat style, threads, cards and canvases, also for one on another computer",
+      "page": "sessions/own-window"
+    },
+    {
       "id": "palette:open-in-editor",
       "name": "Open folder in editor",
       "page": "sessions/conversation"

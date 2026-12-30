@@ -16,6 +16,8 @@ export interface SessionKeyTarget {
   sessionId: string | null;
   /** The session Read the last reply opens, when not `sessionId`: another computer's session (its row id) reads too. */
   readId?: string | null;
+  /** The session Pop out session works on, when not `sessionId`: a companion's chat on another computer (its row id). */
+  popOutId?: string | null;
 }
 
 /**
@@ -32,7 +34,7 @@ export function useSessionShortcuts(target: () => SessionKeyTarget): void {
     const onKey = (event: KeyboardEvent) => {
       const key = sessionKey(event, popoutSession !== null);
       if (!key) return;
-      const { terminalOwner, sessionId, readId = sessionId } = targetRef.current();
+      const { terminalOwner, sessionId, readId = sessionId, popOutId = sessionId } = targetRef.current();
       if (key === 'terminal.maximize') {
         // The terminal takes the whole view, or gives it back. Closed, it opens maximized.
         if (!terminalOwner) return;
@@ -49,9 +51,9 @@ export function useSessionShortcuts(target: () => SessionKeyTarget): void {
         event.preventDefault();
         toggleTerminalPanel(terminalOwner);
       } else if (key === 'session.new-window') {
-        if (!sessionId) return;
+        if (!popOutId) return;
         event.preventDefault();
-        popOut(sessionId);
+        popOut(popOutId);
       } else if (key === 'read.toggle') {
         // Reading mode closes from anywhere; otherwise it opens at the last reply of the session in view.
         const read = useReadMode.getState();

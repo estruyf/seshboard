@@ -1,5 +1,6 @@
 import { create } from 'zustand';
 import type { ApprovalEditor } from '@seshboard/protocol/client';
+import { showInMain } from './popoutsStore.ts';
 
 /**
  * Open in editor on an approval card (docs/seshboard-tools.md): which card's draft is open in which editor. Saving
@@ -15,7 +16,9 @@ export interface ApprovalEditorRequest {
 
 export const useApprovalEditor = create<{ open: ApprovalEditorRequest | null }>(() => ({ open: null }));
 
+/** The editors are the main window's: from a session's own window, the draft opens there. */
 export function openApprovalEditor(request: ApprovalEditorRequest): void {
+  if (showInMain({ kind: 'approval-editor', request })) return;
   useApprovalEditor.setState({ open: request });
 }
 
