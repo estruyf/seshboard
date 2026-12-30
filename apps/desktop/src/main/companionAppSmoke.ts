@@ -28,6 +28,8 @@ export async function runCompanionAppStep(win: BrowserWindow, deps: CompanionsSm
   try {
     const own = await makePersonal(win, deps, made);
     if (typeof own === 'string') return own;
+    // Create opens its chat a moment later, over whatever is on screen by then: Settings, opened below, would close again.
+    if (!(await waitInPage(win, `!!document.querySelector('[data-current-session="${made.ownId}"]')`, 8_000))) return 'Create did not open the companion’s chat';
     const menu = async () => {
       await js(win, `${companionRow(made.name)}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 40, clientY: 120 }))`);
       if (!(await waitInPage(win, "!!document.querySelector('[role=menu] [data-companion-phone-app]')", 3_000))) return false;
