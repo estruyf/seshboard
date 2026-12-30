@@ -102,6 +102,7 @@ import {
   type StreamDelta,
   type ToolOutput,
   namedApart,
+  pickComputer,
   nextStreamBlock,
   type StreamBlock,
   type PermissionDecision,
@@ -1978,7 +1979,6 @@ export function createEngine(options: EngineOptions): Engine {
   const smokeOrchestratorLog = join(options.dataDir, 'smoke-orchestrator.jsonl');
   /** What agents here may do on each paired computer (#419); the remote hub keeps the other direction. */
   const agentAccess = new AgentAccess(cache.db);
-  /** The paired computers as the orchestrator sees them. */
   /** The paired computers as agents see them, each with a name of its own. */
   const orchestratorComputers = () => namedApart((computers?.status().computers ?? []).map((c) => ({ id: c.id, name: c.name, connected: c.state === 'connected', features: c.features ?? [] })));
   /** How a session runs now, as the orchestrator and companions tell their agents. */
@@ -2570,6 +2570,7 @@ export function createEngine(options: EngineOptions): Engine {
       find: (sessionId, computer, query, limit, root) => withCompanionsThere(orchestrator.findOn(sessionId, computer, query, limit, root), sessionId, computer),
       read: (sessionId, computer, remoteId) => orchestrator.readOn(sessionId, computer, remoteId),
       computers: (sessionId, root) => withCompanionsThere(orchestrator.listComputers(sessionId, root), sessionId),
+      computerId: (saved) => pickComputer(orchestratorComputers(), saved)?.id ?? null,
     },
     changed: () => broadcast('companions.changed', { companions: companions.infos() }),
     adopted: (sessionId) => sessions.republish(sessionId),

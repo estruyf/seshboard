@@ -12,6 +12,7 @@ const entry = (id: string, name: string, computerId: string, computerName: strin
   name,
   computerId,
   computerName,
+  mentionComputer: computerName,
   offline,
   paused: false,
   look: { name, appearance: 'initial', body: 'blob', color: 'violet' },

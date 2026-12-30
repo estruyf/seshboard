@@ -30,7 +30,7 @@ export interface WakeSetting {
   on: boolean;
   threshold?: number;
   act: 'tell' | 'do';
-  /** Commits since the last beta: the paired computer to release on, by its name; null for this one. */
+  /** Commits since the last beta: the paired computer to release on, by its id (one saved before that has its name); null for this one. */
   computer?: string | null;
   /** When it was last turned on (set by the engine): what happened before then never fires. */
   since?: number;
@@ -331,11 +331,11 @@ export function effectiveAct(mode: WorkMode, setting: Pick<WakeSetting, 'act'>):
   return mode === 'proactive' && setting.act === 'do' ? 'do' : 'tell';
 }
 
-/** "→ push to dev", "→ release a beta on mystic": what Do it does, in short. Null for an event with no Do it. */
-export function doingLine(event: WakeEvent, setting: Pick<WakeSetting, 'computer'>): string | null {
+/** "→ push to dev", "→ release a beta on mystic": what Do it does, in short, with the name of the computer it does it on (null: this one). Null for an event with no Do it. */
+export function doingLine(event: WakeEvent, computer: string | null): string | null {
   const doing = WAKE_EVENT_TEXT[event].doing;
   if (!doing) return null;
-  return event === 'beta-commits' ? `→ ${doing} on ${setting.computer ?? 'this computer'}` : `→ ${doing}`;
+  return event === 'beta-commits' ? `→ ${doing} on ${computer ?? 'this computer'}` : `→ ${doing}`;
 }
 
 /**

@@ -166,9 +166,9 @@ describe('Wakes on: the Check in lock and the rule hint', () => {
     expect(effectiveAct('on-demand', { act: 'do' })).toBe('tell');
   });
   it('says what Do it does in short', () => {
-    expect(doingLine('follow-up', {})).toBe('→ push to dev');
-    expect(doingLine('beta-commits', { computer: 'mystic' })).toBe('→ release a beta on mystic');
-    expect(doingLine('question-unanswered', {})).toBeNull();
+    expect(doingLine('follow-up', null)).toBe('→ push to dev');
+    expect(doingLine('beta-commits', 'mystic')).toBe('→ release a beta on mystic');
+    expect(doingLine('question-unanswered', null)).toBeNull();
   });
   it('names the rules Do it needs that are not on Allow in all projects', () => {
     expect(wakeRuleNeeds('follow-up', 'do', [])).toEqual(['message_session']);

@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { computerNameKey, namedApart, RemoteProject, type AgentLevel } from '@seshboard/protocol';
+import { computerNameKey, namedApart, pickComputer, RemoteProject, type AgentLevel } from '@seshboard/protocol';
 
 /*
  * start_session on another computer (docs/orchestrator.md): which paired computer, which of its projects is this one,
@@ -53,12 +53,9 @@ const squash = (value: string) => value.trim().toLowerCase().replace(/\s+/g, ' '
  * more than one has is refused, never guessed: the work would go to the wrong computer without a word.
  */
 export function findComputer<C extends { id: string; name: string }>(computers: readonly C[], wanted: string): { computer: C } | { error: string } {
+  const picked = pickComputer(computers, wanted);
+  if (picked) return { computer: picked };
   const apart = namedApart(computers);
-  const byId = apart.find((c) => c.id === wanted.trim());
-  if (byId) return { computer: byId };
-  const name = computerNameKey(wanted);
-  const match = apart.find((c) => computerNameKey(c.name) === name);
-  if (match) return { computer: match };
   const shared = apart.filter((c) => computerNameKey(c.name) === computerNameKey(`${wanted} (${c.id})`));
   if (shared.length) return { error: `More than one paired computer is called "${wanted}". Pick one by its id: ${shared.map((c) => c.name).join(', ')}. Ask the user which one when you can’t tell.` };
   return { error: `No paired computer called "${wanted}". Pick one of: ${apart.map((c) => c.name).join(', ')}.` };

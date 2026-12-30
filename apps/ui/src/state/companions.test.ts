@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { companionProjectsLine, companionNameError, startedBy, suggestCompanionName } from '@seshboard/protocol/client';
+import { remoteCompanionEntries } from './remoteCompanions.ts';
 import type { RowStatus } from './sidebarRows.ts';
 import { companionAddressIn, companionAvatarState, companionQuestions, peekOf, lookDraft, sameBodyHint, showsBody, companionEntries, companionOfFolder, companionOptions, companionRowState, companionsFoldSummary, isCompanionSession } from './companions.ts';
 
@@ -53,7 +54,7 @@ describe('companions in the UI', () => {
 
   describe('companions on other computers in the @ list', () => {
     const look = (name: string) => ({ name, appearance: 'face' as const, body: 'blob' as const, color: 'violet' as const });
-    const remote = (name: string, computerName: string, extra: { offline?: boolean; rowId?: string | null } = {}) => ({ key: `${computerName}:${name}`, id: `r-${name}`, name, computerId: computerName, computerName, offline: extra.offline ?? false, rowId: extra.rowId === undefined ? `row-${name}` : extra.rowId, look: look(name) });
+    const remote = (name: string, computerName: string, extra: { offline?: boolean; rowId?: string | null } = {}) => ({ key: `${computerName}:${name}`, id: `r-${name}`, name, computerId: computerName, mentionComputer: computerName, offline: extra.offline ?? false, rowId: extra.rowId === undefined ? `row-${name}` : extra.rowId, look: look(name) });
     const local = [{ id: 'c1', name: 'Nova', sessionId: 'own-1' }];
     const innie = remote('Innie', 'involv-elio');
     const otherNova = remote('Nova', 'involv-elio');
@@ -61,12 +62,18 @@ describe('companions in the UI', () => {
     const noChat = remote('Vega', 'involv-elio', { rowId: null });
 
     it('tells two computers with the same name apart by their ids, in the mention and where the message goes', () => {
-      const twin = (computerId: string, computerName: string) => ({ ...remote('Nova', computerName), key: `${computerId}:Nova`, computerId });
-      const [a, b, other] = [twin('id-a', 'my mac'), twin('id-b', 'My-Mac'), twin('id-c', 'winbox')];
-      const options = companionOptions([], '', 's-1', [a, b, other]);
+      const computer = (id: string, name: string) => ({ id, name, state: 'connected' as const, lastSeen: 0 });
+      const lists = (...ids: string[]) => new Map(ids.map((id) => [id, { sessions: [], prompts: [], companions: [{ id: 'nova', name: 'Nova', sessionId: 'chat', state: 'idle' as const, paused: false, working: 0, needsYou: 0, projects: 'All projects', started: [] }] }]));
+      const all = [computer('id-a', 'my mac'), computer('id-b', 'My-Mac'), computer('id-c', 'winbox')];
+      const remote = remoteCompanionEntries(all, lists('id-a', 'id-b', 'id-c'));
+      const options = companionOptions([], '', 's-1', remote);
       expect(options.map((o) => o.mention)).toEqual(['@Nova@my-mac-(id-a)', '@Nova@My-Mac-(id-b)', '@Nova@winbox']);
-      for (const option of options) expect(companionAddressIn(`${option.mention} go`, [], 's-1', [a, b, other])?.companion.key).toBe(option.key);
-      expect(companionAddressIn('@Nova@my-mac go', [], 's-1', [a, b, other])).toBeNull();
+      for (const option of options) expect(companionAddressIn(`${option.mention} go`, [], 's-1', remote)?.companion.key).toBe(option.key);
+      expect(companionAddressIn('@Nova@my-mac go', [], 's-1', remote)).toBeNull();
+      // The first one has no companions here (never connected, or too old): its name still doesn't lead to the other's.
+      const one = remoteCompanionEntries(all, lists('id-b', 'id-c'));
+      expect(companionAddressIn('@Nova@my-mac go', [], 's-1', one)).toBeNull();
+      expect(companionAddressIn('@Nova@My-Mac-(id-b) go', [], 's-1', one)?.companion.key).toBe('id-b:nova');
     });
 
     it('lists them after this computer’s, each with its computer and its own mention', () => {

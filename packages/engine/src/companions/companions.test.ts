@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileS
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { defaultWork, newCompanionWork, type BriefRule, type CompanionDuty, type SourceRepos, type CompanionWork, COMPANION_GREETING, COMPANION_INSTRUCTIONS, COMPANION_TOOLS, isSessionUpdate, parseAgentMessage, parseSessionUpdate, queuedStartTitle, toolsFor, type CatchUp, type LaterDraft, type SessionStartAsk, type WorkerStatus } from '@seshboard/protocol';
+import { defaultWork, pickComputer, newCompanionWork, type BriefRule, type CompanionDuty, type SourceRepos, type CompanionWork, COMPANION_GREETING, COMPANION_INSTRUCTIONS, COMPANION_TOOLS, isSessionUpdate, parseAgentMessage, parseSessionUpdate, queuedStartTitle, toolsFor, type CatchUp, type LaterDraft, type SessionStartAsk, type WorkerStatus } from '@seshboard/protocol';
 import { openCacheDatabase } from '../db/database.ts';
 import { OrchestratorBridge } from '../orchestrator/orchestratorBridge.ts';
 import { PersonaStore } from '../personas/personaStore.ts';
@@ -50,6 +50,7 @@ function setup(overrides: Partial<CompanionsDeps> = {}, clock?: () => number) {
   const orchestrators: Array<{ root: string; goal: string }> = [];
   const looks: string[] = [];
   const elsewhere: unknown[][] = [];
+  const paired: Array<{ id: string; name: string }> = [];
   let blocked = { dnd: false, limited: false };
   const companions = new Companions({
     store,
@@ -81,6 +82,7 @@ function setup(overrides: Partial<CompanionsDeps> = {}, clock?: () => number) {
       find: async (_s, computer, query, _l, root) => (elsewhere.push(['find', root, computer, query]), { text: 'found' }),
       read: async (_s, computer, id) => (elsewhere.push(['read', computer, id]), { text: 'brief there' }),
       computers: async (_s, root) => (elsewhere.push(['computers', root]), { text: 'mystic' }),
+      computerId: (saved) => pickComputer(paired, saved)?.id ?? null,
     },
     runLook: async (companion, sessionId, prompt) => {
       looks.push(prompt);
@@ -91,7 +93,7 @@ function setup(overrides: Partial<CompanionsDeps> = {}, clock?: () => number) {
     log: () => {},
     ...overrides,
   });
-  return { companions, elsewhere, looks, block: (b: typeof blocked) => (blocked = b), messageAsks, toolCalls, cards, orchestrators, store, dir, own, started, asks, sent, queued, sessions, status, answer: (v: boolean) => (answer = v), hold: (h: typeof hold) => (hold = h), changes: () => changes };
+  return { companions, elsewhere, paired, looks, block: (b: typeof blocked) => (blocked = b), messageAsks, toolCalls, cards, orchestrators, store, dir, own, started, asks, sent, queued, sessions, status, answer: (v: boolean) => (answer = v), hold: (h: typeof hold) => (hold = h), changes: () => changes };
 }
 
 describe('Companions: an @ message to a companion on another computer', () => {
@@ -1975,6 +1977,27 @@ describe('Companions: Wakes on', () => {
     await companions.checkEvents(Date.now(), 0);
     expect(ran).toHaveLength(0);
     expect(companions.cards(id)[0]!.line).toContain('It did not act: “Message its sessions” is not on Allow.');
+  });
+
+  it.each<[string, string, Array<{ id: string; name: string }>, string | null]>([
+    ['by its id, also when it has a new name and another one has the old', 'id-1', [{ id: 'id-2', name: 'mystic' }, { id: 'id-1', name: 'studio' }], 'id-1'],
+    ['by a name from before ids were saved, while one has it', 'mystic', [{ id: 'id-1', name: 'Mystic' }, { id: 'id-2', name: 'studio' }], 'id-1'],
+    ['not when it isn’t paired any more and another has its name', 'id-1', [{ id: 'id-2', name: 'mystic' }], null],
+    ['not by a name two of them have', 'mystic', [{ id: 'id-1', name: 'mystic' }, { id: 'id-2', name: 'mystic' }], null],
+  ])('releases a beta on the computer you picked: %s', async (_, saved, computers, id) => {
+    const prompts: string[] = [];
+    const { companions, paired } = setup({ wakeSignals: { ...signals(0), betaCount: async () => ({ tag: 'v1', commits: 9 }) }, runWork: async (_c, _s, prompt) => (prompts.push(prompt), { tokens: 10, error: null }) });
+    paired.push(...computers);
+    const companion = await companions.create({ ...DRAFT, projects: [APP.root] });
+    companions.setRule(companion.id, null, 'start_session', 'allow');
+    const w = work('proactive', 'do');
+    companions.setWork(companion.id, { ...w, events: { ...w.events, 'follow-up': { ...w.events['follow-up'], on: false }, 'beta-commits': { on: true, threshold: 5, act: 'do', computer: saved } } });
+    await companions.checkEvents(Date.now(), 0);
+    if (id) expect(prompts).toEqual([expect.stringContaining(`to release a beta, with computer "${id}", following`)]);
+    else {
+      expect(prompts).toEqual([]);
+      expect(companions.cards(companion.id)[0]!.line).toContain('It did not act: the computer to release on isn’t paired any more, or more than one has its name.');
+    }
   });
 
   it('acts under Proactive with its rule on Allow, with only the tools it needs, and reports a did-on-its-own card', async () => {

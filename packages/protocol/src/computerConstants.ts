@@ -188,7 +188,10 @@ const SERVICE_PORTS: ReadonlySet<number> = new Set([1433, 1521, 2375, 2376, 3306
 /** A server of another computer never gets this port here, also when it is free: a program here that looks for its own database would talk to that computer. */
 export const keptPort = (port: number): boolean => port < 1024 || SERVICE_PORTS.has(port);
 
-/** A computer's name as two are compared: what looks the same is the same, so case, spacing and characters nobody sees don't count. */
+/**
+ * A computer's name as two are compared: case, spacing, characters nobody sees and other forms of the same letter don't
+ * count. Letters of another alphabet that only look alike (a Cyrillic "у" for a "y") do: such names stay two names.
+ */
 export const computerNameKey = (name: string): string => name.normalize('NFKC').replace(/\p{Default_Ignorable_Code_Point}/gu, '').trim().toLowerCase().replace(/\s+/g, ' ');
 
 /**
@@ -199,4 +202,10 @@ export const computerNameKey = (name: string): string => name.normalize('NFKC').
 export function namedApart<C extends { id: string; name: string }>(computers: readonly C[]): C[] {
   const keys = computers.map((c) => computerNameKey(c.name));
   return computers.map((c, i) => (computers.some((o, j) => j !== i && (keys[j] === keys[i] || keys[i]!.includes(o.id.toLowerCase()))) ? { ...c, name: `${c.name} (${c.id})` } : c));
+}
+
+/** The paired computer `wanted` picks, by its id or by its name (as `namedApart` gives it); null when none does, or when more than one has the name. */
+export function pickComputer<C extends { id: string; name: string }>(computers: readonly C[], wanted: string): C | null {
+  const apart = namedApart(computers);
+  return apart.find((c) => c.id === wanted.trim()) ?? apart.find((c) => computerNameKey(c.name) === computerNameKey(wanted)) ?? null;
 }
