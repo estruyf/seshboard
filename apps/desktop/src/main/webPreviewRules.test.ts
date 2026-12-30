@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { canvasPartition, remoteCanvasPartition, WEB_PREVIEW_PARTITION } from '@seshboard/protocol/client';
-import { acceptsLocalCertificate, audibleHold, cookieOfSite, downloadFileName, partitionClearing, faviconCap, FAVICON_MAX_SIDE, guardPreferences, iconTooLarge, isAltGrCharacter, isEditingKey, keyForWindow, needsCanvas, pageMenuEntries, pagePermissionAllowed, popupTarget, previewKeyAction, previewNavigation, remoteCanvasLeaves, remoteCanvasRequest, webviewAllowed, type PreviewKeyInput } from './webPreviewRules.ts';
+import { acceptsLocalCertificate, audibleHold, cookieOfSite, downloadFileName, partitionClearing, faviconCap, FAVICON_MAX_SIDE, guardPreferences, iconTooLarge, isAltGrCharacter, isEditingKey, keyForWindow, lacksPasskeys, needsCanvas, pageMenuEntries, pagePermissionAllowed, popupTarget, previewKeyAction, previewNavigation, remoteCanvasLeaves, remoteCanvasRequest, webviewAllowed, type PreviewKeyInput } from './webPreviewRules.ts';
 
 const key = (k: string, mods: Partial<PreviewKeyInput> = {}): PreviewKeyInput => ({ type: 'keyDown', key: k, meta: false, control: false, alt: false, shift: false, ...mods });
 
@@ -403,9 +403,15 @@ describe('needsCanvas', () => {
   });
 });
 
+it('leaves passkeys to Windows, which can ask for them', () => {
+  expect(lacksPasskeys('darwin')).toBe(true);
+  expect(lacksPasskeys('linux')).toBe(true);
+  expect(lacksPasskeys('win32')).toBe(false);
+});
+
 describe('guardPreferences', () => {
   it('gives a page no way to this app, and the browser’s an opaque canvas, unlike a canvas’s page', () => {
-    const page: Electron.WebPreferences = { preload: '/x.js', nodeIntegration: true, nodeIntegrationInSubFrames: true, sandbox: false, webSecurity: false, transparent: true };
+    const page: Electron.WebPreferences = { preload: '/x.js', nodeIntegration: true, nodeIntegrationInSubFrames: true, contextIsolation: false, sandbox: false, webSecurity: false, transparent: true };
     guardPreferences(page, WEB_PREVIEW_PARTITION);
     expect(page).toMatchObject({ sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: false, webSecurity: true, disableHtmlFullscreenWindowResize: true, partition: WEB_PREVIEW_PARTITION, transparent: false });
     expect(page.preload).toBeUndefined();

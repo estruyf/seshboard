@@ -2,10 +2,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import { createServer, type Server, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
 import type { AddressInfo } from 'node:net';
-import { BrowserWindow, session, webContents, type WebContents } from 'electron';
+import { BrowserWindow, ipcMain, session, webContents, type WebContents } from 'electron';
 import { setFieldValue, until, waitInPage } from './pageDriver.ts';
 import type { BrowserToolRequest, BrowserToolResult } from '@seshboard/protocol/bridge';
-import type { BrowserSearchEngine } from '@seshboard/protocol/client';
+import { WEB_PREVIEW_PARTITION, type BrowserSearchEngine } from '@seshboard/protocol/client';
 import { MOD_KEY_PROPERTY, platformModifiers } from './smokeKeys.ts';
 import { isSessionPage, runPageMenuEntry } from './webPreview.ts';
 
@@ -21,6 +21,13 @@ let heldDownload: ServerResponse | null = null;
 /** The responses of `/slow`, which never answers until "browser stop" ends them: a page that is still loading. */
 const heldSlow: ServerResponse[] = [];
 
+/** "browser passkeys": asks for a passkey, and keeps what came of it in `passkey`. */
+const ASK_PASSKEY = `<script>window.passkey = Promise.all([
+  PublicKeyCredential.isConditionalMediationAvailable(),
+  PublicKeyCredential.isUserVerifyingPlatformAuthenticatorAvailable(),
+  Promise.race([navigator.credentials.get({ publicKey: { challenge: new Uint8Array(32) } }).then(() => 'signed in', (error) => error.name), new Promise((resolve) => setTimeout(resolve, 3000, 'still waiting'))]),
+]).then((answers) => answers.join(', '))</script>`;
+
 const PAGES: Record<string, string> = {
   // Broken icons around the real one: the tab still gets it, whichever the page reports first.
   '/': '<title>Smoke browser</title><link rel=icon href=/missing-a.png><link rel=icon href=/icon.svg><link rel=icon href=/missing-b.png><h1>One</h1><a id=next href=/two>Two</a> <a id=out href=https://example.com/>Out</a>',
@@ -29,6 +36,8 @@ const PAGES: Record<string, string> = {
   '/behind-form': '<title>Smoke behind with a field</title><h1>Behind</h1><input id=words>',
   '/before-form': '<title>Smoke before the field</title><h1>Before</h1>',
   '/two-form': '<title>Smoke two with a field</title><h1>Two</h1><input id=words><div style="height:3000px"></div>',
+  // Asked before anything else in the page runs, as a sign-in does.
+  '/passkeys': `<title>Smoke passkeys</title>${ASK_PASSKEY}`,
   // A title of its own, so "back and forward" doesn't find a tab another step left.
   '/sides': '<title>Smoke sides</title><h1>Sides</h1><a id=next href=/two>Two</a>',
   '/long': `<title>Smoke browser long ${'title '.repeat(40)}</title><h1>Long</h1>`,
@@ -1347,10 +1356,11 @@ export async function runBrowserPaletteStep(win: BrowserWindow, deps: BrowserSmo
   if (!(await until(() => !page.isAudioMuted(), 3_000))) return 'Unmute tab did not unmute the page';
 
   // A sized window.open (a sign-in) opens a real window that keeps window.opener; it closes again.
-  const before = new Set(BrowserWindow.getAllWindows().map((w) => w.id));
-  await page.executeJavaScript("window.__popup = window.open('/two', 'signin', 'width=400,height=400'); !!window.__popup", true);
   let popup: BrowserWindow | undefined;
-  if (!(await until(() => (popup = BrowserWindow.getAllWindows().find((w) => !before.has(w.id) && !w.isDestroyed())) !== undefined, 5_000))) return 'a sized window.open opened no window';
+  // Not any new window: the Quick start panel is made by itself, a moment after the app started.
+  page.once('did-create-window', (opened) => (popup = opened));
+  await page.executeJavaScript("window.__popup = window.open('/two', 'signin', 'width=400,height=400'); !!window.__popup", true);
+  if (!(await until(() => popup !== undefined, 5_000))) return 'a sized window.open opened no window';
   const opener = await popup!.webContents.executeJavaScript('!!window.opener').catch(() => false);
   popup!.destroy();
   if (opener !== true) return 'the sign-in window lost window.opener';
@@ -1721,6 +1731,52 @@ export async function runBrowserStopStep(win: BrowserWindow, deps: BrowserSmokeD
     await js(`${q('[data-browser-tab-list] [data-browser-tab][aria-current="page"]')}?.dispatchEvent(new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true }))`);
   }
   return 'ok: Stop loading stopped a first load that had not answered, and Reload came back';
+}
+
+/**
+ * "browser passkeys": a page that asks for a passkey hears at once that there are none (it would wait for good), and so
+ * does the sign-in window it opens. Main takes no message from either. On Windows the system's own passkey window answers.
+ */
+export async function runBrowserPasskeysStep(win: BrowserWindow, deps: BrowserSmokeDeps): Promise<string> {
+  // `lacksPasskeys`: Windows asks for a passkey in a window of its own.
+  const told = session.fromPartition(WEB_PREVIEW_PARTITION).getPreloadScripts().length > 0;
+  if (told !== (process.platform !== 'win32')) return `the pages are ${told ? '' : 'not '}told that there are no passkeys`;
+  if (!told) return 'ok: not on Windows, which has passkeys of its own';
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const url = await site();
+  const address = '[data-browser-view] [data-browser-address]';
+  deps.setBrowser(true);
+  if (!(await waitInPage(win, q('[data-nav="browser"]'), 3_000))) return 'no Browser icon in the sidebar with the browser on';
+  if (!(await js(`!!${q('[data-browser-tab-list]')}`))) await js(`${q('[data-nav="browser"]')}.click()`);
+  if (!(await waitInPage(win, q('[data-browser-tab-list] [data-browser-open-tab]'), 3_000))) return 'no Browser view';
+  await js(`${q('[data-browser-tab-list] [data-browser-open-tab]')}.click()`);
+  if (!(await waitInPage(win, `${q(address)} && !${q(address)}.disabled`, 3_000))) return 'Open tab gave no address bar';
+  await setFieldValue(win, address, `${url.replace('http://', '')}passkeys`);
+  await js(`${q(address)}.form.requestSubmit()`);
+  let popup: BrowserWindow | undefined;
+  try {
+    if (!(await until(() => pageWithTitle('Smoke passkeys') !== undefined, 10_000))) return 'the page did not load';
+    const page = pageWithTitle('Smoke passkeys')!;
+    // Not any new window: the Quick start panel is made by itself, a moment after the app started.
+    page.once('did-create-window', (opened) => (popup = opened));
+    await page.executeJavaScript("window.open('/passkeys', 'signin', 'width=400,height=400'); 1", true);
+    if (!(await until(() => popup?.webContents.getTitle() === 'Smoke passkeys', 5_000))) return 'the sign-in window did not open';
+    for (const [where, contents] of [['page', page], ['sign-in window', popup!.webContents]] as const) {
+      const heard = String(await contents.executeJavaScript('window.passkey'));
+      if (heard !== 'false, false, NotAllowedError') return `the ${where} heard: ${heard}`;
+    }
+    // As if each had broken out of its renderer and sent main something (`refusePages`).
+    const senders: WebContents[] = [];
+    ipcMain.on('smoke-sender', (event) => senders.push(event.sender));
+    for (const sender of [page, popup!.webContents, win.webContents]) ipcMain.emit('smoke-sender', { sender });
+    if (senders.length !== 1 || senders[0] !== win.webContents) return `main took a message from ${senders.length} of a page, its sign-in window and the app's window, not from the app's window alone`;
+  } finally {
+    ipcMain.removeAllListeners('smoke-sender');
+    popup?.destroy();
+    // The tab in front is the one this step opened.
+    await js(`${q('[data-browser-tab-list] [data-browser-tab][aria-current="page"]')}?.dispatchEvent(new MouseEvent('auxclick', { button: 1, bubbles: true, cancelable: true }))`);
+  }
+  return 'ok: the page and its sign-in window heard at once that there are no passkeys, and main took no message from them';
 }
 
 /**
