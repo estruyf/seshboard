@@ -205,14 +205,14 @@ function GroupHeader({ row, sort, selectAll, onToggle }: { row: Extract<SidebarL
             </>
           )
         }
-        className="h-[22px] flex-1"
+        className="h-[22px] flex-1 whitespace-nowrap"
         data-session-group={queue ? undefined : row.group}
       >
         {queue && <ListEnd size={12} className="shrink-0" aria-hidden />}
         {label}
         {minimal && row.count > 0 && <span className="font-normal tracking-normal text-faint tabular-nums">{row.count}</span>}
-        {/* Waiting for you: how long the sessions waited, added up (Settings › Attention). */}
-        {row.kind === 'group' && row.waitedMs !== undefined && (
+        {/* Waiting for you: how long the sessions waited, added up (Settings › Attention). Select all takes its place while picking: both don't fit. */}
+        {row.kind === 'group' && row.waitedMs !== undefined && !selectAll && (
           <span className="ml-auto pl-2 font-medium tracking-normal normal-case tabular-nums" data-waiting-total={row.waitedMs} aria-label={`${waitedWords(row.waitedMs)} in total`}>
             {waitedText(row.waitedMs)} in total
           </span>

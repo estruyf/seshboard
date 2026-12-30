@@ -3,6 +3,7 @@ import type { BrowserWindow } from 'electron';
 import type { RecordedAlert } from './notifier.ts';
 import { settle, waitInPage } from './pageDriver.ts';
 import type { AttentionEvent } from './attention.ts';
+import { MOD_KEY_PROPERTY } from './smokeKeys.ts';
 
 // The smoke steps for attention modes (Settings › Attention): the preferences, what reaches you outside the list, the
 // list's colours and timers, the title bar's chip, Settings, Activity › Waiting and the first launch setup. They only
@@ -233,6 +234,17 @@ export async function runAttentionListStep(win: BrowserWindow, deps: AttentionSm
     if (Math.abs(total - sum) > 120_000) return `the header's total (${total}) is not the rows' waits added up (${sum})`;
     const header = await js<string>(win, "document.querySelector('[data-session-group=\"needs-you\"]')?.textContent ?? ''");
     if (!header.includes('Waiting for you') || !header.includes('in total')) return `the header reads "${header}"`;
+    // While picking, Select all takes the total's place and the header stays on one line.
+    const pick = (id: string) => js(win, `document.querySelector('[data-session-list] [data-session-id="${id}"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true, ${MOD_KEY_PROPERTY}: true }))`);
+    await pick(question);
+    await pick(permission);
+    if (!(await waitInPage(win, "!!document.querySelector('[data-select-group=\"needs-you\"]')", 3_000))) return 'picking waiting rows showed no Select all on their header';
+    await deps.shotNow('attention-list-picking');
+    const picking = await js<{ total: boolean; tall: number }>(win, `(() => { const h = document.querySelector('[data-session-group="needs-you"]'); const r = document.createRange(); r.selectNodeContents(h.querySelector('[role="heading"]')); return { total: !!h.querySelector('[data-waiting-total]'), tall: Math.max(r.getBoundingClientRect().height, h.querySelector('[data-select-group]').getBoundingClientRect().height) }; })()`);
+    await js(win, "document.querySelector('[data-session-list] [data-session-id]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+    if (!(await waitInPage(win, "!document.querySelector('[data-pick-box]')", 3_000))) return 'Escape did not stop picking';
+    if (picking.total) return 'the header still shows the total beside Select all';
+    if (picking.tall > 24) return `the header wraps while picking (${picking.tall}px tall)`;
     await deps.setScheme('light');
     await deps.shotNow('attention-list-light');
     deps.setPreferences({ themeId: 'black-and-white' });
