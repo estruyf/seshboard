@@ -11,6 +11,18 @@ import { sleep } from '../lib/harness.ts';
 import { command, openSessionByTitle, setUp } from '../lib/ui.ts';
 import type { Phase } from './types.ts';
 
+/** Overwrites a table's first page in a closed cache. */
+function breakTable(f: string, table: string): void {
+  // Closing it folds the WAL into the file, so the damage isn't covered by it.
+  const db = new DatabaseSync(f);
+  const { rootpage } = db.prepare('SELECT rootpage FROM sqlite_master WHERE name = ?').get(table) as { rootpage: number };
+  const { page_size } = db.prepare('PRAGMA page_size').get() as { page_size: number };
+  db.close();
+  const file = readFileSync(f);
+  file.fill(0x5a, (rootpage - 1) * page_size, rootpage * page_size);
+  writeFileSync(f, file);
+}
+
 export const corrupt: Phase = async (c) => {
   await setUp(c);
   await openSessionByTitle(c, 'Refactor auth middleware');
@@ -33,17 +45,10 @@ export const corrupt: Phase = async (c) => {
       const f = join(profile, 'cache.sqlite');
       if (existsSync(f)) truncateSync(f, Math.floor(statSync(f).size / 3));
     }],
-    ['cache table damaged', () => {
-      const f = join(profile, 'cache.sqlite');
-      // Closing it folds the WAL into the file, so the damage isn't covered by it.
-      const db = new DatabaseSync(f);
-      const { rootpage } = db.prepare("SELECT rootpage FROM sqlite_master WHERE name = 'saved_prompts'").get() as { rootpage: number };
-      const { page_size } = db.prepare('PRAGMA page_size').get() as { page_size: number };
-      db.close();
-      const file = readFileSync(f);
-      file.fill(0x5a, (rootpage - 1) * page_size, rootpage * page_size);
-      writeFileSync(f, file);
-    }],
+    ['cache table damaged', () => breakTable(join(profile, 'cache.sqlite'), 'saved_prompts')],
+    // Opening it doesn't see this one: the engine stops, and main starts it again on a new cache.
+    ['cache sessions table damaged', () => breakTable(join(profile, 'cache.sqlite'), 'sessions')],
+    ['cache cut to nothing', () => truncateSync(join(profile, 'cache.sqlite'), 0)],
     ['cache newer schema', () => {
       const f = join(profile, 'cache.sqlite');
       if (existsSync(f)) execFileSync('/usr/bin/sqlite3', [f, 'PRAGMA user_version = 999;']);
@@ -100,8 +105,8 @@ export const corrupt: Phase = async (c) => {
     c.log('state', name, { state, size, files: listing() });
     if (!state || state.rows === 0) c.signal('corrupt-start', `${name}: the app started without sessions`);
     if (size && (!size.onScreen || size.bounds.width < 100)) c.signal('corrupt-start', `${name}: the window is off screen or tiny: ${JSON.stringify(size)}`);
-    if (state && !state.notice && ['cache table damaged', 'cache replaced by garbage'].includes(name)) c.signal('corrupt-start', `${name}: nothing says that the cache was reset`);
-    const goneForGood = state?.notice && ['cache truncated', 'cache replaced by garbage'].includes(name);
+    if (state && !state.notice && ['cache table damaged', 'cache sessions table damaged', 'cache cut to nothing', 'cache replaced by garbage'].includes(name)) c.signal('corrupt-start', `${name}: nothing says that the cache was reset`);
+    const goneForGood = state?.notice && ['cache truncated', 'cache cut to nothing', 'cache replaced by garbage'].includes(name);
     if (state && !goneForGood && (!state.pinned || state.addProjectCard || !state.workSessions)) c.signal('lost-choice', `${name}: after starting, pinned=${state.pinned}, projects ${state.addProjectCard ? 'gone' : 'kept'}, Work profile ${state.workSessions ? 'kept' : 'gone'}`);
     await c.page.screenshot({ path: join(c.options.outDir, `${c.tag}-corrupt-${name.replace(/\W+/g, '-')}.png`) });
     await c.quit();

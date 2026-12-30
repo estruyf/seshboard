@@ -8,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { once } from 'node:events';
 import { connect as connectSocket, createServer } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type AgentPageInput, type RemoteStatus, createRpcClient, generateKeyPair, mergeFacts, messagePortTransport, ProfileDefaults, ProjectDefaults, type BrowserToolResult, type WorktreeFacts, type Contract, type DomLikePort, type ComputerMethod, type LogEntry, type PermissionRequest, type AskEvent, type TranscriptUpdate, type RpcClient, type TerminalInfo } from '@seshboard/protocol';
+import { type AgentPageInput, CACHE_RESET_KEY, type RemoteStatus, createRpcClient, generateKeyPair, mergeFacts, messagePortTransport, ProfileDefaults, ProjectDefaults, type BrowserToolResult, type WorktreeFacts, type Contract, type DomLikePort, type ComputerMethod, type LogEntry, type PermissionRequest, type AskEvent, type TranscriptUpdate, type RpcClient, type TerminalInfo } from '@seshboard/protocol';
 import type { SessionSource } from './claude/sessionSource.ts';
 import { createEngine, type EngineOptions, type TrashScope } from './engine.ts';
 import { fakeAppServer, thread } from './providers/codex/codexFakes.ts';
@@ -2137,6 +2137,18 @@ describe('engine over a MessagePort', () => {
       await expect(engine.deleteArchivedNow()).resolves.toBeNull();
       expect(trashed).toEqual([]);
       expect((await client.call('sessions.list', {})).sessions).toHaveLength(ids.length);
+    });
+
+    it('deletes no archived sessions by itself while pins may be lost with a damaged cache, until you dismiss the notice', async () => {
+      const trashed: string[][] = [];
+      const { engine, client } = connect({ trashed, source });
+      await ready(client);
+      await client.call('appState.set', { key: CACHE_RESET_KEY, value: { file: '/x', kept: true, lost: ['pins and session details'], off: [] } });
+      engine.setRetention({ archiveAfterDays: 3, deleteArchived: { enabled: true, afterDays: 30 }, doneOnMerge: true });
+      await expect(engine.deleteArchivedNow()).resolves.toBeNull();
+      expect(trashed).toEqual([]);
+      await client.call('appState.set', { key: CACHE_RESET_KEY, value: null });
+      await expect(engine.deleteArchivedNow()).resolves.toMatchObject({ deleted: 2 });
     });
 
     it('deletes archived sessions as soon as it is on, with the same sessions kept, and logs it', async () => {

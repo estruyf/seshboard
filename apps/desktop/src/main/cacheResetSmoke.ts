@@ -17,13 +17,13 @@ const NOTICE = "document.querySelector('[data-cache-reset]')";
 export async function runCacheResetStep(win: BrowserWindow, deps: CacheResetSmoke): Promise<string> {
   const loaded = () => waitInPage(win, "document.querySelector('[data-session-list] [data-session-id]')", 15_000);
   const file = '/smoke/cache.sqlite.broken-1';
-  deps.setAppState('cache.reset', { file, kept: true, lost: ['profiles', 'triggers'], paused: true });
+  deps.setAppState('cache.reset', { file, kept: true, lost: ['profiles', 'triggers'], off: ['triggers', 'schedules'] });
   try {
     deps.reload();
     if (!(await waitInPage(win, NOTICE, 15_000))) return 'the notice did not show';
     if (!(await loaded())) return 'the sessions did not load';
     const text = String(await js(win, `${NOTICE}.innerText`));
-    if (!text.includes('profiles, triggers') || !text.includes('are paused') || !text.includes(file)) return `the notice says ${JSON.stringify(text)}`;
+    if (!text.includes('profiles, triggers') || !text.includes('off or paused: triggers, schedules') || !text.includes(file)) return `the notice says ${JSON.stringify(text)}`;
     await settle(win);
     await deps.shot('cache-reset.png');
     await js(win, `${NOTICE}.querySelector('[aria-label="Dismiss"]').click()`);
@@ -33,7 +33,7 @@ export async function runCacheResetStep(win: BrowserWindow, deps: CacheResetSmok
     if (!(await loaded())) return 'the sessions did not load again';
     await settle(win);
     if (await js(win, `Boolean(${NOTICE})`)) return 'the notice came back after Dismiss';
-    return 'ok: it names what is gone, what is paused and the old file, and stays away after Dismiss';
+    return 'ok: it names what is gone, what is off and the old file, and stays away after Dismiss';
   } finally {
     deps.setAppState('cache.reset', null);
   }

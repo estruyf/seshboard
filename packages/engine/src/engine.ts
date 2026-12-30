@@ -171,7 +171,7 @@ import { ActionStore, expandCommand, suggestActions } from './actions/actionStor
 import { CanvasCalls } from './canvas/canvasCalls.ts';
 import { CanvasError, CanvasHost, canvasNameFromId, defaultMyFolder, findCanvases, myFolderProblem, type CanvasRunner } from './canvas/canvasHost.ts';
 import { githubRemotes, originRemote } from './canvas/originRemote.ts';
-import { blockedDetails, CACHE_RESET_KEY, type CacheReset, canvasIdleMs, isPaused, type BlockedReason, REMOTE_FEATURE_PAIR_BACK, type CanvasIdleMinutes, type CanvasPref } from '@seshboard/protocol';
+import { blockedDetails, CACHE_RESET_KEY, holdsDeletion, type CacheReset, canvasIdleMs, isPaused, type BlockedReason, REMOTE_FEATURE_PAIR_BACK, type CanvasIdleMinutes, type CanvasPref } from '@seshboard/protocol';
 import { SharedFileWatcher } from './actions/sharedFileWatcher.ts';
 import { PersonaStore } from './personas/personaStore.ts';
 import { SavedPromptStore } from './prompts/savedPromptStore.ts';
@@ -278,7 +278,7 @@ import { readFolderAccess } from './access/sessionAccess.ts';
 import { BrowserBridge } from './browser/browserBridge.ts';
 import { RoutedHostManager } from './providers/routedHosts.ts';
 import { ProviderSources } from './providers/providerSources.ts';
-import { openCacheDatabase } from './db/database.ts';
+import { openCacheDatabase, type CacheDatabase } from './db/database.ts';
 import { findClaude } from './system/claudeBinary.ts';
 import { ClaudeUpdater, type ClaudeUpdaterOptions } from './system/claudeUpdater.ts';
 import { ProviderUpdates } from './providers/providerUpdates.ts';
@@ -738,10 +738,22 @@ const statSafe = (path: string) => {
 const FIT_MODELS_WAIT_MS = 5_000;
 
 export function createEngine(options: EngineOptions): Engine {
+  const cache = openCacheDatabase(join(options.dataDir, 'cache.sqlite'));
+  try {
+    const engine = startEngine(options, cache);
+    cache.started();
+    return engine;
+  } catch (error) {
+    // The process ends here and main starts it again, so the next one can open a new cache with nothing left of this one.
+    cache.startFailed(error);
+    throw error;
+  }
+}
+
+function startEngine(options: EngineOptions, cache: CacheDatabase): Engine {
   const startedAt = Date.now();
   const claudeConfigDir = options.claudeConfigDir ?? process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude');
   const configDirFromEnv = Boolean(options.claudeConfigDir ?? process.env.CLAUDE_CONFIG_DIR);
-  const cache = openCacheDatabase(join(options.dataDir, 'cache.sqlite'));
   const appState = createAppStateStore(cache.db);
   const servers = new Set<RpcServer<Contract>>();
 
@@ -5758,6 +5770,10 @@ export function createEngine(options: EngineOptions): Engine {
     if (!setting.enabled) return null;
     if (!options.trash) {
       log('warn', 'Not deleting archived sessions: nothing here can move them to the Trash');
+      return null;
+    }
+    if (holdsDeletion(appState.get(CACHE_RESET_KEY) as unknown as CacheReset | null)) {
+      log('info', 'Not deleting archived sessions: pins may be lost with the damaged cache, and its notice is still open');
       return null;
     }
     const { due, kept } = dueForDeletion(retentionCandidatesNow(), { now: Date.now(), archiveAfterDays, afterDays: setting.afterDays });
