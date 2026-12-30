@@ -836,13 +836,13 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
       };
       /** Messages steered into the turn under way that Copilot hasn't read yet, with the id it gave each once it answered (`id` null: it refused the message). */
       const unread = new Map<{ text: string; id: Promise<string | null> }, string | null>();
-      /** Messages being taken back, in the order they were sent, with their id once Copilot gave them back. */
-      const back = new Map<object, string | null>();
+      /** Messages being taken back, in the order they were sent, with their id once it is known, and whether Copilot gave them back. */
+      const back = new Map<object, { id: string | null; given: boolean }>();
       /** Says which messages came back: they go to Up next. */
       const giveBack = () => {
         const ids: string[] = [];
-        for (const [message, id] of back) {
-          if (id === null) continue;
+        for (const [message, { id, given }] of back) {
+          if (id === null || !given) continue;
           back.delete(message);
           ids.push(id);
         }
@@ -854,19 +854,22 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
         const waiting = [...unread];
         unread.clear();
         const all = waiting.map(async ([message, known]) => {
-          back.set(message, null);
+          const taken = { id: known, given: false };
+          back.set(message, taken);
           // Asked at once when its id is known: a close goes out right after this.
-          const messageId = known ?? (await message.id);
+          const messageId = (taken.id = known ?? (await message.id));
           // A Copilot that is too old to give one back refuses this: the message is lost, as it was before.
           const removed = messageId !== null && (await session.rpc.queue.withdrawMessage({ messageId, expectedPrompt: message.text }).then((r) => r.removed, () => false));
-          if (removed) back.set(message, messageId);
+          if (removed) taken.given = true;
           else back.delete(message);
         });
         return (takingBack = Promise.all([takingBack, withinTime(Promise.all(all).then(giveBack), TAKE_BACK_MS).then(giveBack)]));
       };
       /** Copilot stops with the app and can't be asked for them, and what it says later can't be saved any more. */
       const dropUnread = () => {
-        const ids = [...unread.values()].filter((id) => id !== null);
+        // Those a Stop or a close still waits for too: twice is better than never.
+        const ids = [...[...back.values()].map(({ id }) => id), ...unread.values()].filter((id) => id !== null);
+        back.clear();
         unread.clear();
         if (ids.length) events.dropped?.(ids);
       };
@@ -1071,11 +1074,12 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
         },
         async close() {
           closed = true;
-          letGo.delete(dropUnread);
           dropAll();
           off();
           // A Stop that still waits for its messages leaves its abort to this: later it could reach the session opened again.
           const given = takeBack();
+          // The app can quit before Copilot answered.
+          void given.then(() => letGo.delete(dropUnread));
           if (stopping) void session.abort().catch(() => {});
           if (running.get(session.sessionId) === session) running.delete(session.sessionId);
           // Not one after the other: a disconnect that waits could end the same session once it is open here again.

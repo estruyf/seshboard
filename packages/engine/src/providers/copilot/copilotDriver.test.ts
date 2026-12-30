@@ -15,7 +15,7 @@ import type { CopilotAutoTier } from './copilotFusion.ts';
 import { commandList, commandOutcome, parseCommand } from './copilotCommands.ts';
 import { toCopilotDecision, toPermissionRequest } from './copilotPermissions.ts';
 import { sdkCopilotClient } from './copilotSdk.ts';
-import { plainRepo } from '../../system/testing.ts';
+import { plainRepo, promisesSettled } from '../../system/testing.ts';
 
 /** A Copilot SDK that plays back events as the real one would, and records what it was asked. */
 function fakeSdk(auth: { isAuthenticated: boolean; statusMessage?: string; login?: string } = { isAuthenticated: true, statusMessage: 'octocat (via gh)', login: 'octocat' }) {
@@ -534,6 +534,28 @@ describe('copilotDriver', () => {
       await Promise.all([quit, session.close()]);
       expect(log.states).toEqual(['running', `dropped ${ids[1]}`]);
       expect(sdk.calls).not.toContain('withdraw');
+    });
+
+    it('when the app quits before Copilot answered a Stop or a close: every one still on its way back, once', async () => {
+      for (const end of ['interrupt', 'close'] as const) {
+        const { sdk, driver, session, log, holdWithdraw } = await running();
+        const dropped = () => log.states.filter((state) => state.startsWith('dropped'));
+        const back = await session.send('one', [], true);
+        await session.interrupt();
+        expect(dropped()).toEqual([`dropped ${back}`]);
+        sdk.emit({ type: 'assistant.turn_start', data: {} });
+        // Copilot answers for the second of these only: neither has been said yet.
+        const ids = [await session.send('two', [], true), await session.send('three', [], true)];
+        const answer = holdWithdraw();
+        const ended = session[end]();
+        await promisesSettled();
+        expect(dropped()).toHaveLength(1);
+        const quit = driver.dispose();
+        expect(dropped()).toEqual([`dropped ${back}`, `dropped ${ids.join(',')}`]);
+        answer();
+        await Promise.all([ended, quit, session.close()]);
+        expect(dropped()).toHaveLength(2);
+      }
     });
 
     it('says nothing when Copilot gives none back: it read it a moment ago, or is too old to', async () => {
