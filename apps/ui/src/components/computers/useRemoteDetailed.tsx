@@ -232,7 +232,8 @@ export function useRemoteDetailed({ canvases, client, computer, companion, chat,
   const closeThread = useStableCallback(() => detailed.openThread(null));
   useThreadEscape(root !== null && active, closeThread);
   const wide = usePreferences((s) => s.prefs.companionThreadWidth);
-  const fits = chatRoom({ room, thread: root === null ? null : wide, canvas: null });
+  const half = usePreferences((s) => s.prefs.companionThreadSizing === 'half');
+  const fits = chatRoom({ room, thread: root === null ? null : wide, half, canvas: null });
   /** Messages shows: not another tab, nor a thread in its place. */
   const showChat = !detailed.value || (shows && (root === null || (fits.beside && !detailed.full)));
   // A message to show in the chat itself: once Messages is in front, and only for a moment. Behind the thread that opened
@@ -325,7 +326,6 @@ export function useRemoteDetailed({ canvases, client, computer, companion, chat,
         root={root}
         beside={fits.beside}
         width={fits.thread}
-        onWidth={(width) => usePreferences.getState().update({ companionThreadWidth: width })}
         full={detailed.full}
         onFull={fits.beside ? (full) => useCompanionThread.getState().setFull(chat, full) : null}
         onClose={closeThread}

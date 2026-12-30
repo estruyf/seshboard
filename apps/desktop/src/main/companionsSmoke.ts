@@ -942,7 +942,7 @@ async function checkThreadColumn(win: BrowserWindow, deps: CompanionsSmoke, at: 
       const messages = await edgesOf(win, message);
       await deps.shotBoth(`companion-column-messages-${size}`);
       if (!(await at.openThread())) return `the thread did not open in a ${size} window`;
-      if (!(await js(win, over))) await js(win, `${at.thread}.querySelector('[data-thread-full]').click()`);
+      if (!(await js(win, over))) await js(win, `${at.thread}.querySelector('[data-panel-size="full"]').click()`);
       if (!(await waitInPage(win, over, 3_000))) return `the thread did not take the place of Messages in a ${size} window`;
       await settle(win);
       for (const part of ['[data-thread-item]', '[data-companion-thread-composer] [data-composer-card]']) {
