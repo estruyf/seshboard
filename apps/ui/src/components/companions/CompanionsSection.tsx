@@ -414,6 +414,7 @@ function CompanionRow({ companion, statusOf, place }: { companion: NamedCompanio
             // Its folder: the index (notes.md) and the topic files (notes/).
             { label: 'Open notes', onSelect: () => void openIn(companion.folder).catch((e: Error) => toast(`Could not open the notes: ${e.message}`)), data: { 'data-companion-notes': true } },
             'separator',
+            { label: 'Use as an app on your phone…', onSelect: () => useCompanions.getState().setPhoneApp(companion.id), data: { 'data-companion-phone-app': true } },
             { label: 'Delete…', danger: true, onSelect: () => setConfirm(true), data: { 'data-companion-delete': true } },
           ]}
         />

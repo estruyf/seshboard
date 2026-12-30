@@ -15,7 +15,8 @@
  * a fresh one is written there every minute. New session there adds a session with the prompt as its title.
  * `SESHBOARD_DEMO_APPROVAL=1` has "Publish the beta" also ask to save a schedule, on Seshboard's approval card.
  * `SESHBOARD_DEMO_NO_ACCOUNT=1` answers that no profile here signs in to the account the app's Usage view asks about.
- * `SESHBOARD_DEMO_SIMPLE=1` adds Coach, a companion in Simple chat (`demo-coach.ts`).
+ * `SESHBOARD_DEMO_SIMPLE=1` adds Coach, a companion in Simple chat (`demo-coach.ts`). With `SESHBOARD_DEMO_APP=demo-coach`
+ * the link is the one that makes Coach an app of its own, called `SESHBOARD_DEMO_APP_NAME`.
  * A file `elsewhere` in its folder, with the path of another demo computer's link file in it, pairs this one with that
  * one and adds Vega, a companion with a session there (`demo-vega.ts`). With a link file, what a computer's sessions
  * are sent goes to `<link file>.sent`, one JSON line each; a message with "refuse this" in it is refused.
@@ -1264,7 +1265,12 @@ const modeOf = (mode: ThemeModeFile | undefined) => (mode ? { ...(mode.canvas ? 
 hub.setTheme({ name: themeFile.name, light: modeOf(themeFile.light), dark: modeOf(themeFile.dark) });
 
 await hub.configure({ enabled: true, port: PORT });
-const { url } = hub.startPairing();
+// `SESHBOARD_DEMO_APP=demo-coach` (with SESHBOARD_DEMO_SIMPLE=1): links to that companion as its own app, in place of the
+// whole remote app.
+const appOf = process.env.SESHBOARD_DEMO_APP;
+if (appOf && existsSync(coachFile) && !coachThere()) setCoach(true);
+const newLink = () => (appOf ? hub.startAppPairing(appOf, process.env.SESHBOARD_DEMO_APP_NAME ?? 'Coach') : hub.startPairing()).url;
+const url = newLink();
 console.log(`\nA browser paired before connects by itself at ${APP_URL}. To pair one, open this link (good for two minutes):\n\n  ${url}\n`);
 // For scripts (the smoke test pairs the app with it).
 console.log(`pairing-link: ${url}`);
@@ -1279,7 +1285,7 @@ const writeLink = (link: string) => {
 const tryRenew = () => {
   // Not while a pairing waits for Allow, nor while the connection is dropped (the terminal's `drop`).
   if (hub.status().pairing.request || !hub.status().address) renew = setTimeout(tryRenew, 1_000);
-  else writeLink(hub.startPairing().url);
+  else writeLink(newLink());
 };
 if (linkFile) writeLink(url);
 
@@ -1302,7 +1308,7 @@ const allow = setInterval(() => {
     hub.decidePairing(asked.id, true);
     console.log(`Paired ${asked.name}. Press Ctrl+C to stop.`);
     // A link is good for one pairing: the next device (a later smoke step) gets a fresh one, once this one is done.
-    if (linkFile) setTimeout(() => writeLink(hub.startPairing().url), 500);
+    if (linkFile) setTimeout(() => writeLink(newLink()), 500);
   }
 }, 200);
 

@@ -37,6 +37,7 @@ import { CompanionReachField, reachIntro } from './CompanionReachField.tsx';
 import { CANVAS_HINT, CHAT_STYLE_HINT, ChatStyleCards, CompanionCanvasField, PROJECTS_HINT } from './CompanionChatFields.tsx';
 import { useChatFields } from './useChatFields.ts';
 import { ConfirmDialog } from '../ConfirmDialog.tsx';
+import { CompanionAppsField } from './CompanionAppDialog.tsx';
 import { AutonomyLimits, AutonomyPicker, usePresetApply } from './AutonomyPresets.tsx';
 
 /** How much every companion's face moves (#424): one setting for all of them. */
@@ -342,6 +343,9 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
           </Row>
           <Row label="Chat style" help={CHAT_STYLE_HINT} hook="chat-style">
             <ChatStyleCards value={chat.chatStyle} onChange={chat.setChatStyle} />
+          </Row>
+          <Row label="On your phone" help="Its chat as an app of its own on your Home Screen, with nothing else of Seshboard." hook="phone-app">
+            <CompanionAppsField companion={companion} />
           </Row>
         </SettingsSection>
 

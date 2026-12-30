@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import {
   toBase64Url,
@@ -702,6 +702,8 @@ export class RemoteHub {
         // Allowed again for a key it already had: a new pairing starts at Sessions (#551), taken back as Settings does it.
         if (this.devices.access(deviceId) !== 'sessions') this.setAccess(deviceId, 'sessions');
         this.assigneeChanged(deviceId);
+        // The window that allowed it lists it now, not only once it connects.
+        this.statusChanged();
       },
       onConnections: () => {
         // The last phone went away: the next one asks for the list (`automation.get`), so what was sent last says nothing.
@@ -856,7 +858,9 @@ export class RemoteHub {
     if (!companion) throw new RpcError('NOT_FOUND', 'That companion was deleted');
     const { secret, expiresAt } = this.pairing.start(false, { companionId, name });
     const site = this.previewApp && this.appUrl === REMOTE_APP_URL ? REMOTE_PREVIEW_APP_URL : this.appUrl;
-    const app = { id: randomBytes(9).toString('base64url'), name, body: companion.body, color: companion.color, ...(companion.appearance === 'initial' ? { initial: true as const } : {}) };
+    // The same for every link to this companion, so a phone that opens another one replaces its app, and says nothing about it.
+    const id = createHash('sha256').update(identity.publicKey).update(companionId).digest().subarray(0, 12).toString('base64url');
+    const app = { id, name, body: companion.body, color: companion.color, ...(companion.appearance === 'initial' ? { initial: true as const } : {}) };
     return { url: `${new URL(REMOTE_APPS_PATH, site).href}#${remoteLinkFragment({ kind: 'app', enginePublicKey: identity.publicKey, secret, address, app })}`, expiresAt };
   }
 

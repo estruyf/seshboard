@@ -3779,6 +3779,10 @@ describe('a companion as its own app on a phone', () => {
     expect(request).toMatchObject({ name: 'iPhone', app: { companionId: 'c1', name: 'Coach' } });
     expect(hub.status().devices).toEqual([expect.objectContaining({ name: 'iPhone', app: { companionId: 'c1', name: 'Coach' } })]);
     expect(() => hub.startAppPairing('gone', 'Coach')).toThrow('deleted');
+    // Another link to the same companion is the same app, so opening it on the phone replaces the one there.
+    const next = parseRemoteLink(new URL(hub.startAppPairing('c1', 'Coach 2').url).hash);
+    expect(next?.kind === 'app' && next.app.id).toBe(link.app.id);
+    expect(next?.kind === 'app' && next.secret).not.toEqual(link.secret);
   });
 
   it('gets its chat over its connection, and no other session, project or event', async () => {
