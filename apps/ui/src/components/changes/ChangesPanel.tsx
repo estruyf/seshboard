@@ -25,6 +25,7 @@ import { useScrollEdge } from '../ui/useScrollEdge.ts';
 import { useChangesLayout } from './changesLayout.ts';
 import { CHANGES_MAX_SHARE, CHANGES_MIN_WIDTH, changesWidthForKey } from './changesWidth.ts';
 import { CommentCard, CommentEditor } from './DiffCommentParts.tsx';
+import { commentDraftField, draftPaths, editDraftField, keptDraft, usePanelDrafts } from '../../state/panelDraftsStore.ts';
 import { DiffImages } from './DiffImages.tsx';
 import { anchorOf, reviewSummary, targetFromRows, type CommentTarget, type DiffComment } from './diffComments.ts';
 import { submitReview } from './submitReview.ts';
@@ -129,8 +130,25 @@ const FileDiff = memo(function FileDiff({ id, sessionId, root, cwd, base, path, 
   // Lines picked for a new comment: dragged over the line numbers (rows, while the button is down), then the lines
   // themselves, so the editor stays with them when the diff reloads. Shift-click extends from where the last pick began.
   const [drag, setDrag] = useState<{ from: number; to: number } | null>(null);
-  const [target, setTarget] = useState<CommentTarget | null>(null);
-  const [editing, setEditing] = useState<string | null>(null);
+  // What you were writing when the panel closed comes back, without taking the keyboard.
+  const draftField = commentDraftField(root, path);
+  const [kept] = useState(() => {
+    const drafts = usePanelDrafts.getState().drafts;
+    return { target: keptDraft(drafts, sessionId, draftField)?.at ?? null, editing: comments.find((c) => keptDraft(drafts, sessionId, editDraftField(c.id)))?.id ?? null };
+  });
+  const [target, setTarget] = useState<CommentTarget | null>(kept.target);
+  const [editing, setEditing] = useState<string | null>(kept.editing);
+  const [restored, setRestored] = useState(true);
+  /** Lines picked, or an Edit: a new comment's text stays with its own lines and goes with them. */
+  const openEditor = (next: CommentTarget | null, edit: string | null) => {
+    const at = keptDraft(usePanelDrafts.getState().drafts, sessionId, draftField)?.at;
+    if (at && JSON.stringify(at) !== JSON.stringify(next)) usePanelDrafts.getState().drop(sessionId, draftField);
+    // A change to another comment is let go, as its editor closes.
+    for (const c of useDiffComments.getState().comments[sessionId] ?? []) if (c.id !== edit) usePanelDrafts.getState().drop(sessionId, editDraftField(c.id));
+    setRestored(false);
+    setTarget(next);
+    setEditing(edit);
+  };
   const pickFrom = useRef<number | null>(null);
   const targetAnchor = useMemo(() => (target && rows.length ? anchorOf(target, rows) : null), [target, rows]);
   // Read when the button comes up, which can be before the next render.
@@ -153,8 +171,7 @@ const FileDiff = memo(function FileDiff({ id, sessionId, root, cwd, base, path, 
       const picked = dragRef.current;
       dragTo(null);
       if (!picked) return;
-      setTarget(targetFromRows(rowsRef.current, picked.from, picked.to));
-      setEditing(null);
+      openEditor(targetFromRows(rowsRef.current, picked.from, picked.to), null);
     };
     window.addEventListener('mouseup', up);
   };
@@ -172,8 +189,7 @@ const FileDiff = memo(function FileDiff({ id, sessionId, root, cwd, base, path, 
       event.preventDefault();
       selection.removeAllRanges();
       pickFrom.current = Number(a.dataset.diffRow);
-      setTarget(picked);
-      setEditing(null);
+      openEditor(picked, null);
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
@@ -213,10 +229,16 @@ const FileDiff = memo(function FileDiff({ id, sessionId, root, cwd, base, path, 
   const gutter = 'sticky left-0 z-[1] flex shrink-0 self-stretch bg-bg';
   const picked = drag ? { first: Math.min(drag.from, drag.to), last: Math.max(drag.from, drag.to) } : targetAnchor;
   const { add, edit, remove } = useDiffComments.getState();
-  const editor = (t: CommentTarget) => (
+  const editor = (t: CommentTarget, gone = false) => (
     <CommentEditor
       key="editor"
+      sessionId={sessionId}
+      field={draftField}
       target={t}
+      at={t}
+      stale={gone}
+      focus={!restored}
+      onFocus={() => setRestored(false)}
       onSave={(body) => {
         add(sessionId, root, path, t, body, folder);
         setTarget(null);
@@ -228,6 +250,11 @@ const FileDiff = memo(function FileDiff({ id, sessionId, root, cwd, base, path, 
     editing === comment.id ? (
       <CommentEditor
         key={comment.id}
+        sessionId={sessionId}
+        field={editDraftField(comment.id)}
+        stale={stale}
+        focus={!restored}
+      onFocus={() => setRestored(false)}
         target={comment}
         initial={comment.body}
         onSave={(body) => {
@@ -237,7 +264,7 @@ const FileDiff = memo(function FileDiff({ id, sessionId, root, cwd, base, path, 
         onCancel={() => setEditing(null)}
       />
     ) : (
-      <CommentCard key={comment.id} comment={comment} stale={stale} onEdit={() => (setEditing(comment.id), setTarget(null))} onRemove={() => remove(sessionId, comment.id)} />
+      <CommentCard key={comment.id} comment={comment} stale={stale} onEdit={() => openEditor(null, comment.id)} onRemove={() => remove(sessionId, comment.id)} />
     );
   const under = (i: number) => [...comments.filter((c) => anchors.get(c.id)?.last === i).map((c) => card(c, false)), ...(target && targetAnchor?.last === i ? [editor(target)] : [])];
   const stale = comments.filter((c) => !anchors.get(c.id));
@@ -251,7 +278,7 @@ const FileDiff = memo(function FileDiff({ id, sessionId, root, cwd, base, path, 
       <div className={wrap ? '' : 'w-max min-w-full'}>
         {/* Comments whose lines are gone show first, with the lines they quote. */}
         {stale.map((c) => card(c, true))}
-        {target && !targetAnchor && editor(target)}
+        {target && !targetAnchor && editor(target, true)}
         {rows.map((row, i) => (
           <Fragment key={i}>
           {row.kind === 'hunk' ? (
@@ -341,7 +368,8 @@ export const ChangesPanel = memo(function ChangesPanel({
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const openIn = useOpenIn();
-  const [open, setOpen] = useState<Set<string>>(new Set());
+  // A file with a comment you were writing opens again, so what you typed is there.
+  const [open, setOpen] = useState<Set<string>>(() => new Set(draftPaths(usePanelDrafts.getState().drafts, sessionId, useDiffComments.getState().comments[sessionId] ?? [])));
   const [reverting, setReverting] = useState<ChangedFile[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const wrap = useOverlay((s) => s.diffWrap);
@@ -615,7 +643,7 @@ export const ChangesPanel = memo(function ChangesPanel({
                     )}
                   </span>
                 </div>
-                {isOpen && <FileDiff id={diffId} sessionId={sessionId} root={changes.root} cwd={cwd} base={base} path={file.path} version={`${load}:${file.additions}:${file.deletions}:${file.staged}`} load={there?.diff} folder={there?.folder} />}
+                {isOpen && <FileDiff key={`${sessionId}\0${changes.root}\0${file.path}`} id={diffId} sessionId={sessionId} root={changes.root} cwd={cwd} base={base} path={file.path} version={`${load}:${file.additions}:${file.deletions}:${file.staged}`} load={there?.diff} folder={there?.folder} />}
               </div>
             );
           })

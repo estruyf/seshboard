@@ -21947,6 +21947,17 @@ async function runModsStep(win: BrowserWindow): Promise<string> {
   await js("document.querySelector('[data-mod-status-list]') && document.querySelector('[data-mod-status-more]').click()");
   if (!(await waitInPage(win, `${text('[data-mod-toast="smoke-mod"]')}.includes('Smoke toast')`, 5_000))) return 'failed: the mod\'s toast did not show';
   await shot(win, 'mods.png');
+  // What you type in the pane's field is there again after closing the pane.
+  const field = '[data-mod-pane="smoke-pane"] [data-mod-input="note"]';
+  if (!(await waitInPage(win, `!!document.querySelector('${field}') && !document.querySelector('${field}').disabled`, 5_000))) return 'failed: the pane has no text field';
+  await setFieldValue(win, field, 'Smoke half typed');
+  // Another session takes the pane off the screen; coming back draws it again.
+  if (!smokeSessionId) return 'failed: no session to go to';
+  openSession(smokeSessionId);
+  if (!(await waitInPage(win, `!document.querySelector('${field}')`, 5_000))) return 'failed: the field stayed in another session';
+  openSession(started.sessionId);
+  if (!(await waitInPage(win, `!!document.querySelector('${field}')`, 10_000))) return 'failed: the pane did not open again';
+  if (!(await waitInPage(win, `document.querySelector('${field}').value === 'Smoke half typed'`, 3_000))) return 'failed: the text typed in the pane was gone';
   // Show mods off: everything goes, without a restart.
   const toggle = async () => {
     await js("document.querySelector('[data-open-settings]').click()");

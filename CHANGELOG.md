@@ -70,6 +70,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **A half-typed review comment and a mod's text field stay when a panel closes.** A comment you are writing or changing in **Changes** is there again in its file, and so is what you typed in a field of a mod's pane.
 - **A prompt for another provider keeps its model and effort.** Before the provider's list of models was there, **Add to queue** and **Schedule a session** in the command palette could save a prompt without its model, so it started on the provider's default. A link that starts a session by itself could do the same, and opening a queued prompt could remove its effort. The commands and the link now wait until the provider is ready, and an open queued prompt keeps its effort.
 - **New session in the command palette knows your other providers.** For a project on Copilot, Codex or another provider, its last step showed Claude's models and could save one with a queued prompt. It now shows the provider's own models, efforts and modes, waits until the provider is ready, and offers **Sign in** when you aren't signed in. ⇧Tab goes through the provider's own modes, except **Bypass permissions**, in New session too.
 - **⇧Tab no longer turns on Bypass permissions in a Mistral Vibe session.** One press after **Don't ask**, a running session went on without asking you anything. ⇧Tab now goes back to **Ask before edits**. You can still pick **Bypass permissions** in the mode menu. When an agent refuses a mode, ⇧Tab now says why instead of doing nothing.

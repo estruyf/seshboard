@@ -1,12 +1,18 @@
 import { create } from 'zustand';
+import type { CommentTarget } from '../components/changes/diffComments.ts';
 
-/** The fields of the side panels that keep what you typed. */
-export type PanelField = 'ask' | 'commit' | 'note';
+/**
+ * The fields of the side panels that keep what you typed: besides the three, a new review comment on a file (by checkout
+ * and path), a change to one (by its id) and a text field of a mod's drawing (by what says which field it is).
+ */
+export type PanelField = 'ask' | 'commit' | 'note' | `comment\n${string}` | `edit\n${string}` | `mod\n${string}`;
 
 interface PanelDraft {
   text: string;
   /** The saved text it changes (a session's note): once that is another one, the draft no longer counts. */
   base: string | null;
+  /** The lines a new review comment is on. */
+  at?: CommentTarget;
 }
 
 /**
@@ -15,7 +21,11 @@ interface PanelDraft {
  */
 interface PanelDraftsState {
   drafts: ReadonlyMap<string, PanelDraft>;
-  write(sessionId: string, field: PanelField, text: string, base?: string | null): void;
+  write(sessionId: string, field: PanelField, text: string, base?: string | null, at?: CommentTarget): void;
+  /** Let go: cancelled. */
+  drop(sessionId: string, field: PanelField): void;
+  /** What a field that starts from `base` shows. A draft of another base goes, so it can't come back later. */
+  restore(sessionId: string, field: PanelField, base: string): string;
   /** `text` was sent or saved: it goes, unless you typed on meanwhile. */
   clear(sessionId: string, field: PanelField, text: string): void;
   /** A session's note was saved, here or from its row: a change to another note goes. */
@@ -24,7 +34,7 @@ interface PanelDraftsState {
   moveSession(from: string, to: string): void;
 }
 
-const keyOf = (sessionId: string, field: PanelField) => `${field}:${sessionId}`;
+const keyOf = (sessionId: string, field: PanelField) => `${sessionId}\0${field}`;
 
 export const usePanelDrafts = create<PanelDraftsState>()((set) => {
   const put = (key: string, draft: PanelDraft | null) =>
@@ -36,7 +46,14 @@ export const usePanelDrafts = create<PanelDraftsState>()((set) => {
     });
   return {
     drafts: new Map(),
-    write: (sessionId, field, text, base = null) => put(keyOf(sessionId, field), text === (base ?? '') ? null : { text, base }),
+    write: (sessionId, field, text, base = null, at) => put(keyOf(sessionId, field), text === (base ?? '') ? null : { text, base, ...(at ? { at } : {}) }),
+    drop: (sessionId, field) => put(keyOf(sessionId, field), null),
+    restore: (sessionId, field, base): string => {
+      const key = keyOf(sessionId, field);
+      const draft: PanelDraft | undefined = usePanelDrafts.getState().drafts.get(key);
+      if (draft && draft.base !== base) put(key, null);
+      return draft?.base === base ? draft.text : base;
+    },
     clear: (sessionId, field, text) => {
       const key = keyOf(sessionId, field);
       if (usePanelDrafts.getState().drafts.get(key)?.text === text) put(key, null);
@@ -48,15 +65,35 @@ export const usePanelDrafts = create<PanelDraftsState>()((set) => {
     },
     moveSession: (from, to) => {
       if (from === to) return;
-      for (const field of ['ask', 'commit', 'note'] as const) {
-        const draft = usePanelDrafts.getState().drafts.get(keyOf(from, field));
-        if (!draft || draft.base !== null || usePanelDrafts.getState().drafts.has(keyOf(to, field))) continue;
+      const prefix = keyOf(from, '' as PanelField);
+      for (const [key, draft] of usePanelDrafts.getState().drafts) {
+        if (!key.startsWith(prefix)) continue;
+        const field = key.slice(prefix.length) as PanelField;
+        if ((field === 'note' && draft.base !== null) || usePanelDrafts.getState().drafts.has(keyOf(to, field))) continue;
         put(keyOf(to, field), draft);
         put(keyOf(from, field), null);
       }
     },
   };
 });
+
+/** A new review comment you are writing on a file, with its lines. */
+export const commentDraftField = (root: string, path: string): PanelField => `comment\n${root}\n${path}`;
+/** A change to a review comment. */
+export const editDraftField = (commentId: string): PanelField => `edit\n${commentId}`;
+
+/** A field's draft, as it is kept. */
+export const keptDraft = (drafts: PanelDraftsState['drafts'], sessionId: string, field: PanelField) => drafts.get(keyOf(sessionId, field));
+
+/**
+ * The files of a session with a comment you were writing or changing, so Changes opens them again: the editor is in the
+ * file's diff. `comments`: the session's review comments.
+ */
+export function draftPaths(drafts: PanelDraftsState['drafts'], sessionId: string, comments: readonly { id: string; path: string }[]): string[] {
+  const prefix = keyOf(sessionId, 'comment\n' as PanelField);
+  const fresh = [...drafts.keys()].filter((key) => key.startsWith(prefix)).map((key) => key.slice(key.lastIndexOf('\n') + 1));
+  return [...fresh, ...comments.filter((c) => drafts.has(keyOf(sessionId, editDraftField(c.id)))).map((c) => c.path)];
+}
 
 /** What a field shows: the draft, or the saved text it starts from. */
 export function panelDraft(drafts: PanelDraftsState['drafts'], sessionId: string, field: PanelField, base: string | null = null): string {

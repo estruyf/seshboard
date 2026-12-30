@@ -41,12 +41,13 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Text } = $.ui.resolve(e)
+    const { Box, Input, Text } = $.ui.resolve(e)
 
     return (
       <Box flexDirection="column">
         <Text bold>Smoke pane</Text>
         <Text dimColor>Drawn by smoke-mod.</Text>
+        <Input key="note" label="Note" value="" onSubmit={() => {}} />
       </Box>
     )
   })

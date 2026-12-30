@@ -70,6 +70,30 @@ export async function runDiffCommentsStep(win: BrowserWindow, shot: (name: strin
   if (!(await waitInPage(win, `!${q('[data-diff-comment-editor]')}`, 2_000))) return 'Esc did not close the comment editor';
   if (!(await js(`!!${q('[data-changes-panel]')}`))) return 'Esc in the comment editor closed Changes';
 
+  // A comment you are still writing outlives closing the panel, in its file, without taking the keyboard.
+  const reopen = async () => {
+    await toggleChanges();
+    await waitInPage(win, `!${q('[data-changes-panel]')}`, 3_000);
+    await toggleChanges();
+  };
+  await press(lines - 1, false);
+  if (!(await waitInPage(win, q('[data-diff-comment-input]'), 2_000))) return 'a click did not open the editor for a draft';
+  await setFieldValue(win, `${S} [data-diff-comment-input]`, 'Smoke half typed');
+  await reopen();
+  if (!(await waitInPage(win, `${q('[data-diff-comment-input]')}?.value === 'Smoke half typed'`, 5_000))) return 'a half typed comment was gone after closing and opening Changes';
+  if (await js(`document.activeElement === ${q('[data-diff-comment-input]')}`)) return 'a half typed comment took the keyboard when Changes opened';
+  await js(`${q('[data-diff-comment-editor] button')}.click()`);
+  await reopen();
+  if (!(await waitInPage(win, q('[data-review-count="1"]'), 5_000)) || !(await openFirstDiff())) return 'Changes did not open again';
+  if (await js(`!!${q('[data-diff-comment-editor]')}`)) return 'a cancelled comment came back';
+  // The same for a change to a comment.
+  await js(`${q('[data-diff-comment-edit]')}.click()`);
+  if (!(await waitInPage(win, q('[data-diff-comment-input]'), 2_000))) return 'Edit did not open the editor again';
+  await setFieldValue(win, `${S} [data-diff-comment-input]`, 'Smoke half changed');
+  await reopen();
+  if (!(await waitInPage(win, `${q('[data-diff-comment-input]')}?.value === 'Smoke half changed'`, 5_000))) return 'a half changed comment was gone after closing and opening Changes';
+  await js(`${q('[data-diff-comment-editor] button')}.click()`);
+
   // ⌘⇧M with text of a line selected.
   const shortcut = (await js(`(() => {
     const row = document.querySelectorAll('${S} [data-file-diff] [data-diff-row] > span:last-child')[${lines - 1}];
