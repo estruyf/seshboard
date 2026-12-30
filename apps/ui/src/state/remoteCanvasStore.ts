@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { canvasProblem, type CanvasProblem, type Contract, type RemoteCanvas, type RpcClient } from '@seshboard/protocol/client';
-import { CANVAS_PAGES_KEPT, dropCanvasPage, reloadCanvasPage } from '../components/canvas/canvasPages.ts';
+import { CANVAS_PAGES_KEPT, canvasPageKey, dropCanvasPage, reloadCanvasPage } from '../components/canvas/canvasPages.ts';
 
 /*
  * The canvases of other computers this window shows (docs/canvases.md, On another device). Which ones a session has
@@ -110,6 +110,22 @@ export function closeRemoteCanvas(client: Client | null, key: string): void {
   put(key, null);
   dropCanvasPage(key);
   if (client) void closeThere(client, view.id);
+}
+
+/**
+ * A session there went on under another id (/clear): its ports and its list are the new row's, so the pages stay as they
+ * are. One still opening is left: its answer is for the old key, and the panel asks again under the new one.
+ */
+export function moveRemoteCanvases(from: string, to: string): void {
+  const prefix = canvasPageKey(from, '');
+  setState((s) => {
+    const lists = new Map(s.lists);
+    const list = lists.get(from);
+    if (list) lists.set(to, list);
+    lists.delete(from);
+    const views = new Map([...s.views].map(([key, view]) => [key.startsWith(prefix) && !view.opening ? canvasPageKey(to, key.slice(prefix.length)) : key, view]));
+    return { lists, views };
+  });
 }
 
 /** Closes the ones no session here has open any more. */

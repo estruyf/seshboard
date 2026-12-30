@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { canvasPageKey, dropCanvasPage, pagesToDrop, reloadCanvasPage, setCanvasPagesTheme, showCanvasPage } from './canvasPages.ts';
+import { canvasPageElement, canvasPageKey, dropCanvasPage, keepCanvasPages, moveCanvasPages, pagesToDrop, reloadCanvasPage, setCanvasPagesTheme, showCanvasPage } from './canvasPages.ts';
 import { canvasProjectKey, viewedCanvases } from '../../state/canvasPanelStore.ts';
 
 describe('pagesToDrop', () => {
@@ -61,5 +61,24 @@ describe('what a window has open', () => {
     const open = new Map([['s1', ['~blog', 'notes']]]);
     const folders = new Map([['s1', '/repo']]);
     expect([...viewedCanvases(open, folders, new Map([[canvasProjectKey('s1', '~blog'), '/blog']]))].sort()).toEqual(['/blog\n~blog', '/repo\nnotes']);
+  });
+});
+
+describe('a session that went on under another id', () => {
+  it('keeps its pages, which are not loaded again', () => {
+    const element = () => ({ dataset: {} as Record<string, string>, style: {}, setAttribute: () => {}, addEventListener: () => {}, remove: vi.fn() });
+    vi.stubGlobal('document', { createElement: element, body: { append: () => {} } });
+    vi.stubGlobal('requestAnimationFrame', () => 1);
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+    const slot = { isConnected: false } as HTMLElement;
+    showCanvasPage(canvasPageKey('s1', 'notes'), 'notes', 'http://127.0.0.1:1/', 'canvas-a', slot)();
+    const page = canvasPageElement(canvasPageKey('s1', 'notes'))!;
+    moveCanvasPages('s1', 's2');
+    keepCanvasPages(new Set([canvasPageKey('s2', 'notes')]));
+    expect(canvasPageElement(canvasPageKey('s2', 'notes'))).toBe(page);
+    expect(page.dataset.canvasKey).toBe(canvasPageKey('s2', 'notes'));
+    expect(page.remove).not.toHaveBeenCalled();
+    dropCanvasPage(canvasPageKey('s2', 'notes'));
+    vi.unstubAllGlobals();
   });
 });

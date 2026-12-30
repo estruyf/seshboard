@@ -274,7 +274,7 @@ import { PromptOutline } from './PromptOutline.tsx';
 import { currentPrompt, isPrompt, LAND_OFFSET, MIN_PROMPTS, MIN_WIDTH, nextPrompt, outlinePrompts, previousPrompt, promptKeysBlocked, type OutlinePrompt } from './promptOutline.ts';
 import { startNewSession } from '../newSession/startSession.ts';
 import { sameChanges } from './gitChangesRefresh.ts';
-import { restartAsNew } from './restartAsNew.ts';
+import { notRunningText, restartAsNew } from './restartAsNew.ts';
 import { formatKeys, keysFor, matches as isShortcut } from '../../lib/shortcuts.ts';
 import { CatchUpPassBar, CatchUpSlot } from '../catchUp/CatchUp.tsx';
 import { BackToRunButton, ParentRunRows, ParentStepTree, StepCrumb, StepStopNotice, StepTopLines, StepVerdictCard, useRunPlaceholder } from '../pipelines/RunParts.tsx';
@@ -2501,13 +2501,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
         <SavedSessionControls sessionId={sessionId} profileId={profileId} />
       ) : (
         <span className="min-w-0 truncate px-1.5 text-meta text-muted" data-session-elsewhere>
-          {hostState === 'error' ? (
-            'Last run failed. Send a message to start it again.'
-          ) : registryLive ? (
-            `Open in ${ORIGIN_LABEL[registryLive.origin] || 'another Claude Code window'}, not in Seshboard.`
-          ) : (
-            'Not running in Seshboard. Send a message to pick it up here.'
-          )}
+          {notRunningText(restart ? sessionId : null, hostState === 'error', registryLive && (ORIGIN_LABEL[registryLive.origin] || 'another Claude Code window'))}
         </span>
       ),
     [otherProvider, otherProfileId, sessionId, activeHost, otherModels, restart, registryLive, leftover, profileId, hostState],

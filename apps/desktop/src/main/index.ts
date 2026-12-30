@@ -2255,9 +2255,10 @@ ipcMain.on(IpcChannel.forwardKeys, (_event, keys: unknown) => {
   sendToWindow(showWindow(), IpcChannel.keysForwarded, keys);
 });
 // A view a pop-out doesn't have (Settings, Usage, a project, New session, Go to, Search) opens in the main window, which comes to the front.
-const MAIN_REQUESTS = new Set(['settings', 'usage', 'project', 'new-session', 'go-to', 'search', 'navigate', 'upcoming', 'activity', 'browser', 'companion']);
+// A record by kind, so the typecheck fails when a request is added and not let through here: main drops it without a word.
+const MAIN_REQUESTS: Record<MainWindowRequest['kind'], true> = { settings: true, usage: true, project: true, 'new-session': true, 'new-session-from': true, 'go-to': true, search: true, navigate: true, upcoming: true, triggers: true, activity: true, browser: true, companion: true };
 ipcMain.on(IpcChannel.showInMain, (_event, request: unknown) => {
-  if (!request || typeof request !== 'object' || !MAIN_REQUESTS.has((request as { kind?: unknown }).kind as string)) return;
+  if (!request || typeof request !== 'object' || !Object.hasOwn(MAIN_REQUESTS, String((request as { kind?: unknown }).kind))) return;
   sendToWindow(showWindow(), IpcChannel.mainRequested, request);
 });
 ipcMain.on(IpcChannel.startFromPage, (_event, request: unknown) => {
@@ -3735,6 +3736,12 @@ async function runPopoutStep(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, `${PALETTE_MODE} === 'goto'`, 5_000))) return 'failed: Go to session… in the pop-out did not open Go to in the main window';
     if (!(await inPop("!document.querySelector('[data-command-palette]')", 3_000))) return "failed: the pop-out's palette stayed open after Go to session…";
     if (!(await closePalette(win))) return "failed: Esc did not close the main window's Go to";
+    // So is New session from text selected here: it opens there, with the text.
+    await popJs(`window.seshboard.showInMain({ kind: 'new-session-from', text: 'Smoke selection', origin: { kind: 'session', sessionId: ${JSON.stringify(id)} } })`);
+    const box = "document.querySelector('[data-new-session-view] [data-composer]')";
+    if (!(await waitInPage(win, `document.querySelector('[data-new-session-view]')?.innerText.includes('Smoke selection') || ${box}?.value.includes('Smoke selection')`, 5_000))) return 'failed: New session from selection in the pop-out did nothing in the main window';
+    await js("document.querySelector('[data-new-session-view] [data-context-chip-remove]')?.click()");
+    await setFieldValue(win, '[data-new-session-view] [data-composer]', '');
     // The shortcuts sheet opens in the pop-out too.
     pressKey(pop, '/', ['meta']);
     if (!(await inPop("document.querySelector('[data-shortcuts-sheet]')", 5_000))) return "failed: the shortcuts key did not open the shortcuts sheet in the pop-out";
