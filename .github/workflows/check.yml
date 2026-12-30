@@ -1,5 +1,9 @@
-# Every check on macOS, Windows and Linux, for every pull request (and on demand), so a change for one platform
-# can't break the other: typecheck and unit tests (npm run check), then the smoke test.
+# Every check on macOS, Windows and Linux, for every push to dev and every pull request that isn't a maintainer's, so a
+# change for one platform can't break the other: typecheck and unit tests (npm run check), then the smoke test.
+#
+# A pull request opened by a maintainer (the logins in the job's `if`) skips the job, to save runners: its code is
+# checked by the push to dev when it is merged, and before a release. To check a branch before that, run it by hand:
+#   gh workflow run check.yml --ref <branch>
 #
 # The smoke test builds the app, launches the real Electron window with a throwaway profile and drives the UI
 # step by step (see docs/development.md#tests). A runner's home folder has no ~/.claude, so it runs in the made-up
@@ -25,6 +29,8 @@ concurrency:
 jobs:
   check:
     name: Check (${{ matrix.os }})
+    # The author of the pull request, not github.actor (who pushed last or pressed re-run). Keep in step with website.yml.
+    if: ${{ github.event_name != 'pull_request' || !contains(fromJSON('["estruyf", "DmitriyVdE"]'), github.event.pull_request.user.login) }}
     strategy:
       fail-fast: false
       matrix:
