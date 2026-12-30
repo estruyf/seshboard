@@ -179,10 +179,12 @@ export async function runBrowserTypingStep(win: BrowserWindow, deps: BrowserAgen
         typedAt = performance.now();
         const key = 'abcdefghij'[yours.length % 10]!;
         yours += key;
-        return typeInWindow(host, key);
+        typeInWindow(host, key);
       };
-      // Also right behind each press, while Chromium still has the keyboard with the page.
-      const pressed = (_event: unknown, mouse: Electron.MouseInputEvent) => mouse.type === 'mouseUp' && setImmediate(() => void type());
+      // Also right behind each press, while Chromium still has the keyboard with the page, and as soon as you have it again:
+      // that key must not overtake the one before.
+      const next = () => void ((yourPage ? !yourPage.focusedFrame : page.focusedFrame) && !done ? setImmediate(next) : type());
+      const pressed = (_event: unknown, mouse: Electron.MouseInputEvent) => mouse.type === 'mouseUp' && setImmediate(() => (type(), next()));
       page.on('before-mouse-event', pressed);
       const acting = (async () => {
         const said: BrowserToolResult[] = [await run('click', { ref: await refOf('button "Fruit"') })];
@@ -200,7 +202,7 @@ export async function runBrowserTypingStep(win: BrowserWindow, deps: BrowserAgen
         // Never two at once: nobody types that fast.
         const early = typedAt + 30 - performance.now();
         if (early > 0) await new Promise((resolve) => setTimeout(resolve, early));
-        else await type();
+        else type();
       }
       page.off('before-mouse-event', pressed);
       const wrong = (await acting).find((result) => result.error);
@@ -269,7 +271,7 @@ export async function runBrowserTypingStep(win: BrowserWindow, deps: BrowserAgen
     if (!inPage) return `Tab did not go into the page (the focus is on ${await js('document.activeElement?.outerHTML.slice(0, 120)')})`;
     await page.executeJavaScript("window.keys = ''; 0");
     const clicked = await run('click', { ref: await refOf('button "Go"') });
-    await typeInWindow(win, 'm');
+    typeInWindow(win, 'm');
     if (!(await waitInPage({ webContents: page }, "window.keys === 'm'", 2_000)) || !(await js(`document.activeElement === ${webview}`))) return `you in the page, after a click of the agent's (${clicked.text}): the page got "${await page.executeJavaScript('window.keys')}", the focus is on ${await js('document.activeElement?.tagName')}`;
     await page.executeJavaScript('list.hidden = false; 0');
     await js(`document.querySelector('${composer}').focus(); 0`);
@@ -801,7 +803,7 @@ export async function runBrowserBlockedStep(win: BrowserWindow, deps: BlockedSmo
       for (const until = performance.now() + 3_000; now !== done && performance.now() < until; await new Promise((resolve) => setTimeout(resolve, 50))) now = await did();
       if (now !== done) return `what was done in the hidden page at zoom ${at}: ${now}`;
       if (!(await waitInPage(win, "document.activeElement?.matches('[data-smoke-typing]') && !window.smokeLeft && !document.querySelector('[data-smoke-typing]').value", 1_000))) return `what someone does in the page takes the keyboard here (zoom ${at}): ${await js("JSON.stringify([document.activeElement?.tagName, window.smokeLeft, document.querySelector('[data-smoke-typing]').value])")}`;
-      await typeInWindow(win, 'k');
+      typeInWindow(win, 'k');
       if (!(await waitInPage(win, "document.querySelector('[data-smoke-typing]').value === 'k'", 1_000)) || (await did()) !== done) return `a key typed here after a click in the page (zoom ${at}): ${await js("document.querySelector('[data-smoke-typing]').value")}, in the page ${await did()}`;
       await js("document.querySelector('[data-smoke-typing]').value = ''; 0");
       if (await page.executeJavaScript('window.left')) return `a page someone took over lost the focus after their click (zoom ${at})`;

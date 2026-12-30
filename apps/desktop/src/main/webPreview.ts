@@ -27,10 +27,12 @@ const focusedPages = new FocusedPages(pageDebuggers);
 /** Main presses this page next, and `to` keeps the keyboard (`keepFocusScript`): the page goes on as if it had the focus. */
 export const keepKeyboard = async (contentsId: number, to: KeysFor): Promise<void> => {
   const guest = webContents.fromId(contentsId);
-  if (guest) await focusedPages.keep(guest);
+  if (!guest?.hostWebContents) return;
+  const keeper = to ?? guest.hostWebContents.id;
+  await focusedPages.keep(guest);
   // From here the window has it for real, also when it took it from the page before (a palette over it).
   keysToWindow.delete(contentsId);
-  heldKeys.hold(contentsId, to);
+  heldKeys.hold(contentsId, keeper);
 };
 
 /** Nothing is done in this page any more: it hears that it doesn't have the focus. */
@@ -389,6 +391,7 @@ export function installWebPreviewGuards(deps: WebPreviewGuardDeps): void {
     // A reload drops the window's state: the address bar that had the focus is gone too.
     contents.on('did-navigate', () => addressFocus.delete(id));
     contents.on('before-input-event', (event, input) => {
+      heldKeys.first(id);
       if (!addressFocus.has(id) || input.type !== 'keyDown' || !deps.browser()) return;
       const mod = process.platform === 'darwin' ? input.meta : input.control;
       if (!mod || input.shift || input.alt || input.key.toLowerCase() !== 'w') return;
@@ -696,8 +699,8 @@ function guardPage(host: WebContents, guest: WebContents, deps: WebPreviewGuardD
     if (sentByMain()) return;
     heldKeys.first(guest.id);
     const key = keyForWindow(input);
-    const pass = (to: KeysFor) => {
-      const target = to === null ? host : webContents.fromId(to);
+    const pass = (to: number) => {
+      const target = webContents.fromId(to);
       if (!key || !target || target.isDestroyed()) return;
       target.sendInputEvent({ type: key.type, keyCode: key.keyCode, modifiers: key.modifiers });
       if (key.char) target.sendInputEvent({ type: 'char', keyCode: key.char, modifiers: key.modifiers });
@@ -706,7 +709,7 @@ function guardPage(host: WebContents, guest: WebContents, deps: WebPreviewGuardD
     // The window has the focus: what is typed here goes there, as the keyboard would if Chromium had moved it.
     if (keysToWindow.has(guest.id)) {
       event.preventDefault();
-      return pass(null);
+      return pass(host.id);
     }
     // Someone here came into the page without a press (Tab): it has the focus for real.
     letFocusGo(guest.id);

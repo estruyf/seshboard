@@ -14,18 +14,19 @@ export type KeysFor = number | null;
  * Telling them apart needs the window to say so; worth it once someone runs into it.
  */
 export class HeldKeys {
-  private readonly pages = new Map<number, { to: KeysFor; until: number; waiting: Array<(to: KeysFor) => void> }>();
+  private readonly pages = new Map<number, { to: number; until: number; waiting: Array<(to: number) => void> }>();
+  private sending = false;
 
   /** `holds`: the page still has the keyboard. */
   constructor(private readonly holds: (contentsId: number) => boolean) {}
 
-  /** The page is pressed next. */
-  hold(contentsId: number, to: KeysFor): void {
+  /** The page is pressed next. `to`: the contents id of the page or window that keeps the keyboard. */
+  hold(contentsId: number, to: number): void {
     this.pages.set(contentsId, { to, until: Date.now() + LOOK_MS, waiting: this.pages.get(contentsId)?.waiting ?? [] });
   }
 
   /** Sends a key to who had the keyboard once they have it again, in the order typed. False when it is the page's own. */
-  send(contentsId: number, send: (to: KeysFor) => void): boolean {
+  send(contentsId: number, send: (to: number) => void): boolean {
     const it = this.pages.get(contentsId);
     if (!it || Date.now() > it.until) return false;
     if (it.waiting.push(send) > 1) return true;
@@ -38,8 +39,12 @@ export class HeldKeys {
     return true;
   }
 
-  /** This page gets a key itself: what waits for it goes first. */
+  /**
+   * This page or window gets a key itself: what waits for it goes first. Without that a key typed within `AGAIN_MS`
+   * overtakes them. The waiting keys come by here too, on their way: they send nothing else.
+   */
   first(contentsId: number): void {
+    if (this.sending) return;
     for (const [id, it] of this.pages) if (it.to === contentsId) this.flush(id);
   }
 
@@ -51,6 +56,11 @@ export class HeldKeys {
 
   private flush(contentsId: number): void {
     const it = this.pages.get(contentsId);
-    for (const send of it?.waiting.splice(0) ?? []) send(it!.to);
+    this.sending = true;
+    try {
+      for (const send of it?.waiting.splice(0) ?? []) send(it!.to);
+    } finally {
+      this.sending = false;
+    }
   }
 }
