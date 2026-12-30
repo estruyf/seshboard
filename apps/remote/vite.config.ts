@@ -21,9 +21,9 @@ const outDir = resolve(here, '../../website/public/remote');
 const appsDir = resolve(here, '../../website/public/apps');
 
 /**
- * GitHub Pages can't send headers, so the CSP is a meta tag: the app's own files only (and its service worker), and
- * sockets to any `wss://` address (the tunnel), or to this computer while developing. `'self'` in `connect-src` is
- * for `version.json` only, on the app's own site.
+ * The CSP is a meta tag, so it holds on any host: the app's own files only (and its service worker), and sockets to any
+ * `wss://` address (the tunnel), or to this computer while developing. `'self'` in `connect-src` is for
+ * `version.json` only, on the app's own site.
  */
 const csp = ({ madeManifest }: { madeManifest: boolean }) => [
   "default-src 'none'",
