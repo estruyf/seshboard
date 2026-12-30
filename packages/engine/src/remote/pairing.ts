@@ -1,8 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { newPairingSecret, pskFromSecret } from '@seshboard/protocol';
+import type { DeviceApp } from './devices.ts';
 
 /** How long a QR code can be scanned. */
 export const PAIRING_OFFER_MS = 2 * 60 * 1000;
+/** And one for a companion's app: on an iPhone the app is on the home screen before it can pair. */
+export const APP_OFFER_MS = 10 * 60 * 1000;
 /** How long the Mac waits for Allow or Deny. */
 export const PAIRING_CONFIRM_MS = 60 * 1000;
 /** Failed pairing handshakes before pairing closes until you click Pair a device again. */
@@ -17,6 +20,8 @@ export interface PairRequest {
   expiresAt: number;
   /** A computer this one just paired with, pairing back (#419): no Pair a device dialog is open, so the app asks on its own. */
   back?: true;
+  /** The companion's app it asks to be: what Allow lets in is that one chat. */
+  app?: DeviceApp;
 }
 
 export interface PairingState {
@@ -47,6 +52,8 @@ export class Pairing {
   private current = 0;
   /** The open invitation was made for a computer to pair back, not by Pair a device. */
   private back = false;
+  /** The open invitation is for a companion's app. */
+  private forApp: DeviceApp | null = null;
 
   constructor(
     private readonly onChange: (state: PairingState) => void,
@@ -55,16 +62,18 @@ export class Pairing {
 
   /**
    * A new QR code's secret, replacing any earlier one (and dropping a request waiting for it). `back`: it goes to a
-   * computer that pairs back (#419), so its request says so.
+   * computer that pairs back (#419), so its request says so. `app`: it lets in a companion's app, and nothing wider.
    */
-  start(back = false): { secret: Uint8Array; expiresAt: number } {
+  start(back = false, app: DeviceApp | null = null): { secret: Uint8Array; expiresAt: number } {
+    const lasts = app ? APP_OFFER_MS : PAIRING_OFFER_MS;
     this.clear(false);
     this.back = back;
+    this.forApp = app;
     this.secret = newPairingSecret();
-    this.expiresAt = this.now() + PAIRING_OFFER_MS;
+    this.expiresAt = this.now() + lasts;
     this.failures = 0;
     this.locked = false;
-    this.offerTimer = setTimeout(() => this.cancel(), PAIRING_OFFER_MS);
+    this.offerTimer = setTimeout(() => this.cancel(), lasts);
     this.offerTimer.unref?.();
     this.changed();
     return { secret: this.secret, expiresAt: this.expiresAt };
@@ -81,6 +90,11 @@ export class Pairing {
    */
   get generation(): number {
     return this.current;
+  }
+
+  /** The companion's app the current invitation is for: read it together with `generation`. */
+  get app(): DeviceApp | null {
+    return this.forApp;
   }
 
   /** The pre-shared key a pairing handshake must use now, or null when pairing is closed. */
@@ -117,7 +131,7 @@ export class Pairing {
   ask(name: string, code: string): Promise<boolean> {
     this.settle(false);
     return new Promise((resolve) => {
-      const request: PairRequest = { id: randomUUID(), name, code, expiresAt: this.now() + PAIRING_CONFIRM_MS, ...(this.back ? { back: true as const } : {}) };
+      const request: PairRequest = { id: randomUUID(), name, code, expiresAt: this.now() + PAIRING_CONFIRM_MS, ...(this.back ? { back: true as const } : {}), ...(this.forApp ? { app: this.forApp } : {}) };
       const timer = setTimeout(() => this.settle(false), PAIRING_CONFIRM_MS);
       timer.unref?.();
       this.waiting = { request, resolve, timer };

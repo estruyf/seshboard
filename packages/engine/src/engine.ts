@@ -7183,6 +7183,7 @@ export function createEngine(options: EngineOptions): Engine {
     },
     'companions.remove': ({ id }) => {
       companions.remove(id);
+      remote?.companionRemoved(id);
       return {};
     },
     'companions.start': async ({ id }) => {
@@ -8172,6 +8173,7 @@ export function createEngine(options: EngineOptions): Engine {
     'remote.status': () => requireRemote().status(),
     'remote.configure': (change) => requireRemote().configure(change),
     'remote.pair.start': () => requireRemote().startPairing(),
+    'remote.app.start': ({ companionId, name }) => requireRemote().startAppPairing(companionId, name),
     'remote.connectLink': () => requireRemote().connectLink(),
     'remote.pair.cancel': () => {
       remote?.cancelPairing();

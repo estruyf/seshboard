@@ -1,4 +1,5 @@
 import { REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_PUSH_AWAY, type RemoteContract, type RpcClient } from '@seshboard/protocol/remote-client';
+import { SITE } from './appSite.ts';
 import { STANDALONE } from './platform.ts';
 import { anyMoment, base64url, DEFAULT_PREFS, isIosAgent, keyBytes, mutedOn, parsePrefs, pushKeyFor, pushLabel, pushSupport, sameBytes, type PushPrefs, type PushSupport } from './pushSupport.ts';
 import { loadPushKey, savePushKey, type PushKey } from './storage.ts';
@@ -10,12 +11,12 @@ import { loadPushKey, savePushKey, type PushKey } from './storage.ts';
  * every computer's pushes (a browser keeps one per key).
  */
 
-const PREFS = 'switchboard-remote:push';
-const OFFERED = 'switchboard-remote:push-offered';
+const PREFS = `${SITE.store}:push`;
+const OFFERED = `${SITE.store}:push-offered`;
 
 export function registerWorker(): void {
   if (!('serviceWorker' in navigator)) return;
-  void navigator.serviceWorker.register(`${import.meta.env.BASE_URL}sw.js`, { scope: import.meta.env.BASE_URL }).catch(() => {});
+  void navigator.serviceWorker.register(SITE.worker, { scope: SITE.base }).catch(() => {});
 }
 
 export function currentSupport(): PushSupport {
@@ -192,7 +193,7 @@ export function turnOff(computers: PushComputers, keep: Partial<PushPrefs> = {})
 }
 
 async function dropSubscription(): Promise<void> {
-  const registration = await navigator.serviceWorker?.getRegistration(import.meta.env.BASE_URL).catch(() => undefined);
+  const registration = await navigator.serviceWorker?.getRegistration(SITE.base).catch(() => undefined);
   await (await registration?.pushManager.getSubscription())?.unsubscribe().catch(() => {});
 }
 

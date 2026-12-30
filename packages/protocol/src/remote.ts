@@ -1637,6 +1637,8 @@ export const RemoteSettings = z.object({
 });
 export type RemoteSettings = z.infer<typeof RemoteSettings>;
 
+/** A companion as its own app on a phone: which companion, and the name you gave the app. */
+const CompanionAppName = z.object({ companionId: z.string(), name: z.string() });
 export const RemoteStatus = z.object({
   /** False when this build doesn't offer Remote. */
   available: z.boolean(),
@@ -1662,7 +1664,7 @@ export const RemoteStatus = z.object({
     ])
     .nullable(),
   /** Paired devices: phones, browsers on a computer, and Seshboard on other computers. */
-  devices: z.array(z.object({ id: z.string(), name: z.string(), kind: z.enum(['phone', 'browser', 'computer']).default('phone'), createdAt: z.number(), lastSeenAt: z.number().nullable(), /** A computer's: what its agents may do here (#419). */ agents: AgentPolicySchema.optional(), /** A computer's: what it may do here (#551). */ access: z.enum(COMPUTER_ACCESS).optional(), /** A computer's: it sees the pages agents open here. */ browser: z.boolean().optional(), /** A computer's: when it last saw one, `now` while it watches; null: never. */ sawPage: z.union([z.literal('now'), z.number()]).nullable().optional() })),
+  devices: z.array(z.object({ id: z.string(), name: z.string(), kind: z.enum(['phone', 'browser', 'computer']).default('phone'), createdAt: z.number(), lastSeenAt: z.number().nullable(), /** A computer's: what its agents may do here (#419). */ agents: AgentPolicySchema.optional(), /** A computer's: what it may do here (#551). */ access: z.enum(COMPUTER_ACCESS).optional(), /** A computer's: it sees the pages agents open here. */ browser: z.boolean().optional(), /** A computer's: when it last saw one, `now` while it watches; null: never. */ sawPage: z.union([z.literal('now'), z.number()]).nullable().optional(), /** It is one companion's app on a phone: the companion, and what you called the app. */ app: CompanionAppName.nullable().optional() })),
   /** The projects you added, by the ids a paired computer knows them by, for a computer's agents' projects (#419). */
   agentProjects: z.array(z.object({ id: z.string(), name: z.string() })).optional(),
   connections: z.array(z.object({ deviceId: z.string(), name: z.string(), since: z.number() })),
@@ -1682,7 +1684,7 @@ export const RemoteStatus = z.object({
   pairing: z.object({
     offer: z.object({ expiresAt: z.number() }).nullable(),
     /** `back`: a computer this one just paired with pairs back (#419); the app asks with its own card. */
-    request: z.object({ id: z.string(), name: z.string(), code: z.string(), expiresAt: z.number(), back: z.literal(true).optional() }).nullable(),
+    request: z.object({ id: z.string(), name: z.string(), code: z.string(), expiresAt: z.number(), back: z.literal(true).optional(), /** It asks to be this companion's app, which gets that chat only. */ app: CompanionAppName.optional() }).nullable(),
     locked: z.boolean(),
   }),
 });

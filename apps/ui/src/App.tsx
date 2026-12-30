@@ -44,6 +44,7 @@ import { CloneProjectDialog } from './components/clone/CloneProjectDialog.tsx';
 import { useClone, useCloneSync } from './state/cloneStore.ts';
 import { AddProjectDialog } from './components/projects/AddProjectDialog.tsx';
 import { BackupDialogs } from './components/backup/BackupDialogs.tsx';
+import { CompanionAppHost } from './components/companions/CompanionAppDialog.tsx';
 import { PairBackHost } from './components/remote/PairBackHost.tsx';
 import { ProjectsView } from './components/projects/ProjectsView.tsx';
 import { useProjectPage } from './state/projectPageStore.ts';
@@ -412,6 +413,7 @@ export function App() {
       {cloning && <CloneProjectDialog />}
       <BackupDialogs />
       <PairBackHost />
+      <CompanionAppHost />
       <ThemeImportDialogs />
       <FocusGateDialog />
       <RepoTrustDialog />

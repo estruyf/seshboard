@@ -44,8 +44,8 @@ export interface PhoneSimpleChat {
   /** Puts a message over the box to reply to it; null where there is no box to write in. */
   reply: ((to: ReplyTarget) => void) | null;
   answerQuestion: ((id: string, answer: { choice: string } | null) => Promise<boolean>) | null;
-  /** Opens a job's thread, full screen. */
-  openJob: (id: string) => void;
+  /** Opens a job's thread, full screen; null in a companion's own app, which gets a job's line and question only. */
+  openJob: ((id: string) => void) | null;
   onRefresh: () => void;
   computer: string | undefined;
 }
@@ -273,8 +273,8 @@ function JobLine({ chat, id, queued, now }: { chat: PhoneSimpleChat; id: string;
           {text}
           {state === 'done' && <span className="text-faint"> · {/^\d/.test(ago) ? `${ago} ago` : ago}</span>}
         </span>
-        {state !== 'running' && (
-          <button type="button" onClick={() => chat.openJob(id)} className="-my-1 flex min-h-9 shrink-0 items-center rounded-lg px-2 text-ui text-text active:bg-selected pointer-fine:my-0 pointer-fine:min-h-7 pointer-fine:hover:bg-border/45" data-simple-job-details={id}>
+        {state !== 'running' && chat.openJob && (
+          <button type="button" onClick={() => chat.openJob!(id)} className="-my-1 flex min-h-9 shrink-0 items-center rounded-lg px-2 text-ui text-text active:bg-selected pointer-fine:my-0 pointer-fine:min-h-7 pointer-fine:hover:bg-border/45" data-simple-job-details={id}>
             Details
           </button>
         )}

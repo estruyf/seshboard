@@ -13,7 +13,7 @@ type Client = RpcClient<Contract>;
  * A QR code for a link. Always dark on white whatever the theme: phone cameras read that best. It is an image of an
  * SVG `data:` URL, so no markup from the library goes into the page.
  */
-function QrImage({ url, label }: { url: string; label: string }) {
+export function QrImage({ url, label }: { url: string; label: string }) {
   const [src, setSrc] = useState<string | null>(null);
   useEffect(() => {
     let current = true;
@@ -26,7 +26,7 @@ function QrImage({ url, label }: { url: string; label: string }) {
 }
 
 /** Copies the link the QR code holds, for opening the remote app in a browser on another computer. */
-function CopyLink({ url }: { url: string }) {
+export function CopyLink({ url }: { url: string }) {
   const [copied, flash] = useFlash(1500);
   return (
     <Button
@@ -40,10 +40,11 @@ function CopyLink({ url }: { url: string }) {
   );
 }
 
-function useCountdown(until: number | null): number {
+export function useCountdown(until: number | null): number {
   const [now, setNow] = useState(Date.now());
   useEffect(() => {
     if (!until) return;
+    setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
   }, [until]);
@@ -58,8 +59,8 @@ export function PairDialog({ client, status, onClose }: { client: Client; status
   const [offer, setOffer] = useState<{ url: string; expiresAt: number } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [paired, setPaired] = useState<string | null>(null);
-  // A computer pairing back has its own card (`PairBackHost`).
-  const request = status.pairing.request?.back ? null : status.pairing.request;
+  // A computer pairing back has its own card (`PairBackHost`), and a companion's app its own dialog (`CompanionAppDialog`).
+  const request = status.pairing.request?.back || status.pairing.request?.app ? null : status.pairing.request;
   const devices = status.devices.length;
   const [devicesBefore] = useState(devices);
   const left = useCountdown(offer && !request ? offer.expiresAt : null);

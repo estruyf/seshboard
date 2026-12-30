@@ -1799,4 +1799,10 @@ export const migrations: readonly string[] = [
     PRIMARY KEY (computer_id, project_root)
   );
   `,
+  // v131: a paired device that is one companion's app (`appAccess.ts`): the companion and the name you gave the app. Null:
+  // a device that has all of Remote.
+  `
+  ALTER TABLE remote_devices ADD COLUMN app_companion TEXT;
+  ALTER TABLE remote_devices ADD COLUMN app_name TEXT;
+  `,
 ];
