@@ -8,7 +8,7 @@ import { vi } from 'vitest';
 import type { RawSessionMessage } from '../../claude/transcript.ts';
 import type { DriverEvents } from '../provider.ts';
 import { copilotCandidates, npmCopilot, parseCopilotVersion } from './copilotBinary.ts';
-import { copilotDriver, MCP_TOOLS_TIMEOUT_MS, premiumQuota, SESHBOARD_CLIENT, startProblem, type CopilotDriver, type CopilotSdkClient, type CopilotSdkSession, type CopilotSessionOptions, type CreateCopilotClient } from './copilotDriver.ts';
+import { copilotDriver, PICK_TIMEOUT_MS, MCP_TOOLS_TIMEOUT_MS, premiumQuota, SESHBOARD_CLIENT, startProblem, type CopilotDriver, type CopilotSdkClient, type CopilotSdkSession, type CopilotSessionOptions, type CreateCopilotClient } from './copilotDriver.ts';
 import type { CopilotTask } from './copilotActions.ts';
 import type { CopilotEvent } from './copilotEvents.ts';
 import type { CopilotAutoTier } from './copilotFusion.ts';
@@ -115,7 +115,7 @@ function fakeSdk(auth: { isAuthenticated: boolean; statusMessage?: string; login
   const noListTools = () => (session.rpc.mcp.listTools = async () => Promise.reject(new Error('Unhandled method session.mcp.listTools')));
   /** A runtime that has no such method at all. */
   const missingListTools = () => void delete session.rpc.mcp.listTools;
-  return { calls, created, createClient, emit: (event: CopilotEvent) => handler?.(event), mcpServers, hang, missingListTools, options: () => options!, rewind, tasks, extraCommands, pages, reads, auto, permission, failing, noListTools };
+  return { calls, session, created, createClient, emit: (event: CopilotEvent) => handler?.(event), mcpServers, hang, missingListTools, options: () => options!, rewind, tasks, extraCommands, pages, reads, auto, permission, failing, noListTools };
 }
 
 function recorder() {
@@ -559,6 +559,24 @@ describe('copilotDriver', () => {
     await expect(session.setMode('plan')).rejects.toThrow('No such mode');
     sdk.emit({ type: 'session.mode_changed', data: { newMode: 'autopilot' } });
     expect(log.modes).toEqual([]);
+  });
+
+  it('counts a mode, a model or an effort as refused when Copilot does not answer in time', async () => {
+    const sdk = fakeSdk();
+    const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
+    const session = await driver.start({ cwd: '/work/demo', model: 'gpt-5-mini', permissionMode: 'default' }, recorder().events);
+    sdk.session.rpc.mode.set = () => new Promise(() => {});
+    sdk.session.setModel = () => new Promise(() => {});
+    vi.useFakeTimers();
+    try {
+      for (const pick of [() => session.setMode('plan'), () => session.setModel('gpt-5'), () => session.setEffort!('low')]) {
+        const refused = expect(pick()).rejects.toThrow("Copilot didn't answer within 30s.");
+        await vi.advanceTimersByTimeAsync(PICK_TIMEOUT_MS);
+        await refused;
+      }
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps a mode Copilot moved to while a refused change was on its way", async () => {

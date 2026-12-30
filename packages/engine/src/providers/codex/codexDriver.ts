@@ -85,6 +85,12 @@ const MAX_MCP_PAGES = 20;
 /** Tries to start a read-only thread with a server left out that Codex says isn't one of the config's. */
 const MAX_CONFIG_RETRIES = 10;
 
+/** What a thread may do, to compare: its sandbox and when it asks. Not the writable roots, which only Seshboard's start and Codex's config set. */
+const policyOf = (settings: { sandboxPolicy?: unknown; approvalPolicy?: unknown }) => {
+  const sandbox = obj(settings.sandboxPolicy);
+  return JSON.stringify([sandbox.type, sandbox.networkAccess === true, settings.approvalPolicy]);
+};
+
 /**
  * Codex refusing Plan mode itself, not the turn: `collaborationMode` without the experimental API, or a Codex that
  * doesn't know it or its modes (`-32600`, checked against codex-cli 0.167: "turn/start.collaborationMode requires
@@ -583,6 +589,8 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
        * that differ are another client's or Codex's own change, which the session follows. None before the first turn.
        */
       let sent: { model: string | null; mode: PermissionMode } | null = null;
+      /** The policy (`policyOf`) the thread runs on, as Codex last took it from Seshboard. Null once it says another. */
+      let accepted: string | null = null;
       /** What went out before `sent` while Codex still has to answer for both: those settings can come after a change of yours, which stays. */
       const sentBefore: Array<{ model: string | null; mode: PermissionMode }> = [];
       /** When each running command's item started, by item id: its start time as a background task. */
@@ -697,6 +705,7 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
         const own = config.mcpServers && Object.keys(config.mcpServers).length ? { config: { mcp_servers: Object.fromEntries(Object.entries(config.mcpServers).map(([name, server]) => [name, { ...server, tool_timeout_sec: OWN_TOOL_TIMEOUT_SEC, default_tools_approval_mode: 'approve' }])) } } : {};
         const response = config.readOnly ? await withoutMcp(config.cwd, (noMcp) => request({ config: noMcp })) : await request(own);
         threadModel = response.model ?? threadModel;
+        accepted = policyOf({ sandboxPolicy: response.sandbox, approvalPolicy: response.approvalPolicy });
         loaded = true;
         // The thread lives in this process: it must not stop for being idle while the session runs here.
         release?.();
@@ -779,6 +788,7 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
 
       /** Codex changed the model or the mode (or another client did): the session shows and keeps it. */
       const followSettings = (settings: Record<string, unknown>) => {
+        if (policyOf(settings) !== accepted) accepted = null;
         if (!sent) return;
         const next = str(settings.model);
         // A turn sent without a model name has nothing to compare: the first answer names it.
@@ -1030,20 +1040,27 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
         const turn = await turnSettings();
         if (closed) throw new Error(CLOSED);
         if (!loaded) throw new Error(CRASHED);
-        let answer: T;
-        try {
-          answer = await request(turn);
-        } catch (error) {
-          // Plan mode is experimental: a Codex that refuses it runs the turn in the read-only sandbox alone, in this process.
-          if (!turn.collaborationMode || !refusesPlanMode(error)) throw error;
-          const { collaborationMode: _dropped, ...without } = turn;
-          // Only a request that then works shows it was Plan mode Codex refused.
-          answer = await request(without);
-          refusedPlanIn = server.pid();
-          if (sent) sent.mode = 'default';
-          planTurn = false;
-          log('warn', `Codex refused Plan mode (${(error as Error).message}): it runs in the read-only sandbox instead`);
-        }
+        const before = accepted;
+        // Before the answer: a notice that differs can come ahead of it.
+        accepted = policyOf(turn);
+        const answer = await request(turn)
+          .catch(async (error: unknown) => {
+            // Plan mode is experimental: a Codex that refuses it runs the turn in the read-only sandbox alone, in this process.
+            if (!turn.collaborationMode || !refusesPlanMode(error)) throw error;
+            const { collaborationMode: _dropped, ...without } = turn;
+            // Only a request that then works shows it was Plan mode Codex refused.
+            const taken = await request(without);
+            refusedPlanIn = server.pid();
+            if (sent) sent.mode = 'default';
+            planTurn = false;
+            log('warn', `Codex refused Plan mode (${(error as Error).message}): it runs in the read-only sandbox instead`);
+            return taken;
+          })
+          .catch((error: unknown) => {
+            // Refused: the thread runs on as before. Without an answer Codex can have taken it all the same.
+            accepted = accepted && error instanceof AppServerError && error.code === 'rpc' ? before : null;
+            throw error;
+          });
         // What this request said: the mode can have changed since, and one that says nothing changes nothing.
         if (noPlanMode()) planSent = false;
         else if (turn.collaborationMode) planSent = turn.collaborationMode.mode === 'plan';
@@ -1152,11 +1169,15 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
             if (steer && session.busy()) throw new Error(REVIEW_NOT_STEERED);
             starting++;
             reviewing = true;
+            const sentLast = sent;
+            let wanted = '';
             try {
-              await withSettings((turn) => server.request('thread/settings/update', { threadId, ...turn })).catch((error: unknown) => {
+              await withSettings((turn) => ((wanted = policyOf(turn)), server.request('thread/settings/update', { threadId, ...turn }))).catch((error: unknown) => {
                 if (!(error instanceof AppServerError) || error.code !== 'rpc') throw error;
                 log('warn', `Codex refused the settings for a review: ${error.message}`);
-                throw new Error(REVIEW_NOT_SET);
+                // Codex may be too old for the request: a review can still run when the thread has the same policy already.
+                if (wanted !== accepted) throw new Error(REVIEW_NOT_SET);
+                sent = sentLast;
               });
               if (closed) throw new Error(CLOSED);
               if (!loaded) throw new Error(CRASHED);

@@ -455,6 +455,29 @@ describe('ProviderHosts session actions', () => {
     expect(starts).toEqual([['old', 'low'], ['old', 'low']]);
   });
 
+  it('keeps the model you picked while it starts when the provider refuses only the mode', async () => {
+    const { hosts, driver, session, settings } = setup();
+    settings.set(ID, { model: 'old', effort: 'low' });
+    driver.start = async () => (await hosts.setModel(ID, 'gpt-5'), await hosts.setPermissionMode(ID, 'plan'), session);
+    session.setMode = async () => Promise.reject(new Error('not on this plan'));
+    await expect(send(hosts, 'go on')).rejects.toThrow('not on this plan');
+    expect(settings.get(ID)).toEqual({ model: 'gpt-5', effort: null, permissionMode: 'plan' });
+  });
+
+  it('goes on with the pick that replaced one the provider refuses while it starts', async () => {
+    const { hosts, driver, session, calls, last } = setup();
+    driver.start = async () => (await hosts.setPermissionMode(ID, 'default'), session);
+    session.setMode = async (m) => {
+      calls.push(`mode:${m}`);
+      if (m === 'plan') return;
+      await hosts.setPermissionMode(ID, 'plan');
+      throw new Error('not on this plan');
+    };
+    await send(hosts, 'go on');
+    expect(calls).toEqual(['mode:default', 'mode:plan', 'send:go on']);
+    expect(last().permissionMode).toBe('plan');
+  });
+
   it('leaves what you pick after a close alone when the provider refuses the model from before it', async () => {
     const { hosts, driver, session, settings } = setup();
     settings.set(ID, { model: 'old', effort: 'low' });
@@ -576,8 +599,8 @@ describe('ProviderHosts session actions', () => {
 
   describe('what you pick on a running session, until the provider answers', () => {
     /** A session between turns, whose provider answers for a mode or a model when the test says so. */
-    const running = async () => {
-      const s = setup();
+    const running = async (extra: Partial<ProviderHostsDeps> = {}) => {
+      const s = setup([], extra);
       s.driver.modes.push({ value: 'bypassPermissions', label: 'Bypass', description: '' });
       s.settings.set(ID, { model: 'old', effort: 'low', permissionMode: 'bypassPermissions' });
       await send(s.hosts, 'go');
@@ -715,6 +738,174 @@ describe('ProviderHosts session actions', () => {
       await tick();
       expect(calls.at(-1)).toBe('mode:default');
       expect(last()).toMatchObject({ state: 'idle', queueHold: 'error', queue: [expect.objectContaining({ text: 'second' })] });
+    });
+
+    /** A session whose next message's links load until the test says so. */
+    const loading = async () => {
+      let loaded = () => {};
+      let slow = false;
+      const s = await running({ links: { warm: () => (slow ? new Promise<void>((resolve) => (loaded = resolve)) : Promise.resolve()), expand: (_id, text) => text } });
+      slow = true;
+      return { ...s, loaded: () => loaded() };
+    };
+
+    it('sends a message only once the provider has what you picked while its links loaded', async () => {
+      const { hosts, calls, open, loaded } = await loading();
+      const sent = send(hosts, 'go on');
+      await tick();
+      const picked = hosts.setPermissionMode(ID, 'plan');
+      loaded();
+      await tick();
+      expect(calls).toEqual(['mode:plan']);
+      open[0]!.take();
+      await Promise.all([picked, sent]);
+      expect(calls).toEqual(['mode:plan', 'send:go on']);
+    });
+
+    it('sends a message only once the provider has your pick when the turn it was sent in ended while its links loaded', async () => {
+      const { hosts, calls, events, open, loaded } = await loading();
+      events().state('running');
+      const picked = hosts.setPermissionMode(ID, 'plan');
+      const sent = send(hosts, 'go on');
+      await tick();
+      events().state('idle');
+      loaded();
+      await tick();
+      expect(calls).toEqual(['mode:plan']);
+      open[0]!.take();
+      await Promise.all([picked, sent]);
+      expect(calls).toEqual(['mode:plan', 'send:go on']);
+    });
+
+    it('steers into the turn under way at once: that one keeps its mode', async () => {
+      const { hosts, calls, events, open } = await running();
+      events().state('running');
+      const picked = hosts.setPermissionMode(ID, 'plan');
+      await hosts.send({ sessionId: ID, text: 'also this', attachments: [], mode: 'steer' });
+      expect(calls).toEqual(['mode:plan', 'steer:also this']);
+      open[0]!.take();
+      await picked;
+    });
+
+    it('gives a message back when the session closes before the provider answered', async () => {
+      const { hosts, calls } = await running();
+      void hosts.setPermissionMode(ID, 'plan');
+      const sent = expect(send(hosts, 'go on')).rejects.toThrow('This session was closed');
+      await tick();
+      await hosts.close(ID);
+      await sent;
+      expect(hosts.inTurn(ID)).toBe(false);
+      await hosts.retry(ID);
+      expect(calls).toEqual(['mode:plan', 'close', `start:${ID}:plan:low`, 'send:go on']);
+    });
+
+    it('sends it in the session that runs next when it moves to another folder before the provider answered', async () => {
+      const { hosts, calls } = await running();
+      void hosts.setPermissionMode(ID, 'plan');
+      const sent = send(hosts, 'go on');
+      await tick();
+      await hosts.move(ID, '/elsewhere');
+      expect(await sent).toMatchObject({ queued: false });
+      expect(calls).toEqual(['mode:plan', 'close', `start:${ID}:plan:low`, 'send:go on']);
+    });
+
+    it('gives a message back on Stop without waiting for the answer', async () => {
+      const { hosts, calls, last } = await running();
+      void hosts.setPermissionMode(ID, 'plan');
+      const sent = send(hosts, 'go on');
+      await tick();
+      await hosts.interrupt(ID);
+      expect(await sent).toMatchObject({ queued: true });
+      expect(calls).toEqual(['mode:plan']);
+      expect(last()).toMatchObject({ queueHold: 'stopped', queue: [expect.objectContaining({ text: 'go on' })] });
+    });
+
+    it('holds Up next on Stop while it waits for the answer', async () => {
+      const { hosts, calls, events, open, last } = await running();
+      await send(hosts, 'work');
+      await send(hosts, 'first');
+      const picked = hosts.setPermissionMode(ID, 'plan');
+      events().state('idle');
+      expect(hosts.inTurn(ID)).toBe(true);
+      await hosts.interrupt(ID);
+      await tick();
+      expect(hosts.inTurn(ID)).toBe(false);
+      open[0]!.take();
+      await picked;
+      await tick();
+      expect(calls).toEqual(['send:work', 'mode:plan']);
+      expect(last()).toMatchObject({ state: 'idle', queueHold: 'stopped', queue: [expect.objectContaining({ text: 'first' })] });
+    });
+
+    it('still sends a held message with Send now once the provider answered', async () => {
+      const { hosts, calls, open, events, last } = await running();
+      await send(hosts, 'work');
+      await send(hosts, 'first');
+      await hosts.interrupt(ID);
+      events().state('idle');
+      expect(last().queueHold).toBe('stopped');
+      const picked = hosts.setPermissionMode(ID, 'plan');
+      const sent = hosts.sendQueuedNow(ID, last().queue![0]!.id);
+      await tick();
+      expect(calls.at(-1)).toBe('mode:plan');
+      open[0]!.take();
+      await Promise.all([picked, sent]);
+      expect(calls.at(-1)).toBe('send:first');
+    });
+
+    it('sends a message when the provider refuses a pick you replaced since, and takes the new one', async () => {
+      const { hosts, calls, open } = await running();
+      const first = expect(hosts.setPermissionMode(ID, 'default')).rejects.toThrow('not on this plan');
+      const sent = send(hosts, 'go on');
+      await tick();
+      const second = hosts.setPermissionMode(ID, 'plan');
+      open[0]!.refuse();
+      await first;
+      await tick();
+      expect(calls).toEqual(['mode:default', 'mode:plan']);
+      open[1]!.take();
+      await Promise.all([second, sent]);
+      expect(calls.at(-1)).toBe('send:go on');
+    });
+
+    it('rewinds without waiting for it: that starts no turn', async () => {
+      const { hosts, calls } = await running();
+      void hosts.setPermissionMode(ID, 'plan');
+      expect(await hosts.rewind(ID, 'm', true)).toMatchObject({ canRewind: true });
+      expect(calls).toEqual(['mode:plan', 'rewind:m:true']);
+    });
+
+    it.each(['model', 'effort'] as const)('does not give the next session a %s from before it closed when you picked again there', async (kind) => {
+      const { hosts, driver, session, calls, open, settings } = await running();
+      const next = { ...session, setModel: async (m: string | null) => void calls.push(`next model:${m}`), setEffort: async (e: Effort | null) => void calls.push(`next effort:${e}`) };
+      session.setEffort = async () => session.setModel('for the effort');
+      const late = kind === 'model' ? hosts.setModel(ID, 'late') : hosts.setEffort(ID, 'max');
+      await vi.waitFor(() => expect(open).toHaveLength(1));
+      await hosts.close(ID);
+      driver.start = async () => next;
+      await send(hosts, 'go on');
+      await hosts.setModel(ID, 'new');
+      open[0]!.take();
+      await late;
+      expect(calls.filter((c) => c.startsWith('next'))).toEqual(['next model:new']);
+      expect(settings.get(ID)).toMatchObject({ model: 'new', effort: null });
+    });
+
+    it("sends a new session's first message only once the provider has all you picked during the worktree's setup", async () => {
+      const { hosts, session, calls } = setup();
+      const open: Array<() => void> = [];
+      session.setMode = session.setModel = (picked) => (calls.push(`pick:${picked}`), new Promise((resolve) => open.push(resolve)));
+      const picks: Array<Promise<void>> = [];
+      const made = hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'hi', attachments: [], model: null, beforeFirstMessage: async () => void picks.push(hosts.setPermissionMode(ID, 'plan')) });
+      await tick();
+      picks.push(hosts.setModel(ID, 'gpt-5'));
+      await tick();
+      open[0]!();
+      await tick();
+      expect(calls.slice(1)).toEqual(['pick:plan', 'pick:gpt-5']);
+      open[1]!();
+      await Promise.all([made, ...picks]);
+      expect(calls.at(-1)).toBe('send:hi');
     });
 
     it("keeps a new session's first message when it refuses what you picked during the worktree's setup", async () => {

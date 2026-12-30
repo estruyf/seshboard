@@ -177,6 +177,8 @@ interface Host {
 /** Something on its way to a session (a message, Up next going on), from the call until the provider has it. Any Stop meanwhile marks it, and what is marked starts no turn. */
 interface Coming {
   stopped: boolean;
+  /** It waits for the provider's answer to a pick (`answered`): ends that, on Stop and on a close. */
+  end?: () => void;
 }
 
 /**
@@ -216,6 +218,8 @@ export class ProviderHosts {
   private readonly sending = new Map<StoredUpNext, string>();
   /** Put in Up next by a quit while they were handed over: what their refusal would keep is there already. */
   private readonly savedAtQuit = new WeakSet<StoredUpNext>();
+  /** How many models and efforts you picked, by session: one whose session closed meanwhile only counts while it is the last. */
+  private readonly modelPicks = new Map<string, number>();
   /** The folder the last move asked for while the session was starting. */
   private readonly wantedCwd = new Map<string, string>();
 
@@ -246,7 +250,10 @@ export class ProviderHosts {
   /** Marks what is on its way as stopped; false when nothing was. */
   private stopComing(sessionId: string): boolean {
     const ways = [...(this.coming.get(sessionId) ?? [])].filter((way) => !way.stopped);
-    for (const way of ways) way.stopped = true;
+    for (const way of ways) {
+      way.stopped = true;
+      way.end?.();
+    }
     return ways.length > 0;
   }
 
@@ -302,7 +309,7 @@ export class ProviderHosts {
     await this.onTheWay(session.sessionId, async (way) => {
       await params.beforeFirstMessage?.(session.sessionId).catch((error: Error) => this.deps.log('warn', `Worktree setup for ${session.sessionId}: ${error.message}`));
       const message: StoredUpNext = { id: randomUUID(), text: params.prompt, attachments: params.attachments, createdAt: Date.now() };
-      const refused = await this.answered(host).then(() => false, () => true);
+      const refused = await this.answered(host, way).then(() => false, () => true);
       // A message you sent during the setup can have a turn by now: this one waits for it.
       if (this.current(host) && (way.stopped || refused || host.inTurn)) {
         if (host.info.state === 'starting') this.update(host, { state: 'idle' });
@@ -339,12 +346,17 @@ export class ProviderHosts {
     this.sending.set(message, params.sessionId);
     let host: Host;
     try {
-      const [found] = await Promise.all([outdated ? this.reopen(params.sessionId) : this.hostFor(params.sessionId), this.warm(params.text)]).catch((error: unknown) => {
-        this.undelivered.set(params.sessionId, { text: params.text, attachments: params.attachments });
-        throw error;
-      });
-      // It moved to another folder or was opened again meanwhile: the message goes to the session that runs now.
-      host = this.current(found) ? found : ((await this.starting.get(params.sessionId)) ?? this.hosts.get(params.sessionId) ?? found);
+      [host] = await Promise.all([outdated ? this.reopen(params.sessionId) : this.hostFor(params.sessionId), this.warm(params.text)]);
+      for (;;) {
+        // It moved to another folder or was opened again meanwhile: the message goes to the session that runs now.
+        if (!this.current(host)) host = (await this.starting.get(params.sessionId)) ?? this.hosts.get(params.sessionId) ?? host;
+        // Last, right before it goes out: with what you picked, unless it joins a turn, which keeps its mode.
+        if (way.stopped || host.inTurn || !host.picking.size) break;
+        await this.answered(host, way);
+      }
+    } catch (error) {
+      this.undelivered.set(params.sessionId, { text: params.text, attachments: params.attachments });
+      throw error;
     } finally {
       this.sending.delete(message);
     }
@@ -414,7 +426,7 @@ export class ProviderHosts {
     if (stopped) this.update(host, { queueHold: 'stopped' });
   }
 
-  async setModel(sessionId: string, model: string | null): Promise<void> {
+  async setModel(sessionId: string, model: string | null, nth = this.nextPick(sessionId)): Promise<void> {
     const known = await this.knownModels(this.hosts.get(sessionId)?.adapter);
     const host = this.hosts.get(sessionId);
     if (!host) throw new RpcError('NOT_RUNNING', 'This session is not running in Seshboard');
@@ -432,7 +444,7 @@ export class ProviderHosts {
     await this.pick(host, 'model', async () => {
       if (this.current(host)) await host.session!.setModel(model);
       // It closed meanwhile: the one that runs now takes it.
-      if (!this.current(host)) return this.setModel(sessionId, model);
+      if (!this.current(host)) return this.modelPicks.get(sessionId) === nth ? this.setModel(sessionId, model, nth) : undefined;
       taken();
     });
   }
@@ -446,7 +458,7 @@ export class ProviderHosts {
   }
 
   /** Sets the effort of a session's model; while it isn't running, the next resume starts with it. */
-  async setEffort(sessionId: string, effort: Effort | null): Promise<void> {
+  async setEffort(sessionId: string, effort: Effort | null, nth = this.nextPick(sessionId)): Promise<void> {
     const asked = this.hosts.get(sessionId);
     // A model that lists its levels takes only those; one that doesn't (or one not in the list) is left to the provider.
     const model = asked?.info.model ?? this.deps.settings?.get(sessionId)?.model;
@@ -468,9 +480,15 @@ export class ProviderHosts {
           throw new RpcError('PROVIDER_FAILED', error.message);
         });
       // It closed meanwhile: the one that runs now takes it.
-      if (!this.current(host)) return this.setEffort(sessionId, effort);
+      if (!this.current(host)) return this.modelPicks.get(sessionId) === nth ? this.setEffort(sessionId, effort, nth) : undefined;
       taken();
     });
+  }
+
+  private nextPick(sessionId: string): number {
+    const nth = (this.modelPicks.get(sessionId) ?? 0) + 1;
+    this.modelPicks.set(sessionId, nth);
+    return nth;
   }
 
   /**
@@ -488,13 +506,21 @@ export class ProviderHosts {
     }
   }
 
-  /** Waits until the provider answered for what you picked. Fails when it refused: a turn could do more than you allowed. */
-  private async answered(host: Host): Promise<void> {
-    try {
-      while (host.picking.size) await Promise.all(host.picking.values());
-    } catch (error) {
-      throw new RpcError('PROVIDER_FAILED', `${PROVIDER_NAMES[host.adapter.id]} refused what you picked, so nothing was sent: ${(error as Error).message}`);
+  /**
+   * Waits until the provider answered for what you picked, for each message right before it starts a turn: what starts it
+   * goes on in the same step. Fails when the provider refused the last pick, as a turn could do more than you allowed, and
+   * when the session closed for good. A Stop (`way.stopped`) ends the wait too.
+   */
+  private async answered(host: Host, way: Coming): Promise<void> {
+    const id = host.info.sessionId;
+    const ended = new Promise<void>((resolve) => (way.end = resolve));
+    while (host.picking.size && !way.stopped && this.current(host)) {
+      // One you picked again since says nothing any more.
+      const open = [...host.picking].map(([kind, pick]) => pick.catch((error: Error) => ((host.picking.get(kind) ?? pick) === pick ? error : null)));
+      const refused = (await Promise.race([Promise.all(open), ended]))?.find((error) => error);
+      if (refused && this.current(host)) throw new RpcError('PROVIDER_FAILED', `${PROVIDER_NAMES[host.adapter.id]} refused what you picked, so nothing was sent: ${refused.message}`);
     }
+    if (!way.stopped && !this.hosts.has(id) && !this.starting.has(id)) throw new RpcError('NOT_RUNNING', CLOSED);
   }
 
   /**
@@ -740,13 +766,17 @@ export class ProviderHosts {
       // Again: what the provider said while it started can have replaced it.
       this.deps.settings?.set(host.info.sessionId, pick);
       this.update(host, pick);
+      let undo = false;
       try {
         if (pick.permissionMode) await session.setMode(pick.permissionMode);
+        undo = true;
         if (pick.model !== undefined) await session.setModel(pick.model);
         // Another model has its own default effort already.
         if (pick.effort || (pick.effort === null && pick.model === undefined)) await session.setEffort?.(pick.effort);
       } catch (error) {
-        if (this.current(host)) {
+        // You picked again since: that one counts.
+        if (this.current(host) && host.picked !== pick) continue;
+        if (undo && this.current(host)) {
           this.deps.settings?.set(host.info.sessionId, had);
           this.update(host, had);
         }
@@ -1062,6 +1092,7 @@ export class ProviderHosts {
     // Once the runner records the step it says whether it is read-only (`deps.readOnly`); the mark is only for the first resume.
     this.readOnlyForks.delete(sessionId);
     if (host) this.denyOwn(host, 'Session closed.');
+    for (const way of this.coming.get(sessionId) ?? []) way.end?.();
     if (opening) {
       // Still opening: `resume` lets go of it once the provider has it open, and the next message opens it again after that.
       this.starting.delete(sessionId);
@@ -1112,13 +1143,10 @@ export class ProviderHosts {
     return new RpcError('PROVIDER_FAILED', (error as Error).message, blockedDetails(blocked));
   }
 
-  /**
-   * The session's host: the one running, the one being started, or a new start (a resume). Between turns with what you
-   * picked, or it fails: what comes next can start one.
-   */
+  /** The session's host: the one running, the one being started, or a new start (a resume). */
   private hostFor(sessionId: string): Promise<Host> {
     const host = this.hosts.get(sessionId);
-    if (host?.session) return host.inTurn ? Promise.resolve(host) : this.answered(host).then(() => host);
+    if (host?.session) return Promise.resolve(host);
     return this.start(sessionId, (live) => this.resume(sessionId, live));
   }
 
@@ -1279,9 +1307,10 @@ export class ProviderHosts {
     const limited = () => !!this.deps.limits?.of(host.info.profileId);
     if (!this.current(host) || host.inTurn || !host.queue.length || !host.session || (!now && (host.info.queueHold || limited()))) return;
     if (host.picking.size) {
-      if (await this.answered(host).then(() => true, () => false)) return this.next(host, now);
-      // Refused: it waits for you.
-      return host.inTurn || !host.queue.length ? undefined : this.update(host, { queueHold: 'error' });
+      const hold = await this.onTheWay(host.info.sessionId, (way) => this.answered(host, way).then(() => (way.stopped ? 'stopped' : null), () => 'error' as const));
+      if (!hold) return this.next(host, now);
+      // Stopped or refused: it waits for you.
+      return host.inTurn || !host.queue.length ? undefined : this.update(host, { queueHold: hold });
     }
     const message = host.queue.shift()!;
     this.queueChanged(host);
