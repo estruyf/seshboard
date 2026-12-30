@@ -445,6 +445,7 @@ export function createPaletteApi(ctx: PaletteContext, client: EngineClient | nul
     newSessionOn: (computerId) => newSessionOn(computerId),
     // After the palette's own close, so the focus lands in the companion's message box.
     openCompanion: (id, focus) => setTimeout(() => void openCompanion(id, focus)),
+    companionPhoneApp: (id) => setTimeout(() => useCompanions.getState().setPhoneApp(id)),
     newCompanion: () => setTimeout(() => useCompanions.getState().edit('new')),
     openComputer: (computerId) => useComputers.getState().openPage(computerId),
     showOnlyComputer: (computerId) => {

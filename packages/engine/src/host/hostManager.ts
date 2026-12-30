@@ -230,7 +230,12 @@ export interface HostManagerDeps {
   askerFor?: (sessionId: string) => string | null;
   /** The project's own plan mode instructions for a session in `cwd`; null for none. Read when a process starts. */
   planModeInstructionsFor?: (cwd: string) => string | null;
+  /** The folders you added in the Access panel for a session in `cwd`: its own and its project's. */
+  foldersFor?: (sessionId: string, cwd: string) => readonly string[];
 }
+
+/** How long the Access panel waits for a running session's rules before it reads the settings files instead. */
+const RULES_TIMEOUT_MS = 3_000;
 
 /** How long Claude Code waits for the message box (it settles on an empty one after 5 s). */
 const MOD_ASK_MS = 5_000;
@@ -801,6 +806,47 @@ export class HostManager {
   grantedTo(sessionId: string): readonly PermissionUpdate[] {
     const host = this.hosts.get(sessionId);
     return host?.active ? host.granted : [];
+  }
+
+  /**
+   * What a running Claude Code says its permission rules are, as it answers (`parseLiveAccess`). Null when it isn't
+   * running here, hasn't started its first turn, or doesn't answer in time.
+   */
+  async permissionRules(sessionId: string): Promise<unknown> {
+    const host = this.hosts.get(sessionId);
+    if (!host?.active || !host.started) return null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), RULES_TIMEOUT_MS)));
+    try {
+      return await Promise.race([host.permissionRules(), late]);
+    } catch (error) {
+      this.deps.log('debug', `The permission rules of ${sessionId} could not be read: ${(error as Error).message}`);
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * The folders added in the Access panel changed: every running session gets its own again. Waits only for `sessionId`,
+   * the one you changed it in, and throws when it didn't take them. Another one that fails is only logged, as is one
+   * that ended meanwhile: it gets them when it starts again.
+   */
+  async refreshFolders(sessionId: string | null): Promise<void> {
+    const apply = async (host: SessionHost) => {
+      try {
+        await host.sendFolders();
+      } catch (error) {
+        if (host.sessionId === sessionId && host.active) throw error;
+        this.deps.log('warn', `The added folders of ${host.sessionId} were not set: ${(error as Error).message}`);
+      }
+    };
+    let own: Promise<void> | undefined;
+    for (const host of [...this.hosts.values()].filter((h) => h.active)) {
+      const applied = apply(host);
+      if (host.sessionId === sessionId) own = applied;
+    }
+    await own;
   }
 
   /** What Auto picked for a session (null: it didn't), also when it isn't running. */
@@ -1638,6 +1684,7 @@ export class HostManager {
         showThinking: this.showThinking,
         midTurnReplies: this.midTurnReplies,
         planModeInstructions: this.deps.planModeInstructionsFor?.(config.cwd) ?? null,
+        folders: () => (hostRef ? (this.deps.foldersFor?.(hostRef.sessionId, hostRef.info.cwd) ?? []) : []),
         ...this.scopeGuardOf(config.cwd),
       },
       {
@@ -1648,6 +1695,7 @@ export class HostManager {
         retract: (id, uuids) => this.deps.onRetract?.(id, uuids),
         log: this.deps.log,
         usageHint: () => this.deps.onUsageHint?.(config.profileId),
+        started: () => this.deps.onAccess?.(host.sessionId),
         rateLimit: (sessionId, info) => this.deps.onRateLimit?.(config.profileId, sessionId, info),
         knownCommands: () => this.commandsByCwd.get(keyOf({ profileId: config.profileId, cwd: config.cwd })) ?? [],
         // onInfo stores this session's new list right after.

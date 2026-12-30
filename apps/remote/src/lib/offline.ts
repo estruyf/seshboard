@@ -76,3 +76,19 @@ function hostOf(address: string): string {
     return address;
   }
 }
+
+/** The same in a companion's own app: what to do, in its name. */
+export function appOfflineHelp(reason: OfflineReason, computer: string, app: string): string[] {
+  switch (reason) {
+    case 'address':
+      return [`The address of ${computer} changed. A quick tunnel gets a new one each time it starts.`, `On ${computer}, open Settings › Remote and choose Reconnect a paired device. Copy the link and paste it here.`];
+    case 'tunnel':
+      return [`The address answers, but Seshboard doesn't.`, `Check that Seshboard is open on ${computer} and that Remote is on.`];
+    case 'asleep':
+      return [`${computer} may be asleep or offline, or Seshboard is closed there.`, `${app} runs on it, so it can only answer once ${computer} is back.`];
+    case 'no-network':
+      return ['Connect to Wi-Fi or mobile data. The app reconnects by itself.'];
+    case 'unknown':
+      return [`The app tries again by itself. If it keeps failing, check that Seshboard is open on ${computer}.`];
+  }
+}

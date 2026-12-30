@@ -365,6 +365,8 @@ function setup(
     allowFolder?: HostManagerDeps['allowFolder'];
     fallbackModel?: HostManagerDeps['fallbackModel'];
     planModeInstructionsFor?: HostManagerDeps['planModeInstructionsFor'];
+    foldersFor?: HostManagerDeps['foldersFor'];
+    onAccess?: HostManagerDeps['onAccess'];
     claudeProblem?: HostManagerDeps['claudeProblem'];
     onIdChanged?: HostManagerDeps['onIdChanged'];
     midTurn?: HostManagerDeps['midTurn'];
@@ -456,6 +458,8 @@ function setup(
     allowFolder: opts.allowFolder,
     fallbackModel: opts.fallbackModel,
     planModeInstructionsFor: opts.planModeInstructionsFor,
+    foldersFor: opts.foldersFor,
+    onAccess: opts.onAccess,
     claudeProblem: opts.claudeProblem,
     onIdChanged: opts.onIdChanged,
     midTurn: opts.midTurn,
@@ -484,7 +488,8 @@ const lastState = (infos: SessionHostInfo[], id: string) => infos.filter((i) => 
 
 describe('HostManager', () => {
   it('restarts a session on the same id after a sync, sending nothing: the conversation stays', async () => {
-    const t = setup({ cwds: { old: '/work/app' } });
+    let accessed = 0;
+    const t = setup({ cwds: { old: '/work/app' }, foldersFor: () => ['/docs'], onAccess: () => accessed++ });
     await t.manager.send({ sessionId: 'old', text: 'Say hi', attachments: [], fork: false });
     await until(() => lastState(t.infos, 'old') === 'idle');
     await t.manager.restart('old');
@@ -500,6 +505,9 @@ describe('HostManager', () => {
     await t.manager.send({ sessionId: 'old', text: 'And again', attachments: [], fork: false });
     await until(() => t.queries[1]!.received.length === 1);
     expect(t.queries).toHaveLength(2);
+    // It has the added folders, and the Access panel hears once it is up, though it was idle before that.
+    expect(t.queries[1]!.flagSettings).toEqual([{ permissions: { additionalDirectories: ['/docs'] } }]);
+    await until(() => accessed === 2);
     t.manager.closeAll();
   });
 
@@ -747,6 +755,100 @@ describe('HostManager', () => {
     expect(t.manager.grantedTo(id)).toEqual(READ_SUGGESTION);
     t.manager.closeAll();
     expect(t.manager.grantedTo(id)).toEqual([]);
+  });
+
+  it('gives a session the folders you added when it starts, and a change of them while it runs', async () => {
+    const added: Record<string, string[]> = {};
+    const t = setup({ foldersFor: (id, cwd) => [cwd === '/w' ? '/project-docs' : '', ...(added[id] ?? [])].filter(Boolean) });
+    const sent = (n: number) => t.queries[n]!.flagSettings.map((s) => (s.permissions as { additionalDirectories: string[] }).additionalDirectories);
+    const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'hello' });
+    const other = await t.manager.create({ ...base, cwd: '/other', prompt: 'hello' });
+    await until(() => lastState(t.infos, id) === 'idle' && lastState(t.infos, other) === 'idle');
+    // Never in the options: Claude Code can't let go of a directory it started with.
+    expect(t.queries[0]!.options.additionalDirectories).toBeUndefined();
+    expect([sent(0), sent(1)]).toEqual([[['/project-docs']], []]);
+    added[id] = ['/mine'];
+    await t.manager.refreshFolders(id);
+    delete added[id];
+    await t.manager.refreshFolders(id);
+    await t.manager.refreshFolders(id);
+    expect([sent(0), sent(1)]).toEqual([[['/project-docs'], ['/project-docs', '/mine'], ['/project-docs']], []]);
+    t.manager.closeAll();
+  });
+
+  it('says when a session does not take its added folders, and only logs it for another one', async () => {
+    let folders: string[] = [];
+    const t = setup({ foldersFor: () => folders });
+    const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'hello' });
+    await until(() => lastState(t.infos, id) === 'idle');
+    t.queries[0]!.applyFlagSettings = async () => Promise.reject(new Error('bad settings'));
+    folders = ['/docs'];
+    await expect(t.manager.refreshFolders(id)).rejects.toThrow('bad settings');
+    await t.manager.refreshFolders('another');
+    await until(() => t.logs.filter((l) => l.includes('bad settings')).length === 1);
+    // What it has is unknown now, so even the list it had before goes out again.
+    const sent: unknown[] = [];
+    t.queries[0]!.applyFlagSettings = async (settings) => void sent.push(settings);
+    folders = [];
+    await t.manager.refreshFolders(id);
+    expect(sent).toEqual([{ permissions: { additionalDirectories: [] } }]);
+    // One it didn't take goes out again with its next turn.
+    t.queries[0]!.applyFlagSettings = async () => Promise.reject(new Error('busy'));
+    folders = ['/later'];
+    await t.manager.refreshFolders('another');
+    t.queries[0]!.applyFlagSettings = async (settings) => void sent.push(settings);
+    await t.manager.send({ sessionId: id, text: 'go on', attachments: [], fork: false });
+    await until(() => sent.length === 2);
+    expect(sent[1]).toEqual({ permissions: { additionalDirectories: ['/later'] } });
+    // One that ends while it is asked gets them when it starts again: nothing to undo.
+    folders = ['/docs'];
+    t.queries[0]!.applyFlagSettings = async () => {
+      t.manager.closeAll();
+      throw new Error('closed');
+    };
+    await t.manager.refreshFolders(id);
+  });
+
+  it('changes the folders of one session without waiting for another that hangs or is still getting its worktree', async () => {
+    let folders: string[] = [];
+    let accessed = 0;
+    const t = setup({ foldersFor: (_id, cwd) => [...folders, `for ${cwd}`], onAccess: () => accessed++ });
+    const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'hello' });
+    const hung = await t.manager.create({ ...base, cwd: '/w', prompt: 'hello' });
+    await until(() => lastState(t.infos, id) === 'idle' && lastState(t.infos, hung) === 'idle');
+    // Each told the panel once that its rules can be read.
+    expect(accessed).toBe(2);
+    t.queries[1]!.applyFlagSettings = () => new Promise(() => {});
+    let ready!: (value: { cwd: string }) => void;
+    const preparing = await t.manager.create({ ...base, cwd: '/w', prompt: 'hello', prepare: new Promise((resolve) => (ready = resolve)) });
+    folders = ['/docs'];
+    await t.manager.refreshFolders(id);
+    await t.manager.refreshFolders(preparing);
+    expect(t.queries).toHaveLength(2);
+    ready({ cwd: '/w/tree' });
+    await until(() => t.queries[2]?.flagSettings.length === 1);
+    // The list as it is when it starts, for the folder it works in.
+    expect(t.queries[2]!.flagSettings).toEqual([{ permissions: { additionalDirectories: ['/docs', 'for /w/tree'] } }]);
+    t.manager.closeAll();
+  });
+
+  it('asks a running session for its permission rules, and has none without an answer', async () => {
+    const t = setup();
+    const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'hello' });
+    await until(() => lastState(t.infos, id) === 'idle');
+    expect(await t.manager.permissionRules(id)).toBeNull();
+    const query = t.queries[0]! as FakeQuery & { listPermissionRules?(): Promise<unknown> };
+    query.listPermissionRules = async () => ({ state: { rules: [] } });
+    expect(await t.manager.permissionRules(id)).toEqual({ state: { rules: [] } });
+    query.listPermissionRules = async () => Promise.reject(new Error('unknown request'));
+    expect(await t.manager.permissionRules(id)).toBeNull();
+    expect(await t.manager.permissionRules('not-running')).toBeNull();
+    // One that hangs doesn't keep the panel waiting.
+    query.listPermissionRules = () => new Promise(() => {});
+    expect(await t.manager.permissionRules(id)).toBeNull();
+    query.listPermissionRules = async () => ({ state: { rules: [] } });
+    t.manager.closeAll();
+    expect(await t.manager.permissionRules(id)).toBeNull();
   });
 
   it('brokers permission prompts and applies "always allow"', async () => {
