@@ -675,13 +675,13 @@ export class ProviderHosts {
 
   /**
    * The session asks to start another (start_session): asks in its permission card, with Allow and Deny, and Always
-   * allow for another computer. True when you allowed it, `always` only when the card showed Always allow and you picked it.
+   * allow where the ask offers it. True when you allowed it, `always` only when the card showed Always allow and you picked it.
    */
   async askStart(sessionId: string, ask: SessionStartAsk): Promise<SessionStartAnswer> {
     const host = this.hosts.get(sessionId);
     if (!host) return false;
     const agent = this.deps.askerFor?.(sessionId) ?? PROVIDER_NAMES[host.adapter.id] ?? 'The agent';
-    const { offerAlways: _offer, ...input } = ask;
+    const { offerAlways: _offer, offerAlwaysHere: _here, stillWorking: _working, ...input } = ask;
     const text = sessionStartPromptText(agent, ask);
     const answer = await this.askOwn(host, sessionId, `${SESSION_TOOL_PREFIX}start_session`, input, { ...text, sessionAllow: false });
     return answer === 'deny' ? false : text.alwaysLabel !== null && answer === 'always' ? 'always' : true;

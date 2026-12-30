@@ -885,6 +885,29 @@ describe('Remote hub', () => {
       expect(decisions.at(-1)).toMatchObject({ behavior: 'allow', always: true });
     });
 
+    it('leaves Always allow for starts on this computer to this computer and one with Full access', async () => {
+      const { hub, db, port, on, permissions, decisions } = await setup();
+      await on();
+      const { remote } = await pair(hub, port);
+      const deviceId = hub.status().devices[0]!.id;
+      const start = (requestId: string, input: PermissionRequest['input']): PermissionRequest => ({ ...permissions[0]!, requestId, toolName: 'mcp__seshboard__start_session', input, alwaysLabel: 'Allow starts' });
+      permissions.push(start('here', { title: 'A', prompt: 'a' }), start('there', { title: 'A', prompt: 'a', computer: 'mystic' }));
+      const label = async (id: string) => (await remote.call('sessions.list', {})).prompts.find((p) => p.requestId === id)!.alwaysLabel;
+      const always = async (requestId: string) => {
+        await remote.call('session.respond', { requestId, decision: { behavior: 'allow', always: true } });
+        return decisions.at(-1);
+      };
+      // A phone, and a computer with access to sessions only: the one start is allowed, nothing more.
+      expect([await label('here'), await label('there')]).toEqual([null, 'Allow starts']);
+      expect(await always('here')).toEqual({ behavior: 'allow', always: false });
+      expect(await always('there')).toMatchObject({ always: true });
+      db.prepare("UPDATE remote_devices SET kind = 'computer' WHERE id = ?").run(deviceId);
+      expect(await always('here')).toMatchObject({ always: false });
+      hub.setAccess(deviceId, 'full');
+      expect(await label('here')).toBe('Allow starts');
+      expect(await always('here')).toMatchObject({ always: true });
+    });
+
     it('says what waits to a device that can’t show it, and sends an MCP form only to one that can', async () => {
       const { hub, port, on, permissions } = await setup();
       await on();

@@ -625,6 +625,8 @@ export const contract = {
     'projects.rename': { params: z.object({ root: AbsolutePath, name: z.string().max(PROJECT_NAME_MAX).nullable() }), result: z.object({}) },
     /** Links a project to a Claude profile; null uses the default profile. */
     'projects.setProfile': { params: z.object({ root: AbsolutePath, profileId: ProfileId.nullable() }), result: z.object({}) },
+    /** Takes back Always allow for agents' starts in a project on a profile (`ProjectInfo.startsAllowed`): the next one asks again. */
+    'projects.askStartsAgain': { params: z.object({ root: AbsolutePath, profileId: ProfileId }), result: z.object({}) },
     /** Replaces a project's defaults for new sessions. */
     'projects.setDefaults': { params: z.object({ root: AbsolutePath, defaults: ProjectDefaults }), result: z.object({}) },
     /** Puts your projects in this order (roots not listed keep their place after these). */

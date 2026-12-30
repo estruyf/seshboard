@@ -125,4 +125,16 @@ describe('sessionStartPromptText', () => {
     expect(sessionStartPromptText('Claude Code', { ...ask, project: null, offerAlways: true }).alwaysLabel).toBeNull();
     expect(sessionStartPromptText('Claude Code', ask).description).not.toContain('Always allow');
   });
+
+  it('says which project and profile Always allow covers here, and why a start asks with it on already', () => {
+    const here = { ...ask, computer: null, project: null };
+    const offered = sessionStartPromptText('Claude Code', { ...here, offerAlwaysHere: { project: 'app', profile: 'Work' } });
+    expect(offered.alwaysLabel).toBe('Allow starts in app with Work');
+    expect(offered.description).toContain('until you take it back in the project’s settings');
+    const full = sessionStartPromptText('Claude Code', { ...here, stillWorking: 6 });
+    expect(full.alwaysLabel).toBeNull();
+    expect(full.description).toContain('6 sessions started without asking still work, so this one asks');
+    // A companion's card, which names its project, never offers it.
+    expect(sessionStartPromptText('Nova', { ...here, project: 'app' }).alwaysLabel).toBeNull();
+  });
 });

@@ -145,6 +145,12 @@ export interface OrchestratorDeps {
    * ones to any session an agent of this project started in that project there go as your words without a card.
    */
   relayAllows?: OrchestratorDeps['startAllows'];
+  /**
+   * Always allow on a start card for this computer, per project folder and profile id. `projectName` is null for a
+   * folder that is no added project: its starts always ask, as the project's settings are where you take an allow back.
+   * Left out: every start asks, and the card offers no Always allow.
+   */
+  localStartAllows?: { projectName(projectRoot: string): string | null; has(projectRoot: string, profileId: string): boolean; add(projectRoot: string, profileId: string): void };
   /** Asks on a card in the session whether to start in a clone that brings these (hooks, MCP servers): true when allowed. */
   askBrings?(sessionId: string, computer: string, repo: string, lines: Array<[string, string]>): Promise<boolean>;
   /** The project's name and the GitHub repositories its folder's remotes point at, to find it on another computer. */
@@ -194,6 +200,13 @@ interface Child {
   parentId: string;
   title: string;
   reportBack?: boolean;
+  /** Queued without a card: it still counts as one that works. */
+  uncarded?: UncardedStart;
+}
+/** A start here that Always allow let through without a card; `sessionId` null while it waits or starts. */
+interface UncardedStart {
+  projectRoot: string;
+  sessionId: string | null;
 }
 /** Why two sessions where one started the other need no link: they can already message each other both ways. */
 const STARTED_PAIR = 'One of these sessions started the other, so they can already message each other both ways. No link is needed.';
@@ -211,6 +224,12 @@ export class Orchestrator {
    * restart such a session still starts, but not under the one that asked.
    */
   private readonly childItems = new Map<string, Child>();
+  /**
+   * The starts here without a card. A started session may start others the same way, so the card comes back in a project
+   * while `ORCHESTRATOR_MAX_WORKING` of them still work.
+   * shortcut: in memory, so ones queued before a restart don't count after it; store them if that lets too many through.
+   */
+  private readonly uncarded = new Set<UncardedStart>();
   /** The turns that end on paired computers, for the sessions there that report back. */
   private readonly remoteTurns = new RemoteTurns();
   /** Sessions that wait for another's turn to end (message_session with `wait`, wait_for_session). */
@@ -325,6 +344,7 @@ export class Orchestrator {
   sessionIdChanged(from: string, to: string): void {
     this.deps.store.refresh();
     this.waits.moved(from, to);
+    for (const start of this.uncarded) if (start.sessionId === from) start.sessionId = to;
     this.deps.changed();
   }
 
@@ -922,8 +942,8 @@ export class Orchestrator {
 
   /**
    * A session that is not an orchestrator asks to start another (its `seshboard` server's start_session). You decide
-   * on a card in that session; the call waits for your answer. Allowed, it starts as an orchestrator's would (or waits
-   * in the queue) and goes under the session in the sidebar. It reports back to no one: the asking session has no tools
+   * on a card in that session, unless you picked Always allow; the call waits for your answer. Allowed, it starts as an
+   * orchestrator's would (or waits in the queue) and goes under the session in the sidebar. It reports back to no one: the asking session has no tools
    * to follow it, and an update would cost it a turn.
    */
   async startChild(parentId: string, raw: Record<string, unknown>, options: { allows?: boolean } = {}): Promise<OrchestratorToolResult> {
@@ -936,22 +956,54 @@ export class Orchestrator {
     if ('error' in plan) return fail(plan.error);
     const { draft, agent, workspace } = plan;
     const several = this.deps.agents(parent.projectRoot).length > 1;
-    const allowed = await this.deps.askStart(parentId, { title: args.title, prompt: args.prompt, agent: several && agent ? agent.name : null, workspace, ...(args.reportBack ? { reportBack: true } : {}) });
-    if (!allowed) return { text: `The user did not start "${args.title}". Do not ask again for it; go on with your own task.` };
+    // Always allow (only start_session's own card, `options.allows`), by the profile it will run on.
+    const { projectRoot } = parent;
+    const profileId = draft.profileId ?? null;
+    const allows = options.allows === true ? this.deps.localStartAllows : undefined;
+    const projectName = profileId !== null ? (allows?.projectName(projectRoot) ?? null) : null;
+    const always = projectName !== null && allows!.has(projectRoot, profileId!);
+    const working = always ? this.uncardedWorking(projectRoot) : 0;
+    // Nothing is awaited between this count and adding the start to it, so calls made at once can't all pass the limit.
+    const uncarded: UncardedStart | null = always && working < ORCHESTRATOR_MAX_WORKING ? { projectRoot, sessionId: null } : null;
+    if (uncarded) this.deps.log('info', peerLine(`Orchestrator: ${parentId} starts "${args.title}" without a card: Always allow for ${projectName} with ${agent!.name}`, 600));
+    else {
+      const allowed = await this.deps.askStart(parentId, {
+        title: args.title,
+        prompt: args.prompt,
+        agent: several && agent ? agent.name : null,
+        workspace,
+        ...(args.reportBack ? { reportBack: true } : {}),
+        ...(always ? { stillWorking: working } : projectName !== null ? { offerAlwaysHere: { project: projectName, profile: agent!.name } } : {}),
+      });
+      if (!allowed) return { text: `The user did not start "${args.title}". Do not ask again for it; go on with your own task.` };
+      if (allowed === 'always' && projectName !== null && !always) allows!.add(projectRoot, profileId!);
+    }
+    // What the agent hears: a start without a card is not one the user just allowed.
+    const allowedText = uncarded ? 'The user picked Always allow for starts in this project with this profile, so no card asked.' : 'The user allowed it.';
     const hold = this.deps.hold(draft);
     if (hold) {
       const itemId = this.deps.queue(draft);
-      this.childItems.set(itemId, { parentId, title: args.title, reportBack: args.reportBack === true });
-      return { text: `The user allowed it. "${args.title}" waits in the queue: ${hold.detail} Seshboard starts it by itself, under this session.` };
+      if (uncarded) this.uncarded.add(uncarded);
+      this.childItems.set(itemId, { parentId, title: args.title, reportBack: args.reportBack === true, ...(uncarded ? { uncarded } : {}) });
+      return { text: `${allowedText} "${args.title}" waits in the queue: ${hold.detail} Seshboard starts it by itself, under this session.` };
     }
     let sessionId: string;
+    if (uncarded) this.uncarded.add(uncarded);
     try {
       sessionId = await this.deps.start(draft, args.title, null);
     } catch (error) {
-      return fail(`The user allowed it, but "${args.title}" could not start: ${(error as Error).message}`, blockedIn(error) ?? undefined);
+      if (uncarded) this.uncarded.delete(uncarded);
+      return fail(`${uncarded ? 'No card asked (Always allow)' : 'The user allowed it'}, but "${args.title}" could not start: ${(error as Error).message}`, blockedIn(error) ?? undefined);
     }
+    if (uncarded) uncarded.sessionId = sessionId;
     this.child(sessionId, parentId, args.title, args.reportBack === true);
-    return { text: `The user allowed it. ${this.startedText(args.title, sessionId, args, workspace, agent)} It runs on its own, under this session in the sidebar.${reportsText(args.reportBack)}` };
+    return { text: `${allowedText} ${this.startedText(args.title, sessionId, args, workspace, agent)} It runs on its own, under this session in the sidebar.${reportsText(args.reportBack)}` };
+  }
+
+  /** How many sessions started in a project without a card still work, wait for you, or have yet to start. */
+  private uncardedWorking(projectRoot: string): number {
+    const busy = (id: string) => ['working', 'needsYou'].includes(this.deps.status(id) ?? '');
+    return [...this.uncarded].filter((s) => s.projectRoot === projectRoot && (s.sessionId === null || busy(s.sessionId))).length;
   }
 
   /** list_computers: the paired computers, and which of them has the asking session's project (or `projectRoot`: a companion's). */
@@ -1286,6 +1338,7 @@ export class Orchestrator {
     const child = this.childItems.get(itemId);
     if (child) {
       this.childItems.delete(itemId);
+      if (child.uncarded) child.uncarded.sessionId = sessionId;
       this.child(sessionId, child.parentId, child.title, child.reportBack);
       return child.title;
     }
@@ -1298,6 +1351,8 @@ export class Orchestrator {
 
   /** A queued item left the queue without starting. */
   itemRemoved(itemId: string): void {
+    const uncarded = this.childItems.get(itemId)?.uncarded;
+    if (uncarded) this.uncarded.delete(uncarded);
     this.childItems.delete(itemId);
     if (this.deps.store.itemRemoved(itemId)) this.deps.changed();
   }

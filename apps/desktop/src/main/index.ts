@@ -15033,6 +15033,89 @@ async function runElicitationStep(win: BrowserWindow): Promise<string> {
 }
 
 /**
+ * Always allow on a start_session card for this computer: a stand-in session in a throwaway project starts another, the
+ * card's Always allow lets the next one start without a card, the project's settings list the profile, and a click there
+ * brings the card back. The starts are stand-ins too (`stubQueueStarts`).
+ */
+async function runAlwaysAllowStartsStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const folder = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-allow-starts-')));
+  execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: folder });
+  const standIn = `smoke-starts-${randomUUID()}`;
+  const host = (sessionId: string, state: 'running' | 'closed') => engine.send({ type: 'smokeQueueHost', sessionId, cwd: folder, state });
+  const logFile = join(app.getPath('userData'), 'smoke-session-tools.jsonl');
+  const answers = (): string[] => {
+    try {
+      return readFileSync(logFile, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line) as { sessionId: string; result: { text: string } }).filter((a) => a.sessionId === standIn).map((a) => a.result.text);
+    } catch {
+      return [];
+    }
+  };
+  const start = (title: string) => engine.send({ type: 'smokeSessionTool', sessionId: standIn, tool: 'start_session', args: { title, prompt: `${title}.`, workspace: 'current' } });
+  const open = async () => {
+    await showSessionsList(win);
+    if (!(await waitInPage(win, `!!document.querySelector('[data-session-list] [data-session-id="${standIn}"]')`, 5_000))) return false;
+    await js(`document.querySelector('[data-session-list] [data-session-id="${standIn}"]').click()`);
+    return waitInPage(win, `!!document.querySelector('[data-current-session="${standIn}"]')`, 5_000);
+  };
+  const button = (name: string) => `document.querySelector('[data-current-session="${standIn}"] [data-permission-${name}]')`;
+  const page = (selector: string) => `document.querySelector(${JSON.stringify(`[data-project-page=${JSON.stringify(folder)}] ${selector}`)})`;
+  try {
+    if (!smokeSessionId) return 'no session to go back to';
+    engine.send({ type: 'smokeProject', path: folder, add: true, tell: true });
+    host(standIn, 'running');
+    if (!(await open())) return 'the stand-in session did not open';
+    start('Smoke start one');
+    if (!(await waitInPage(win, `!!${button('always')}`, 8_000))) return 'the start card has no Always allow';
+    const label = (await js(`${button('always')}.innerText.trim()`)) as string;
+    if (!label.startsWith(`Always allow starts in ${basename(folder)} with `)) return `Always allow reads "${label}"`;
+    await shot(win, 'always-allow-starts-card.png');
+    await js(`${button('always')}.click()`);
+    if (!(await until(() => answers().length === 1, 8_000))) return 'start_session did not answer after Always allow';
+    if (!(await waitInPage(win, `!${button('allow')}`, 3_000))) return 'the card stayed after Always allow';
+    start('Smoke start two');
+    if (!(await until(() => answers().length === 2, 8_000))) return 'the second start waited, on a card or otherwise';
+    if (!answers()[1]!.includes('so no card asked. Started "Smoke start two"')) return `the second start said: ${answers()[1]}`;
+    // The project's settings list it, and a click takes it back.
+    if (!(await openProjectsView(win))) return 'Projects did not open';
+    await js("document.querySelector('[data-project-list]') || document.querySelector('[data-project-show-list]')?.click()");
+    const row = `document.querySelector(${JSON.stringify(`[data-project-list] [data-project-row=${JSON.stringify(folder)}]`)})`;
+    if (!(await waitInPage(win, `!!${row}`, 5_000))) return 'the project is not in Projects';
+    await js(`${row}.click()`);
+    if (!(await waitInPage(win, `!!${page('[data-project-tab="settings"]')}`, 3_000))) return 'the project did not open';
+    await js(`${page('[data-project-tab="settings"]')}.click()`);
+    const allowed = page('[data-project-starts-allowed-profile]');
+    if (!(await waitInPage(win, `!!${allowed}`, 5_000))) return 'the project’s settings do not list the profile';
+    await js(`${allowed}.scrollIntoView({ block: 'center' })`);
+    await shot(win, 'always-allow-starts-settings.png');
+    await js(`${allowed}.click()`);
+    if (!(await waitInPage(win, `!${page('[data-project-starts-allowed]')}`, 5_000))) return 'a click did not take it off the list';
+    if (!(await open())) return 'the stand-in session did not open again';
+    start('Smoke start three');
+    if (!(await waitInPage(win, `!!${button('deny')}`, 8_000))) return 'the start after taking it back raised no card';
+    await js(`${button('deny')}.click()`);
+    if (!(await until(() => answers().length === 3, 8_000))) return 'start_session did not answer after Deny';
+    if (!answers()[2]!.includes('did not start "Smoke start three"')) return `the start after Deny said: ${answers()[2]}`;
+    return `ok: "${label}", the next start had no card, the project's settings listed the profile and a click brought the card back`;
+  } finally {
+    for (const text of answers()) {
+      const started = /as session (\S+),/.exec(text)?.[1];
+      if (started) host(started, 'closed');
+    }
+    host(standIn, 'closed');
+    engine.send({ type: 'smokeProject', path: folder, add: false, tell: true });
+    await showSessionsList(win);
+    await js(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
+    await waitInPage(win, `document.querySelector('[data-current-session="${smokeSessionId}"]')`, 5_000);
+    try {
+      rmSync(folder, { recursive: true, force: true });
+    } catch {
+      // A temp folder left behind is harmless.
+    }
+  }
+}
+
+/**
  * The `seshboard` tools (docs/seshboard-tools.md): a stand-in session asks to save a demo pipeline, as its MCP server
  * would (the engine's `smokeSessionTool`). The approval card shows the steps and the risky choice unticked; Save saves
  * it. Then it asks to delete it, and Deny keeps it. The answers come back in `smoke-session-tools.jsonl`.
@@ -23124,6 +23207,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('claude app sub-sessions: a session the Claude app spawned and a fork nest under their parent, the row counts them, Started by and Forked from lead back', () => runClaudeAppSubSessionsStep(win));
   await step('sub-session groups: six forks show by state under their parent, a label closes and opens its group, the setting turns the labels off', () => runSubSessionGroupsStep(win), { timeoutMs: 60_000 });
   await step('seshboard tools: an approval card for a pipeline a session drafted, Save saves it, Open in editor saves it from there, Deny keeps it', () => runSeshboardToolsStep(win));
+  await step('always allow starts: the card’s Always allow, the next start without a card, listed in the project’s settings, a click brings the card back', () => runAlwaysAllowStartsStep(win), { timeoutMs: 60_000 });
   await step('mcp elicitation: an MCP server’s form, page and secret on one card, as text, ⌘↵ sends the values from a field, a secret offers Decline only', () => runElicitationStep(win));
   await step('agent links: Link with a session… links two sessions, the header chip, Pause and Unlink', () => runAgentLinksStep(win));
   // Companions run as two steps that share one companion (each near a minute): the first makes it and checks its jobs,

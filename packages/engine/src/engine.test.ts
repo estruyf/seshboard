@@ -8,7 +8,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { once } from 'node:events';
 import { connect as connectSocket, createServer } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type AgentPageInput, type RemoteStatus, createRpcClient, generateKeyPair, mergeFacts, messagePortTransport, ProfileDefaults, ProjectDefaults, type BrowserToolResult, type WorktreeFacts, type Contract, type DomLikePort, type ComputerMethod, type LogEntry, type PermissionRequest, type AskEvent, type TranscriptUpdate, type RpcClient, type TerminalInfo } from '@seshboard/protocol';
+import { type AgentPageInput, type RemoteStatus, createRpcClient, generateKeyPair, mergeFacts, messagePortTransport, ProfileDefaults, ProjectDefaults, type BrowserToolResult, type WorktreeFacts, type Contract, type DomLikePort, type ComputerMethod, type LogEntry, type PermissionDecision, type PermissionRequest, type AskEvent, type TranscriptUpdate, type RpcClient, type TerminalInfo } from '@seshboard/protocol';
 import type { SessionSource } from './claude/sessionSource.ts';
 import { createEngine, type EngineOptions, type TrashScope } from './engine.ts';
 import { fakeAppServer, thread } from './providers/codex/codexFakes.ts';
@@ -3292,6 +3292,75 @@ describe('an approval an agent passes on to its session on another computer, end
     await mine.client.call('projects.remove', { root: appHere });
     expect(db.prepare('SELECT COUNT(*) AS n FROM remote_relay_allows').get()).toEqual({ n: 0 });
     db.close();
+  }, 120_000);
+});
+
+describe('Always allow for starts on this computer, end to end', () => {
+  it('starts without a card after it, still asks for the rest, and goes with the project, the profile or your click', async () => {
+    const copilot = copilotSessions();
+    const { client, engine, dataDir } = connect({ path: process.env.PATH ?? '', sdk: fakeSdk([]), copilot: { createClient: async () => copilot.client, binary: async () => ({ path: '/fake/copilot', version: '1.0.125' }) } });
+    engine.setOrchestratorServer({ command: '/Apps/Seshboard', args: ['/Apps/orchestrator-mcp.js'], env: {} });
+    const repo = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-allow-here-')));
+    cleanups.push(() => removeLater(repo));
+    await git(repo, ['init', '-q', '-b', 'main']);
+    await client.call('projects.add', { path: repo });
+    const { id: profileId } = await client.call('profiles.add', { name: 'Copilot', color: 'purple', configDir: join(dataDir, 'copilot'), provider: 'copilot' });
+    const { sessionId } = await client.call('session.create', { cwd: repo, prompt: 'Hi', profileId });
+    const env = copilot.started.find((s) => s.id === sessionId)!.options.mcpServers!.seshboard!.env;
+    const card = async () => {
+      let found: PermissionRequest | undefined;
+      await until(async () => !!(found = (await client.call('hosts.list', {})).permissions[0]), WAIT);
+      return found!;
+    };
+    const answer = async (decision: PermissionDecision) => {
+      const request = await card();
+      await client.call('session.respond', { requestId: request.requestId, decision });
+      return request;
+    };
+    const deny = () => answer({ behavior: 'deny', message: 'No' });
+    const start = (title: string, more: object = {}, from = env) => bridgeCall(from, 'start_session', { title, prompt: 'Do it.', workspace: 'current', ...more });
+    const allowed = async () => (await client.call('projects.list', {})).projects.find((p) => p.root === repo)?.startsAllowed;
+    expect(await allowed()).toEqual([]);
+
+    const first = start('One');
+    expect((await answer({ behavior: 'allow', always: true })).alwaysLabel).toBe(`Allow starts in ${basename(repo)} with Copilot`);
+    expect((await first).text).toMatch(/^The user allowed it\. Started "One"/);
+    expect(await allowed()).toEqual([profileId]);
+    // From the session that asked and from the one it started.
+    expect((await start('Two')).text).toContain('so no card asked. Started "Two"');
+    expect((await start('Three', {}, copilot.started.at(-1)!.options.mcpServers!.seshboard!.env)).text).toContain('so no card asked. Started "Three"');
+
+    // Another profile, hand_off and start_later ask as before.
+    const claude = (await client.call('profiles.list', {})).profiles.find((p) => p.provider === 'claude')!.name;
+    for (const call of [() => start('Four', { agent: claude }), () => bridgeCall(env, 'hand_off', { brief: 'Go on.' }), () => bridgeCall(env, 'start_later', { title: 'Later', prompt: 'x', when: 'reset' })]) {
+      const asked = call();
+      await deny();
+      await asked;
+    }
+
+    // Taken back: a card again. Answered after the project went, it keeps nothing.
+    await client.call('projects.askStartsAgain', { root: repo, profileId });
+    expect(await allowed()).toEqual([]);
+    const late = start('Late');
+    await card();
+    await client.call('projects.remove', { root: repo });
+    await answer({ behavior: 'allow', always: true });
+    await late;
+    await client.call('projects.add', { path: repo });
+    expect(await allowed()).toEqual([]);
+
+    // Removing the project clears it, and so does removing the profile. Neither touches another's.
+    const db = new DatabaseSync(join(dataDir, 'cache.sqlite'));
+    cleanups.push(() => db.close());
+    const add = db.prepare('INSERT INTO start_allows (project_root, profile_id, allowed_at) VALUES (?, ?, 1)');
+    const rows = () => db.prepare('SELECT project_root, profile_id FROM start_allows ORDER BY project_root, profile_id').all().map((r) => Object.values(r));
+    add.run(repo, profileId);
+    add.run('/other', 'default');
+    await client.call('projects.remove', { root: repo });
+    expect(rows()).toEqual([['/other', 'default']]);
+    add.run('/other', profileId);
+    await client.call('profiles.remove', { id: profileId });
+    expect(rows()).toEqual([['/other', 'default']]);
   }, 120_000);
 });
 

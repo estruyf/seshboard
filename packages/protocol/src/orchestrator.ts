@@ -181,9 +181,13 @@ export interface SessionStartAsk {
   reportBack?: boolean;
   /** With `computer`: the card offers Always allow, for later starts in this project on that computer. */
   offerAlways?: boolean;
+  /** On this computer: the card offers Always allow for later starts in this project on this profile, both by name. */
+  offerAlwaysHere?: { project: string; profile: string };
+  /** On this computer, with Always allow on already: how many sessions started without a card still work, so this one asks. */
+  stillWorking?: number;
 }
 
-/** Your answer on a start card: true for this start, `always` for this one and later ones in the project there. */
+/** Your answer on a start card: true for this start, `always` for this one and later ones the card's Always allow covers. */
 export type SessionStartAnswer = boolean | 'always';
 
 /** The card's title and description; `agent` names who asks ("Claude Code", "GitHub Copilot"). */
@@ -209,10 +213,17 @@ export function sessionStartPromptText(agent: string, ask: SessionStartAsk): { t
       alwaysLabel: null,
     };
   }
+  const here = ask.offerAlwaysHere;
+  // "On this computer": a phone shows this text too, without the button (`RemoteHub`).
+  const covers = here
+    ? ` On this computer, Always allow lets agents in ${here.project} start any session there with ${here.profile} without asking, until you take it back in the project’s settings.`
+    : ask.stillWorking
+      ? ` You picked Always allow for this, but ${ask.stillWorking} sessions started without asking still work, so this one asks.`
+      : '';
   return {
     title: `${agent} wants to start a session: ${ask.title}`,
-    description: `It runs${who}${where}, under this session in the sidebar.${reports} Its prompt is in the details.`,
-    alwaysLabel: null,
+    description: `It runs${who}${where}, under this session in the sidebar.${reports} Its prompt is in the details.${covers}`,
+    alwaysLabel: here ? `Allow starts in ${here.project} with ${here.profile}` : null,
   };
 }
 

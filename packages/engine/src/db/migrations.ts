@@ -1822,4 +1822,14 @@ export const migrations: readonly string[] = [
     PRIMARY KEY (scope, owner, path)
   );
   `,
+  // v134: Always allow on an agent's start_session card for this computer: sessions of the project start others on that
+  // profile without a card (`LocalStartAllows`). Your choice: keep it.
+  `
+  CREATE TABLE start_allows (
+    project_root TEXT NOT NULL,
+    profile_id   TEXT NOT NULL,
+    allowed_at   INTEGER NOT NULL,
+    PRIMARY KEY (project_root, profile_id)
+  );
+  `,
 ];
