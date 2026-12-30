@@ -27,6 +27,9 @@ interface CompanionsState {
   /** The companion Settings › Companions scrolls to once (Edit… on a row). */
   focus: string | null;
   setFocus(id: string | null): void;
+  /** The companion whose Use as an app on your phone is open. */
+  phoneApp: string | null;
+  setPhoneApp(id: string | null): void;
   set(companions: NamedCompanion[]): void;
   edit(target: 'new' | string | null): void;
   setStarting(id: string, on: boolean): void;
@@ -63,6 +66,8 @@ export const useCompanions = create<CompanionsState>()((set) => ({
     }),
   moment: (id, kind) => set((s) => ({ moments: new Map(s.moments).set(id, { kind, at: Date.now() }) })),
   setFocus: (focus) => set({ focus }),
+  phoneApp: null,
+  setPhoneApp: (phoneApp) => set({ phoneApp }),
   set: (companions) => {
     set({ companions, loaded: true });
     // Their folders name themselves after them wherever a session's project shows (`companionEntries`).

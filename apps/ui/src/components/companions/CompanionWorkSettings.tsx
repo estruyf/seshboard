@@ -42,7 +42,7 @@ export function useWork(companion: NamedCompanion): { work: CompanionWork; set(n
   return { work: picked ?? companion.work, set };
 }
 
-/** Whether what is below the three choices is off: On demand greys it out (Brief, Wakes on, Limits and Duties). */
+/** Whether the brief and the events are off: On demand greys them out. Its limits and duties work in every mode. */
 export const workIsOff = (work: Pick<CompanionWork, 'mode'>) => work.mode === 'on-demand';
 
 /** The greyed-out frame under On demand: not interactive, read by nobody's keys. */
@@ -56,7 +56,8 @@ export function OffWhileOnDemand({ off, children, hook }: { off: boolean; childr
 
 /**
  * How it works for you (#424, boards 11, 12, 23): On demand, Check in or Proactive as three radio cards, then the brief,
- * the events it wakes on and its limits. Under On demand everything below is greyed out. Each change applies at once.
+ * the events it wakes on and its limits. Under On demand the brief and events are greyed out; the limits stay, since they
+ * hold its duties too. Each change applies at once.
  */
 export function CompanionWorkSettings({ companion }: { companion: NamedCompanion }) {
   const connection = useEngineConnection();
@@ -107,9 +108,9 @@ export function CompanionWorkSettings({ companion }: { companion: NamedCompanion
           {noLookLine(companion.agent)}
         </p>
       )}
-      {off && (
+      {off && companion.lookAvailable && (
         <p className="text-meta text-muted" data-companion-work-off-line>
-          Brief, wake-ups, limits and duties are off while it works on demand.
+          The brief and events are off while it works On demand. Its duties still run, within the limits below.
         </p>
       )}
       <OffWhileOnDemand off={off} hook="companion-work-details">
@@ -132,8 +133,8 @@ export function CompanionWorkSettings({ companion }: { companion: NamedCompanion
           </p>
         </Row>
         <WakesOnRow companion={companion} work={work} onChange={(events) => set({ ...work, events })} />
-        <LimitsRow companion={companion} limits={work.limits} onChange={(limits) => set({ ...work, limits })} />
       </OffWhileOnDemand>
+      <LimitsRow companion={companion} limits={work.limits} onChange={(limits) => set({ ...work, limits })} />
       <DidLog companion={companion} />
     </div>
   );

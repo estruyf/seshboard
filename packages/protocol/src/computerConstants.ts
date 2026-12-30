@@ -53,6 +53,7 @@ export const COMPUTER_METHODS = [
   'transcript.watch',
   'transcript.unwatch',
   'session.visual',
+  'canvases.list',
   'session.send',
   'session.queue.remove',
   'session.queue.sendNow',

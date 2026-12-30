@@ -1,8 +1,10 @@
-import { useId, type ReactNode } from 'react';
+import { useContext, useId, type ReactNode } from 'react';
 import { ChevronRight, CircleHelp, PanelsTopLeft } from 'lucide-react';
 import { canvasChangesOf, overviewLists } from '../lib/companionWork.ts';
 import { age } from '../lib/groups.ts';
+import { PhoneCanvasesContext } from './PhoneCanvases.tsx';
 import { PrChip, SessionRow } from './PhoneSessions.tsx';
+import { Button } from './ui.tsx';
 import { useDetailedChat } from './usePhoneDetailed.ts';
 
 function Card({ title, count, name, children }: { title: string; count?: number; name: string; children: ReactNode }) {
@@ -20,7 +22,8 @@ function Card({ title, count, name, children }: { title: string; count?: number;
 const Nothing = ({ children }: { children: ReactNode }) => <p className="text-ui text-muted">{children}</p>;
 
 /** How everything stands (board 24), as stacked cards: what waits, what runs, its pull requests, its canvas and what was done today. */
-export function PhoneOverview({ changes }: { changes: ReturnType<typeof canvasChangesOf> }) {
+export function PhoneOverview({ changes, computer }: { changes: ReturnType<typeof canvasChangesOf>; computer: string }) {
+  const canvases = useContext(PhoneCanvasesContext);
   const chat = useDetailedChat();
   const { alive, prs, done } = overviewLists([...chat.jobs.values()], chat.now);
   const sessions = [...alive.map((job) => job.id), ...chat.chat.asks.queued.keys()];
@@ -83,8 +86,15 @@ export function PhoneOverview({ changes }: { changes: ReturnType<typeof canvasCh
           <Card title="Its canvas" name="canvas">
             <p className="flex min-w-0 items-center gap-2 text-ui">
               <PanelsTopLeft className="size-4 shrink-0 text-muted" aria-hidden />
-              <span className="truncate font-medium">{canvas}</span>
+              <span className="min-w-0 flex-1 truncate font-medium">{canvas}</span>
+              {canvases?.has(canvas) && (
+                <Button size="md" onClick={() => canvases.open(canvas)} data-remote-overview-canvas-open>
+                  Open
+                </Button>
+              )}
             </p>
+            {/* It has one, and its Seshboard is from before canvases on other devices. */}
+            {!canvases && <p className="text-meta text-muted">{`Update Seshboard on ${computer} to open it here.`}</p>}
             <p className="text-meta text-muted" data-remote-overview-canvas>
               {changes[0] ? `Last changed by ${chat.companion.name}${changes[0].at !== null ? ` · ${age(changes[0].at, chat.now)}` : ''}` : 'Not changed in this chat yet'}
             </p>

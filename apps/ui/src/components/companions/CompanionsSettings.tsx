@@ -24,7 +24,7 @@ import { basename, shortAge } from '../../lib/format.ts';
 import { Row } from './CompanionSettingsRow.tsx';
 import { SourcesRow } from './CompanionSources.tsx';
 import { DutiesSection } from './CompanionDuties.tsx';
-import { CompanionWorkSettings, OffWhileOnDemand, workIsOff } from './CompanionWorkSettings.tsx';
+import { CompanionWorkSettings } from './CompanionWorkSettings.tsx';
 import { BodyPicker, ColorSelect, LookSegments, useOtherBodies, VoiceSelect, type LookChoice, SELECT_FIELD } from './CompanionLookFields.tsx';
 import { lookDraft, showsBody } from '../../state/companions.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
@@ -37,6 +37,7 @@ import { CompanionReachField, reachIntro } from './CompanionReachField.tsx';
 import { CANVAS_HINT, CHAT_STYLE_HINT, ChatStyleCards, CompanionCanvasField, PROJECTS_HINT } from './CompanionChatFields.tsx';
 import { useChatFields } from './useChatFields.ts';
 import { ConfirmDialog } from '../ConfirmDialog.tsx';
+import { CompanionAppsField } from './CompanionAppDialog.tsx';
 import { AutonomyLimits, AutonomyPicker, usePresetApply } from './AutonomyPresets.tsx';
 
 /** How much every companion's face moves (#424): one setting for all of them. */
@@ -343,6 +344,9 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
           <Row label="Chat style" help={CHAT_STYLE_HINT} hook="chat-style">
             <ChatStyleCards value={chat.chatStyle} onChange={chat.setChatStyle} />
           </Row>
+          <Row label="On your phone" help="Its chat as an app of its own on your Home Screen, with nothing else of Seshboard." hook="phone-app">
+            <CompanionAppsField companion={companion} />
+          </Row>
         </SettingsSection>
 
         <SettingsSection id="where" index={index}>
@@ -380,9 +384,7 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
         </SettingsSection>
 
         <SettingsSection id="duties" index={index}>
-          <OffWhileOnDemand off={workIsOff(companion.work)} hook="companion-duties-frame">
-            <DutiesSection companion={companion} />
-          </OffWhileOnDemand>
+          <DutiesSection companion={companion} />
         </SettingsSection>
       </div>
 
@@ -433,7 +435,9 @@ function useSectionIndex() {
       const base = scroller.getBoundingClientRect().top;
       const els = SETTINGS_SECTIONS.map((s) => sections.current.get(s.id));
       const tops = els.map((el) => (el ? el.getBoundingClientRect().top - base : Infinity));
-      const line = (bar.current?.getBoundingClientRect().bottom ?? base) - base + 12;
+      // Where a jump stops (the sections' scroll margin, with room for a rounded pixel), or under the index where it is taller.
+      const stop = els[0] ? parseFloat(getComputedStyle(els[0]).scrollMarginTop) + 2 : 0;
+      const line = Math.max((bar.current?.getBoundingClientRect().bottom ?? base) - base + 12, stop);
       const atEnd = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2;
       const i = activeSectionOf(tops, line, atEnd && scroller.scrollTop > 0);
       if (i >= 0) setActive(SETTINGS_SECTIONS[i]!.id);

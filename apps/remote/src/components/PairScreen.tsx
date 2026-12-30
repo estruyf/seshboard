@@ -1,23 +1,12 @@
 import { useState } from 'react';
 import { remoteLinkFragment, type RemoteLink } from '@seshboard/protocol/remote-client';
 import { pairPhone } from '../lib/connection.ts';
+import { suggestedName } from '../lib/deviceName.ts';
 import type { Paired } from '../lib/link.ts';
 import { STANDALONE } from '../lib/platform.ts';
 import { isIosAgent } from '../lib/pushSupport.ts';
 import { LinkEntry } from './LinkEntry.tsx';
 import { Button, Logo } from './ui.tsx';
-
-/** A guess at a name for the device; it can be changed before pairing. */
-function suggestedName(): string {
-  const agent = navigator.userAgent;
-  if (/iPhone/.test(agent)) return 'iPhone';
-  // iPadOS Safari says it's a Mac; only the touch screen gives it away.
-  if (/iPad/.test(agent) || (/Macintosh/.test(agent) && navigator.maxTouchPoints > 1)) return 'iPad';
-  if (/Android/.test(agent)) return 'Android phone';
-  if (/Macintosh/.test(agent)) return 'Mac browser';
-  if (/Windows/.test(agent)) return 'Windows browser';
-  return 'Phone';
-}
 
 /**
  * Safari on an iPhone keeps the pairing for itself: the app added to the Home Screen starts unpaired and has no address

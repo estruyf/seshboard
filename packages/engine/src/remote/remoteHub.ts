@@ -29,6 +29,7 @@ import {
   defuseStubs,
   keyPairFromSecret,
   REMOTE_APP_URL,
+  REMOTE_APPS_PATH,
   REMOTE_DEFAULT_PORT,
   REMOTE_PREVIEW_APP_URL,
   remoteLinkFragment,
@@ -119,11 +120,14 @@ import {
   type TerminalInfo,
   type AgentPageAct,
   type AgentPageLine,
+  type RemoteCanvas,
 } from '@seshboard/protocol';
 import type { Duplex } from 'node:stream';
 import type { AppStateStore } from '../db/appState.ts';
 import type { SessionSources } from '../companion/companionSessions.ts';
 import { parseRemoteKey } from '../orchestrator/remoteStart.ts';
+import { appCanvases, appEvents, appHandlers, appScope, notInApp, type AppScope } from './appAccess.ts';
+import { CanvasPages } from './canvasPages.ts';
 import { DeviceStore, type RemoteDevice } from './devices.ts';
 import { checkAttachments, promptWithFiles, pruneRemoteFiles, saveRemoteFiles } from './remoteFiles.ts';
 import { fitAnswer, sharedMatches, sharedRoot } from './projectFiles.ts';
@@ -138,7 +142,7 @@ import { noFullAccess, RemoteServer } from './remoteServer.ts';
 import { nextFreePort } from './freePort.ts';
 import { RemoteLog } from './remoteLog.ts';
 import { findTool, Tunnel, type TunnelTool } from './tunnel.ts';
-import { finishedLine, needsYouLine, promptAnswers, pushTargets, TurnEnds, withoutMuted, type OnlyWhenAway, type PushPayload } from './pushEvents.ts';
+import { finishedLine, needsYouLine, promptAnswers, pushTargets, replyLine, TurnEnds, withoutMuted, type OnlyWhenAway, type PushPayload } from './pushEvents.ts';
 import { IdleUpdate } from './idleUpdate.ts';
 import { generateVapidKeys, isPushEndpoint, sendPush, validVapidKeys, type VapidKeys } from './webPush.ts';
 import { SessionOrigins } from './sessionOrigins.ts';
@@ -147,7 +151,7 @@ import { agentPageStream, type NextAgentPage } from './agentPageStream.ts';
 import { noTerminal, terminalStream, type SharedTerminals } from './terminalStream.ts';
 import { computerName } from './computerName.ts';
 import { AgentAccess } from './agentAccess.ts';
-import { capDiff, changedSince, lastSegment, leaveOutVisuals, projectIdOf, promptsForClient, remoteCatchUp, remoteRun, remoteUsage, remoteDefaults, remoteMessage, remoteArchived, remoteSessions, NO_GLOBAL_MODEL, sessionChoice, thatFit, transcriptPage, type GlobalModel, type LinkWithComputer, type RemoteStarted, type SessionChoice } from './remoteView.ts';
+import { canvasKey, remoteCanvas, type SharedCanvas, capDiff, changedSince, lastSegment, leaveOutVisuals, projectIdOf, promptsForClient, remoteCatchUp, remoteRun, remoteUsage, remoteDefaults, remoteMessage, remoteArchived, remoteSessions, NO_GLOBAL_MODEL, sessionChoice, thatFit, transcriptPage, type GlobalModel, type LinkWithComputer, type RemoteStarted, type SessionChoice } from './remoteView.ts';
 
 const SETTINGS_KEY = 'remote.settings';
 /** The app's theme, kept so a phone that connects before a window opened gets it too. */
@@ -487,6 +491,8 @@ export interface RemoteHubOptions {
     grep(folder: string, query: GrepQuery, searchId: string, skip: (path: string) => boolean): Promise<GrepResult>;
   };
   git: SharedGit;
+  /** The canvases other devices may open here (docs/canvases.md, On another device). Without it they see none. */
+  canvases?: SharedCanvases;
   /** A picture of the page a session's agent opened, as it is now; null when it has none open. Throws with the reason there is no picture. */
   agentPage(sessionId: string): Promise<ResultOf<RemoteContract, 'browser.picture'>['picture']>;
   /** The same page, live: its next picture, once there is one newer than `after` (`agentPageStream.ts`). */
@@ -531,6 +537,15 @@ export function remoteAppOrigins(appUrl: string, previewApp: boolean): string[] 
   const urls = [appUrl];
   if (previewApp) urls.push(REMOTE_PREVIEW_APP_URL);
   return [...new Set(urls.map((url) => new URL(url).origin))];
+}
+
+export interface SharedCanvases {
+  /** What the session reaches, as in its panel here; for a companion's chat, what that companion reaches. */
+  list(sessionId: string): SharedCanvas[];
+  /** Starts it when it doesn't run, and gives its page's address. Rejects with an `RpcError`. */
+  open(cwd: string, id: string): Promise<{ url: string; title: string | null }>;
+  /** Someone has it open, or no longer: one nobody has open stops after a while. */
+  view(cwd: string, id: string, viewer: unknown, viewing: boolean): void;
 }
 
 /** Which terminals a list has, and whose. */
@@ -604,6 +619,11 @@ export class RemoteHub {
   private readonly sentFrom = new Map<string, Map<string, string>>();
   /** Sessions that went on under another id (/clear), by the old id, until the new one is listed for the phones. */
   private readonly moved = new Map<string, { to: string; at: number; shared: boolean }>();
+  /** The canvases other devices have open, and which sessions' canvases each connection follows, with what it was sent last. */
+  private readonly canvasPages = new CanvasPages();
+  private readonly canvasLists = new Map<HandlerContext<RemoteContract>, { device: RemoteDevice; sent: Map<string, string> }>();
+  private readonly canvasOwners = new WeakSet<HandlerContext<RemoteContract>>();
+  private canvasesSoon: ReturnType<typeof setTimeout> | null = null;
   /** The streams computers have open, with the session (and terminal) each is for: one ends when its session leaves the list, or its terminal. */
   private readonly open = new Map<Duplex, { sessionId: string; terminalId?: string }>();
   /** `terminalsChanged` waits for the step that changed the terminals to end: a /clear names the new id after it moves them. */
@@ -693,12 +713,20 @@ export class RemoteHub {
       address: () => this.address,
       cloudflare: () => this.settings.tunnel === 'cloudflare',
       log: this.log,
-      handlers: (device, features) => this.handlers(device, features),
+      handlers: (device, features) => {
+        const handlers = this.handlers(device, features);
+        // A companion's app gets its companion's chat and nothing else, whatever it asks (`appAccess.ts`).
+        return device.app ? appHandlers(handlers, () => this.scopeOf(device), { readTranscript: (id) => this.options.readTranscript(id), cards: () => (this.options.companions?.cards?.(device.app!.companionId) ?? []).map(remoteCard) }) : handlers;
+      },
+      filterEvents: (device) => (device.app ? appEvents(() => this.scopeOf(device)) : null),
+      onReplaced: (deviceId) => this.revoke(deviceId),
       onStream: (device, request) => this.openStream(device, request),
       onPaired: (deviceId) => {
         // Allowed again for a key it already had: a new pairing starts at Sessions (#551), taken back as Settings does it.
         if (this.devices.access(deviceId) !== 'sessions') this.setAccess(deviceId, 'sessions');
         this.assigneeChanged(deviceId);
+        // The window that allowed it lists it now, not only once it connects.
+        this.statusChanged();
       },
       onConnections: () => {
         // The last phone went away: the next one asks for the list (`automation.get`), so what was sent last says nothing.
@@ -840,6 +868,34 @@ export class RemoteHub {
     const { identity, address } = this.reachable();
     const { secret, expiresAt } = this.pairing.start(back);
     return { url: `${this.appUrl}#${remoteLinkFragment({ kind: 'pair', enginePublicKey: identity.publicKey, secret, address })}`, expiresAt };
+  }
+
+  /**
+   * Use as an app on your phone: a link that lets in one device as this companion's app, under `name`. The page is
+   * `/apps/` on the site phones use: the preview's while this computer accepts that one, since a version from before the
+   * release has its app only there.
+   */
+  startAppPairing(companionId: string, name: string): { url: string; expiresAt: number } {
+    const { identity, address } = this.reachable();
+    const companion = this.companions().list().find((c) => c.id === companionId);
+    if (!companion) throw new RpcError('NOT_FOUND', 'That companion was deleted');
+    const { secret, expiresAt } = this.pairing.start(false, { companionId, name });
+    const site = this.previewApp && this.appUrl === REMOTE_APP_URL ? REMOTE_PREVIEW_APP_URL : this.appUrl;
+    // The same for every link to this companion, so a phone that opens another one replaces its app, and says nothing about it.
+    const id = createHash('sha256').update(identity.publicKey).update(companionId).digest().subarray(0, 12).toString('base64url');
+    const app = { id, name, body: companion.body, color: companion.color, ...(companion.appearance === 'initial' ? { initial: true as const } : {}) };
+    return { url: `${new URL(REMOTE_APPS_PATH, site).href}#${remoteLinkFragment({ kind: 'app', enginePublicKey: identity.publicKey, secret, address, app })}`, expiresAt };
+  }
+
+  /** What a companion's app reaches now; null once its companion is deleted. */
+  private scopeOf(device: RemoteDevice): AppScope | null {
+    const companion = device.app && this.options.companions?.list().find((c) => c.id === device.app!.companionId);
+    return companion ? appScope(companion) : null;
+  }
+
+  /** A companion was deleted: its apps end with it. */
+  companionRemoved(companionId: string): void {
+    for (const device of this.devices.list()) if (device.app?.companionId === companionId) this.revoke(device.id);
   }
 
   /** For phones already paired: the engine's address now (a quick tunnel gets a new one each time it starts). */
@@ -988,6 +1044,7 @@ export class RemoteHub {
       this.sentFrom.set(to, labels);
     }
     for (const target of this.open.values()) if (target.sessionId === from) target.sessionId = to;
+    this.canvasPages.move(from, to);
     const listed = new Set(this.list().sessions.map((s) => s.id));
     // Its terminals stay with computers under the new id only when the session was in their list: never a hidden one's.
     const shared = listed.has(from) || [...this.moved.values()].some((entry) => entry.to === from && entry.shared);
@@ -1145,7 +1202,7 @@ export class RemoteHub {
   permissionAsked(request: PermissionRequest): void {
     const session = this.list().sessions.find((s) => s.id === request.sessionId);
     if (!session) return;
-    this.push({ kind: 'needs-you', sessionId: session.id, title: session.title, project: session.projectName, ...profileOf(session), line: needsYouLine(request, agentName(session.provider)), ...promptAnswers(request) });
+    this.push({ kind: 'needs-you', sessionId: session.id, title: session.title, project: session.projectName, ...profileOf(session), line: needsYouLine(request, agentName(session.provider)), ...promptAnswers(request) }, (name) => needsYouLine(request, name));
   }
 
   /** A session's process changed state: a turn that ended sends its push once the catch-up is in (or soon without). */
@@ -1368,19 +1425,20 @@ export class RemoteHub {
     if (!session) return;
     // A turn that ends in a step of a run that goes on is the run's news: it says when it needs you, stops or is done.
     if (this.options.pipelines?.runs().some(({ run, steps }) => run.status !== 'done' && run.status !== 'stopped' && steps.some((s) => s.sessionId === sessionId))) return;
-    this.push({ kind: 'finished', sessionId, title: session.title, project: session.projectName, ...profileOf(session), line: finishedLine(this.options.catchUp(sessionId), agentName(session.provider)) });
+    this.push({ kind: 'finished', sessionId, title: session.title, project: session.projectName, ...profileOf(session), line: finishedLine(this.options.catchUp(sessionId), agentName(session.provider)) }, async () => replyLine(await this.options.lastReply?.(sessionId).catch(() => null)));
   }
 
   /**
    * Sends a push to every device that wants this kind and doesn't have the app on screen, and holds back the moments a
    * device wants only while you're away when someone uses this computer. Do not disturb holds them all. A subscription the push service says is gone
-   * is forgotten.
+   * is forgotten. `inApp`: what a companion's app says of it, by the app's name; without it, the payload's own line.
    */
-  private push(payload: PushPayload): void {
+  private push(payload: PushPayload, inApp?: (name: string) => string | Promise<string>): void {
     if (!this.settings.enabled || this.options.holding?.()) return;
     const entries = this.pushEntries();
     if (!entries.length) return;
-    const known = new Set(this.devices.list().map((d) => d.id));
+    const devices = new Map(this.devices.list().map((d) => [d.id, d]));
+    const known = new Set(devices.keys());
     // A companion's chat (its notify_me, its questions) goes only to the devices that didn't turn that companion off.
     const companion = this.options.companions?.list().find((c) => c.sessionId === payload.sessionId)?.id ?? null;
     const targets = withoutMuted(pushTargets(entries, payload.kind, new Set(this.visible.values()), known, this.present), companion);
@@ -1388,9 +1446,15 @@ export class RemoteHub {
     // At most 32 characters: a newer push about the same session replaces one the phone hasn't had yet.
     const topic = createHash('sha256').update(`${payload.kind}:${payload.sessionId}`).digest('base64url').slice(0, 32);
     for (const target of targets) {
+      const device = devices.get(target.deviceId)!;
+      // A companion's app hears only of its chat, and of what a session its companion started asks: under the app's name.
+      const scope = device.app ? this.scopeOf(device) : null;
+      if (device.app && !(scope?.sessionId && (payload.sessionId === scope.sessionId || (payload.kind === 'needs-you' && scope.jobs.has(payload.sessionId))))) continue;
       // The device id tells a phone paired with more than one computer which one it came from.
-      const body: PushPayload = { ...payload, deviceId: target.deviceId, ...(target.label ? { computer: target.label } : {}) };
-      void sendPush(target.subscription, body, { keys: target.vapid ?? this.vapid(), subject: new URL(this.appUrl).origin, urgent: payload.kind === 'needs-you', topic, ...(this.options.pushFetch ? { fetch: this.options.pushFetch } : {}) }).then(
+      const body: Promise<PushPayload> = device.app
+        ? Promise.resolve(inApp ? inApp(device.app.name) : payload.line).then((line) => ({ kind: payload.kind, sessionId: scope!.sessionId!, title: device.app!.name, project: '', line, deviceId: target.deviceId }))
+        : Promise.resolve({ ...payload, deviceId: target.deviceId, ...(target.label ? { computer: target.label } : {}) });
+      void body.then((sent) => sendPush(target.subscription, sent, { keys: target.vapid ?? this.vapid(), subject: new URL(this.appUrl).origin, urgent: payload.kind === 'needs-you', topic, ...(this.options.pushFetch ? { fetch: this.options.pushFetch } : {}) })).then(
         (result) => {
           if (result === 'gone') this.setPush(target.deviceId, null);
           if (result === 'failed') this.log('warn', `Remote: a push service refused a notification`);
@@ -1718,6 +1782,88 @@ export class RemoteHub {
     return there ? (companions.remoteStarted?.(sessionId)?.computerName ?? 'another computer') : null;
   }
 
+  /**
+   * The canvases a device may see and open for a session, and nothing else decides that: a list, an open and each
+   * request of an open page go through here. A companion's app gets its companion's (`appCanvases`).
+   */
+  private async canvasesFor(device: RemoteDevice, sessionId: string): Promise<SharedCanvas[]> {
+    this.checkSession(sessionId);
+    const all = this.options.canvases?.list(sessionId) ?? [];
+    if (!device.app) return all;
+    const scope = this.scopeOf(device);
+    if (!scope || scope.sessionId !== sessionId) throw notInApp();
+    return appCanvases(all, scope, all.length ? await this.options.readTranscript(sessionId) : []);
+  }
+
+  /** Follows a session's canvases for this connection, and says what they are now. */
+  private async listCanvases(device: RemoteDevice, sessionId: string, phone: HandlerContext<RemoteContract>): Promise<RemoteCanvas[]> {
+    const canvases = (await this.canvasesFor(device, sessionId)).map((c) => remoteCanvas(c, !!device.app));
+    let follows = this.canvasLists.get(phone);
+    if (!follows) {
+      this.canvasLists.set(phone, (follows = { device, sent: new Map() }));
+      phone.onDispose(() => this.canvasLists.delete(phone));
+    }
+    // The session in front, and the ones beside it on a computer.
+    if (follows.sent.size >= 20 && !follows.sent.has(sessionId)) follows.sent.delete(follows.sent.keys().next().value!);
+    follows.sent.set(sessionId, JSON.stringify(canvases));
+    return canvases;
+  }
+
+  /** A canvas here started, stopped, failed or changed, or a session reaches others: whoever listed them hears it. */
+  canvasesChanged(): void {
+    if (this.canvasesSoon || !this.canvasLists.size) return;
+    this.canvasesSoon = setTimeout(() => {
+      this.canvasesSoon = null;
+      for (const [phone, { device, sent }] of this.canvasLists)
+        for (const [sessionId, last] of sent)
+          void this.canvasesFor(device, sessionId).then(
+            (found) => {
+              const canvases = found.map((c) => remoteCanvas(c, !!device.app));
+              const now = JSON.stringify(canvases);
+              if (now === last || sent.get(sessionId) !== last) return;
+              sent.set(sessionId, now);
+              phone.emit('canvases.changed', { sessionId, canvases });
+            },
+            // The session left the list, or isn't this app's any more.
+            () => sent.delete(sessionId),
+          );
+    }, 150);
+    this.canvasesSoon.unref?.();
+  }
+
+  private async openCanvas(device: RemoteDevice, sessionId: string, key: string, phone: HandlerContext<RemoteContract>): Promise<ResultOf<RemoteContract, 'canvases.open'>> {
+    const find = async (session: string) => {
+      const canvas = (await this.canvasesFor(device, session)).find((c) => canvasKey(c) === key);
+      if (!canvas) throw new RpcError('NOT_FOUND', 'That canvas isn’t there any more');
+      return canvas;
+    };
+    const canvas = await find(sessionId);
+    const where = this.server.computerName();
+    if (canvas.folder === null) throw new RpcError('NEEDS_PROJECT', `Pick a project for this canvas in Seshboard on ${where} first`);
+    // Trust is about the code, which this device can't show: only someone at this computer says yes.
+    if (!canvas.trusted) throw new RpcError('UNTRUSTED', `Nobody trusted this canvas yet. Open it in Seshboard on ${where} and trust it there`);
+    if (canvas.held) throw new RpcError('HELD', `This canvas was stopped on ${where}. Start it again there`);
+    const page = await this.options.canvases!.open(canvas.cwd, canvas.id);
+    const viewer = {};
+    this.options.canvases!.view(canvas.cwd, canvas.id, viewer, true);
+    if (!this.canvasOwners.has(phone)) {
+      this.canvasOwners.add(phone);
+      phone.onDispose(() => this.canvasPages.closeOwner(phone));
+    }
+    const handle = this.canvasPages.open(phone, device.id, sessionId, {
+      current: async (session) => {
+        const now = await find(session);
+        if (now.url === null) throw new RpcError('CANVAS_STOPPED', now.state === 'starting' ? 'This canvas is starting again' : `This canvas stopped on ${where}`);
+        return now.url;
+      },
+      closed: () => this.options.canvases!.view(canvas.cwd, canvas.id, viewer, false),
+    });
+    this.log('info', `Remote: ${device.name} opened the canvas "${canvas.name}" of session ${sessionId}`);
+    const url = new URL(page.url);
+    const shown = await find(sessionId).catch(() => canvas);
+    return { handle, canvas: remoteCanvas(shown, !!device.app), origin: url.origin, path: `${url.pathname}${url.search}${url.hash}`, title: page.title };
+  }
+
   /** A phone may only touch the sessions it can see in its list. */
   private checkSession(sessionId: string): void {
     if (!this.list().sessions.some((s) => s.id === sessionId)) throw new RpcError('NOT_FOUND', 'No such session');
@@ -1830,6 +1976,7 @@ export class RemoteHub {
       logOnce(info.id, `opened the terminal "${info.title}" of session ${info.sessionId}`);
       return { stream: terminalStream(terminals, info.id), sessionId: info.sessionId!, terminalId: info.id };
     }
+    if (asked.data.kind === 'canvas') return this.canvasPages.stream(device.id, asked.data.handle);
     if (asked.data.kind === 'page') {
       const { sessionId } = asked.data;
       this.checkAgentPage(device, sessionId);
@@ -2043,6 +2190,12 @@ export class RemoteHub {
           for (const block of message.blocks) if (block.type === 'tool_use' && block.id === toolUseId && block.name === VISUAL_TOOL) return { input: block.input, truncated: block.truncated };
         throw new RpcError('NOT_FOUND', 'That visual is no longer in the conversation');
       },
+      'canvases.list': async ({ sessionId }, phone) => ({ canvases: await this.listCanvases(device, sessionId, phone) }),
+      'canvases.open': ({ sessionId, canvas }, phone) => this.openCanvas(device, sessionId, canvas, phone),
+      'canvases.request': (asked, phone) => this.canvasPages.request(phone, asked),
+      'canvases.read': ({ handle, request }, phone) => this.canvasPages.read(phone, handle, request),
+      'canvases.cancel': ({ handle, request }, phone) => (this.canvasPages.cancel(phone, handle, request), {}),
+      'canvases.close': ({ handle }, phone) => (this.canvasPages.close(phone, handle), {}),
       'session.send': async ({ sessionId, text, mode, images, files }) => {
         checkAttachments(images, files);
         // A session in Done takes a message too, as on the computer: the send wakes it, so one that fails leaves it in

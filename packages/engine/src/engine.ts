@@ -4,7 +4,7 @@ import { restorablePaths, restoreFile } from './highlights/restore.ts';
 import { randomUUID } from 'node:crypto';
 import { appendFileSync, existsSync, readdirSync, readFileSync, rmSync, statSync, unwatchFile, watchFile, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, dirname, join, relative, resolve } from 'node:path';
+import { basename, dirname, join, normalize, parse as parsePath, relative, resolve } from 'node:path';
 import {
   SKIM_MARKS_PROMPT,
   DEFAULT_HIGHLIGHT_SETTINGS,
@@ -149,6 +149,7 @@ import {
   RELAY_STARTED_ONLY,
   isProfileRef,
   missingProfileLine,
+  trimTrailingSeparators,
 } from '@seshboard/protocol';
 import { ClaudeAppLinks, claudeAppDirs } from './claude/claudeAppLinks.ts';
 import { LiveRegistry } from './claude/liveRegistry.ts';
@@ -276,7 +277,8 @@ import { BrowserBookmarks } from './browser/bookmarks.ts';
 import { BrowserProfileError, BrowserProfiles } from './browser/profiles.ts';
 import { PinnedTabs } from './browser/pinnedTabs.ts';
 import { ContinuedSessions, moveSessionRows } from './sessions/sessionIdMove.ts';
-import { readFolderAccess } from './access/sessionAccess.ts';
+import { AddedFolders, type FolderScope } from './access/addedFolders.ts';
+import { parseLiveAccess, readFolderAccess } from './access/sessionAccess.ts';
 import { BrowserBridge } from './browser/browserBridge.ts';
 import { RoutedHostManager } from './providers/routedHosts.ts';
 import { ProviderSources } from './providers/providerSources.ts';
@@ -988,6 +990,7 @@ export function createEngine(options: EngineOptions): Engine {
   const markStartedIn = cache.db.prepare('UPDATE owned_sessions SET cwd = ? WHERE id = ?');
   /** Where sessions moved to: their own folder was removed, or their agent moved them (switch_folder). */
   const sessionFolders = new SessionFolders(cache.db);
+  const addedFolders = new AddedFolders(cache.db);
   /** What `providers.detect` found, kept (asking starts each provider's CLI for a moment) until Check again, or the login shell answers late. */
   let detected: Promise<ProviderDetection[]> | null = null;
   const detectProviders = async (refresh: boolean): Promise<ProviderDetection[]> => {
@@ -1879,6 +1882,50 @@ export function createEngine(options: EngineOptions): Engine {
     const cwd = summary?.cwd ?? liveList().find((l) => l.sessionId === sessionId)?.cwd ?? null;
     return cwd ? addedProjectOfCwd(cwd) : null;
   };
+  /**
+   * The added project whose folders a session in `cwd` gets (the Access panel). By its folder alone, as a new session is
+   * in no list yet, and it must get the same ones then as later. A worktree can be outside its repository.
+   */
+  const folderProjectOf = (cwd: string): string | null => {
+    const above = addedProjectOfCwd(cwd);
+    if (above) return above;
+    const { root } = resolver.resolve(cwd);
+    return projects.addedEntries().some((p) => p.root === root) ? root : null;
+  };
+  /** What you added in the Access panel for a session and for its project. */
+  const addedFoldersOf = (sessionId: string, cwd: string) => {
+    const root = folderProjectOf(cwd);
+    return { session: addedFolders.list('session', sessionId), project: root ? addedFolders.list('project', root) : [] };
+  };
+  /** Whose list a change in the Access panel is for. Only Claude Code's sessions have one. */
+  const folderOwner = (sessionId: string, cwd: string, scope: FolderScope): string => {
+    if (!isClaudeProfile(sessionProfile(sessionId))) throw new RpcError('UNSUPPORTED', 'Folders can only be added to Claude Code sessions');
+    if (companions.ofSession(sessionId)) throw new RpcError('UNSUPPORTED', 'A companion has its own reach, in Settings › Companions');
+    const owner = scope === 'session' ? sessionId : folderProjectOf(cwd);
+    if (!owner) throw new RpcError('INVALID', 'This session is not in a project');
+    return owner;
+  };
+  /** Gives the running sessions a change of the added folders. One the session itself doesn't take is undone. */
+  const applyFolders = async (sessionId: string, scope: FolderScope, undo: () => void): Promise<void> => {
+    try {
+      await hosts.refreshFolders(sessionId);
+    } catch (error) {
+      undo();
+      await hosts.refreshFolders(sessionId).catch(() => {});
+      throw new RpcError('FAILED', (error as Error).message);
+    } finally {
+      broadcast('session.accessChanged', { sessionId: scope === 'session' ? sessionId : null });
+    }
+  };
+  // Which project a session is in changes with the list of projects, whoever changes it.
+  projects.onAdded = (root, added) => {
+    if (!added) addedFolders.forget('project', root);
+    // Once a settings import is done or rolled back, which are both synchronous.
+    queueMicrotask(() => {
+      void hosts.refreshFolders(null);
+      broadcast('session.accessChanged', { sessionId: null });
+    });
+  };
   /** The sites a session's added project allows the browser tools, and their scripts (none outside an added project). */
   const browserSitesOf = (sessionId: string) => {
     const root = addedProjectOf(sessionId);
@@ -2200,7 +2247,11 @@ export function createEngine(options: EngineOptions): Engine {
           const [session, id] = key.split('\n') as [string, string];
           return session === sessionId ? [{ id, project }] : [];
         }),
-      useProject: (sessionId, id, project) => void (project ? canvasSessionProjects.set(`${sessionId}\n${id}`, project) : canvasSessionProjects.delete(`${sessionId}\n${id}`)),
+      useProject: (sessionId, id, project) => {
+        if (project) canvasSessionProjects.set(`${sessionId}\n${id}`, project);
+        else canvasSessionProjects.delete(`${sessionId}\n${id}`);
+        remote?.canvasesChanged();
+      },
       action: (cwd, id, name, input) => canvases.action(cwd, id, name, input),
       start: async (cwd, id) => {
         if (canvases.list(cwd).canvases.find((c) => c.id === id)?.held) throw new Error('The user stopped this canvas. They start it again in its panel.');
@@ -2711,6 +2762,10 @@ export function createEngine(options: EngineOptions): Engine {
   const smokeOrchestratorToken = async (sessionId: string) => (await orchestratorBridge.serverFor({ command: '', args: [], env: {} }, () => sessionId)).env[ORCHESTRATOR_TOKEN_ENV] ?? '';
   const hosts = new RoutedHostManager({
     onAccess: (sessionId) => broadcast('session.accessChanged', { sessionId }),
+    foldersFor: (sessionId, cwd) => {
+      const { session, project } = addedFoldersOf(sessionId, cwd);
+      return [...new Set([...project, ...session])];
+    },
     // The project's, else its profile's, else the global one: for every Claude Code process Seshboard starts.
     fallbackModel: (cwd, profileId) => fallbackModelFor(projects.defaultsOf(resolver.resolve(cwd).root), profiles.defaultsOf(profileId), globalFallbackModel),
     limits,
@@ -3212,6 +3267,11 @@ export function createEngine(options: EngineOptions): Engine {
   };
   /** Sync's project links on this computer, once sync is set up below: how a canvas's `seshboard-project:<id>` finds its folder. */
   let linkedFolderOf: ((projectId: string) => string | null) | null = null;
+  /** To the windows, and to the devices that listed a session's canvases. */
+  const canvasesChanged = (folder: string): void => {
+    broadcast('canvases.changed', { folder });
+    remote?.canvasesChanged();
+  };
   const canvases = new CanvasHost({
     runner: () => canvasRunner,
     projectRoot: (folder) => resolver.resolve(folder).root,
@@ -3232,7 +3292,7 @@ export function createEngine(options: EngineOptions): Engine {
     dataRoot: join(options.dataDir, 'canvases'),
     isTrusted: (root, hash) => actions.isTrustedHash(root, hash),
     trust: (root, hash) => actions.trustHash(root, hash),
-    changed: (folder) => broadcast('canvases.changed', { folder }),
+    changed: (folder) => canvasesChanged(folder),
     compose: (folder, id, message) => broadcast('canvases.compose', { folder, id, ...message }),
     openUrl: (folder, id, url) => broadcast('canvases.openUrl', { folder, id, url }),
     // What a canvas reads and asks for (`host.sessions`, `host.usage`, …): what Seshboard's own views show.
@@ -4744,7 +4804,7 @@ export function createEngine(options: EngineOptions): Engine {
       if (picked) return picked;
       return canvases.ensureMyFolder();
     },
-    canvasesChanged: (folder) => broadcast('canvases.changed', { folder }),
+    canvasesChanged: (folder) => canvasesChanged(folder),
     appVersion: options.sync?.appVersion ?? options.remote?.appVersion ?? options.companion?.appVersion ?? pkg.version,
     ...(options.sync?.secrets ? { secrets: options.sync.secrets } : {}),
     gh: defaultGh(),
@@ -5064,6 +5124,30 @@ export function createEngine(options: EngineOptions): Engine {
             : await callRpc!('schedules.setSwitch', { on, ...(on ? {} : { offUntil }) })),
       },
       orchestrators: () => orchestrator.infos(),
+      // Another device's window on the canvases here: only what the session or companion reaches, and never one that isn't trusted.
+      canvases: {
+        list: (sessionId) => {
+          const reached = companions.sharedCanvases(sessionId);
+          if (reached) {
+            const lists = new Map<string, ReturnType<typeof canvases.list>['canvases']>();
+            return reached.flatMap(({ id, cwd, project, own }) => {
+              if (!lists.has(cwd)) lists.set(cwd, canvases.list(cwd).canvases);
+              const canvas = lists.get(cwd)!.find((c) => c.id === id);
+              return canvas ? [{ ...canvas, cwd, project, own }] : [];
+            });
+          }
+          const cwd = sessionCwd(sessionId);
+          if (!cwd) return [];
+          return canvases.list(cwd).canvases.map((c) => {
+            // One of yours that this session has on a project you picked for it.
+            const picked = canvasSessionProjects.get(`${sessionId}\n${c.id}`);
+            const there = picked ? canvases.list(picked).canvases.find((x) => x.id === c.id) : undefined;
+            return there ? { ...there, cwd: picked!, project: null, own: false } : { ...c, cwd, project: null, own: false };
+          });
+        },
+        open: (cwd, id) => canvasCall(() => canvases.open(cwd, id)),
+        view: (cwd, id, viewer, viewing) => canvases.view(cwd, id, viewer, viewing),
+      },
       companions: {
         list: () => companions.infos(),
         remoteStarted: (key) => {
@@ -5744,6 +5828,7 @@ export function createEngine(options: EngineOptions): Engine {
     owned.delete(sessionId);
     startedFolders.delete(sessionId);
     sessionFolders.forget(sessionId);
+    addedFolders.forget('session', sessionId);
     unmarkOwned.run(sessionId);
     continued.delete(sessionId);
     unmarkContinued.run(sessionId);
@@ -6204,7 +6289,7 @@ export function createEngine(options: EngineOptions): Engine {
       const browserSites = namedSites ?? saved.browserSites;
       const browserScriptSites = namedScriptSites ?? saved.browserScriptSites;
       projects.setDefaults(root, { ...rest, ...(browserSites ? { browserSites } : {}), ...(browserScriptSites ? { browserScriptSites } : {}), ...(keepWorktrees ? { keepWorktrees } : {}), ...(instructions ? { orchestratorInstructions: instructions } : {}), ...(planInstructions ? { planModeInstructions: planInstructions } : {}), ...(toolSet === 'sessions' ? { sessionTools: 'sessions' as const } : {}), ...(canvasesOff.length ? { canvasesOff } : {}) });
-      if (namedOff !== undefined) broadcast('canvases.changed', { folder: root });
+      if (namedOff !== undefined) canvasesChanged(root);
       // Its default branch is the base branch git status compares with.
       gitStatus.settingsChanged();
       broadcast('session.accessChanged', { sessionId: null });
@@ -6579,15 +6664,22 @@ export function createEngine(options: EngineOptions): Engine {
     }),
     'session.capabilities': ({ sessionId, cwd, refresh, reload, profileId }) =>
       hosts.capabilities(sessionId, cwd, refresh, profileId ?? (sessionId ? sessionProfile(sessionId) : folderProfile(cwd)), reload),
-    'session.access': ({ sessionId, cwd }) => {
+    'session.access': async ({ sessionId, cwd }) => {
       const profileId = sessionProfile(sessionId);
       const own = browserBridge.allowedFor(sessionId);
       const project = browserSitesOf(sessionId);
       const site = (kind: 'site' | 'scripts', from: 'session' | 'project') => (value: string) => ({ site: value, kind, from });
       // Only Claude Code keeps its folders and its sandbox where Seshboard can read them.
-      const files = isClaudeProfile(profileId) ? readFolderAccess({ configDir: profiles.runtime(profileId).configDir, cwd, granted: hosts.grantedTo(sessionId) }) : null;
+      const claudes = isClaudeProfile(profileId);
+      const live = claudes ? parseLiveAccess(await hosts.permissionRules(sessionId)) : null;
+      // One that runs in a terminal never got them. One Seshboard started and left behind did.
+      const elsewhere = !hosts.list().hosts.some((h) => h.sessionId === sessionId && h.state !== 'closed' && h.state !== 'error') && liveList().some((l) => l.sessionId === sessionId && !l.leftover);
+      const files = claudes ? readFolderAccess({ configDir: profiles.runtime(profileId).configDir, cwd, granted: hosts.grantedTo(sessionId), added: elsewhere ? undefined : addedFoldersOf(sessionId, cwd), live }) : null;
       return {
         folders: files?.folders ?? null,
+        rules: files?.rules ?? null,
+        live: live !== null,
+        inProject: folderProjectOf(cwd) !== null,
         sites: [...project.sites.map(site('site', 'project')), ...project.scriptSites.map(site('scripts', 'project')), ...own.sites.map(site('site', 'session')), ...own.scriptSites.map(site('scripts', 'session'))],
         browser: browserBase !== null,
         sandbox: files?.sandbox ?? null,
@@ -6596,6 +6688,30 @@ export function createEngine(options: EngineOptions): Engine {
     'session.access.removeSite': ({ sessionId, site: { site, kind, from } }) => {
       if (from === 'session') browserBridge.forget(sessionId, kind, site);
       else dropBrowserSite(sessionId, kind, site);
+      return {};
+    },
+    'session.access.addFolder': async ({ sessionId: asked, cwd, path, scope }) => {
+      // A /clear while you picked the folder.
+      const sessionId = continuedAs.resolve(asked);
+      const owner = folderOwner(sessionId, cwd, scope);
+      const folder = trimTrailingSeparators(normalize(path));
+      if (!statSafe(folder)?.isDirectory()) throw new RpcError('NOT_FOUND', 'That folder does not exist');
+      if (parsePath(folder).root === folder) throw new RpcError('INVALID', 'Pick a folder, not the whole disk');
+      if (isSameOrInside(folder, cwd)) throw new RpcError('INVALID', 'The session already works in this folder');
+      if (scope === 'session' && addedFoldersOf(sessionId, cwd).project.includes(folder)) return {};
+      const isNew = addedFolders.add(scope, owner, folder);
+      // Its project has it now, so the session's own row would only be left behind when the project's goes.
+      const own = scope === 'project' && addedFolders.remove('session', sessionId, folder);
+      await applyFolders(sessionId, scope, () => {
+        if (isNew) addedFolders.remove(scope, owner, folder);
+        if (own) addedFolders.add('session', sessionId, folder);
+      });
+      return {};
+    },
+    'session.access.removeFolder': async ({ sessionId: asked, cwd, path, scope }) => {
+      const sessionId = continuedAs.resolve(asked);
+      const owner = folderOwner(sessionId, cwd, scope);
+      if (addedFolders.remove(scope, owner, path)) await applyFolders(sessionId, scope, () => addedFolders.add(scope, owner, path));
       return {};
     },
     'skills.reload': async () => {
@@ -6857,6 +6973,7 @@ export function createEngine(options: EngineOptions): Engine {
     'canvases.useProject': ({ sessionId, id, project }) => {
       if (project) canvasSessionProjects.set(`${sessionId}\n${id}`, project);
       else canvasSessionProjects.delete(`${sessionId}\n${id}`);
+      remote?.canvasesChanged();
       return {};
     },
     'canvases.action': async ({ sessionId, canvas, project, action, input }) => {
@@ -7185,6 +7302,7 @@ export function createEngine(options: EngineOptions): Engine {
     },
     'companions.remove': ({ id }) => {
       companions.remove(id);
+      remote?.companionRemoved(id);
       return {};
     },
     'companions.start': async ({ id }) => {
@@ -8174,6 +8292,7 @@ export function createEngine(options: EngineOptions): Engine {
     'remote.status': () => requireRemote().status(),
     'remote.configure': (change) => requireRemote().configure(change),
     'remote.pair.start': () => requireRemote().startPairing(),
+    'remote.app.start': ({ companionId, name }) => requireRemote().startAppPairing(companionId, name),
     'remote.connectLink': () => requireRemote().connectLink(),
     'remote.pair.cancel': () => {
       remote?.cancelPairing();
@@ -8261,6 +8380,8 @@ export function createEngine(options: EngineOptions): Engine {
     'computers.call': async ({ computerId, method, params }) => (await requireComputers().call(computerId, method, params)) as JsonValue,
     'computers.servers': async ({ computerId, sessionId }) => ({ servers: await requireComputers().servers(computerId, sessionId) }),
     'computers.forward': async ({ computerId, sessionId }) => ({ servers: await requireComputers().forward(computerId, sessionId) }),
+    'computers.openCanvas': ({ computerId, sessionId, canvas }, context) => requireComputers().openCanvas(computerId, sessionId, canvas, context),
+    'computers.closeCanvas': ({ id }) => (computers?.closeCanvas(id), {}),
     'computers.watchPage': ({ computerId, sessionId }, context) => {
       requireComputers().pages.watch(remoteSessionKey(computerId, sessionId), context);
       return {};
@@ -8548,7 +8669,7 @@ export function createEngine(options: EngineOptions): Engine {
     },
     setCanvasPrefs: (prefs) => {
       canvasPrefs = prefs;
-      broadcast('canvases.changed', { folder: '' });
+      canvasesChanged('');
       void canvases.prefsChanged();
     },
     smokeCompanionEvent: async ({ companionId, event }) => {

@@ -48,7 +48,7 @@ interface Part {
 }
 
 /** The tool's own name and its MCP server, if any (`mcp__claude_ai_Strava__list_activities`). */
-function splitTool(name: string): { server: string | null; tool: string } {
+export function splitTool(name: string): { server: string | null; tool: string } {
   if (!name.startsWith('mcp__')) return { server: null, tool: name };
   const rest = name.slice(5);
   const at = rest.indexOf('__');
