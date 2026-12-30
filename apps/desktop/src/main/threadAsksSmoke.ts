@@ -118,6 +118,14 @@ export async function runThreadAsksStep(win: BrowserWindow, deps: CompanionsSmok
     await js(win, `${send}?.click()`);
     if (!(await waitInPage(win, gone, 5_000))) return `an answer in Messages did not settle the question in both places (${await text(inChat)})`;
 
+    // From the keyboard, with both cards open: Answer here has the focus on the one in Messages, and the keys answer it once.
+    ask();
+    if (!(await waitInPage(win, `!!${inThread} && !!${compact}`, 5_000))) return 'a second permission does not show in both places';
+    await js(win, `${compact}.querySelector('[data-ask-here]').click()`);
+    if (!(await waitInPage(win, `!!${inChat}?.contains(document.activeElement)`, 3_000))) return 'Answer here did not put the focus on the card in Messages';
+    await js(win, `document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ${process.platform === 'darwin' ? 'metaKey' : 'ctrlKey'}: true, bubbles: true, cancelable: true }))`);
+    if (!(await waitInPage(win, gone, 5_000))) return 'the Allow keys on the card in Messages did not settle both cards';
+
     // With the thread closed, the whole card is in Messages, says which thread it is about and opens it.
     await js(win, `${pane}.querySelector('[data-companion-thread-close]').click()`);
     if (!(await waitInPage(win, `!${pane}`, 3_000))) return '✕ did not close the thread';
