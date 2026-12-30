@@ -1,6 +1,8 @@
 # Builds the website (website/, Astro + Starlight) and publishes it to GitHub Pages at
 # https://seshboard.app/, with the remote app (apps/remote) at /remote/. Pull requests that touch the site, the UI (the shortcuts page is
 # built from its registry) or the changelog only build it, so a broken link or a missing screenshot fails there.
+# A pull request opened by a maintainer (the logins in the build job's `if`) skips the build, to save runners: run
+# `npm run website:build` locally instead, as before every release. The next build is the push to main, which deploys.
 # It doesn't run when a release is published: that run is on the tag, which the github-pages environment doesn't allow
 # to deploy (only main), and the Release commit's push to main has already deployed the new changelog.
 name: Website
@@ -36,6 +38,8 @@ concurrency:
 
 jobs:
   build:
+    # The author of the pull request, not github.actor (who pushed last or pressed re-run). Keep in step with check.yml.
+    if: ${{ github.event_name != 'pull_request' || !contains(fromJSON('["estruyf", "DmitriyVdE"]'), github.event.pull_request.user.login) }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7

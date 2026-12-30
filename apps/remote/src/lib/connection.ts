@@ -128,15 +128,16 @@ export class RefusedError extends Error {
 /**
  * Pairs this phone: a fresh device key, the pairing handshake with the secret from the QR code, then `pair.request`
  * with the phone's name, which waits for Allow on the computer. `onCode` gets the 6 digits to compare meanwhile.
+ * A companion's app that pairs again keeps its key (`deviceSecret`), so the computer replaces it instead of listing two.
  */
-export async function pairPhone(link: Extract<RemoteLink, { kind: 'pair' }>, name: string, onCode: (code: string) => void): Promise<Paired> {
-  const device = generateKeyPair();
+export async function pairPhone(link: Extract<RemoteLink, { kind: 'pair' | 'app' }>, name: string, onCode: (code: string) => void, deviceSecret?: Uint8Array): Promise<Paired> {
+  const device = deviceSecret ? keyPairFromSecret(deviceSecret) : generateKeyPair();
   const socket = await handshake(link.address, 'pair', device, link.enginePublicKey, pskFromSecret(link.secret));
   onCode(pairingCode(socket.session.handshakeHash));
   const client = createRpcClient<RemotePairContract>(lineTransport(encryptedStream(socket.frames, socket.session)), { timeoutMs: 75_000 });
   try {
     const { deviceId } = await client.call('pair.request', { name });
-    return { deviceSecret: device.secretKey, enginePublicKey: link.enginePublicKey, address: link.address, deviceId, name, pairedAt: Date.now() };
+    return { deviceSecret: device.secretKey, enginePublicKey: link.enginePublicKey, address: link.address, deviceId, name, pairedAt: Date.now(), ...(link.kind === 'app' ? { app: link.app } : {}) };
   } finally {
     client.dispose();
     socket.ws.close();

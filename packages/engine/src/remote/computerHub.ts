@@ -5,6 +5,8 @@ import {
   REMOTE_FEATURE_SEND_REOPENS,
   REMOTE_FEATURE_SERVERS,
   REMOTE_FEATURE_TERMINALS,
+  REMOTE_FEATURE_CANVASES,
+  type Contract,
   REMOTE_FEATURE_SET_MINE,
   REMOTE_FEATURE_AGENTS_PEER,
   REMOTE_FEATURE_PROJECT_ICONS,
@@ -46,6 +48,7 @@ import { ComputerPages } from './computerPages.ts';
 import { ComputerTerminals, terminalHere, terminalsHere } from './computerTerminals.ts';
 import { peerLine } from './peerLine.ts';
 import { PortForwards } from './portForwards.ts';
+import { RemoteCanvasViews } from './remoteCanvasViews.ts';
 import { COMPUTER_ICONS_MAX, ComputerStore, shownName, type PairedComputer } from './computerStore.ts';
 import { readIcons } from './remoteIcons.ts';
 import { computerName } from './computerName.ts';
@@ -116,6 +119,14 @@ export class ComputerHub {
     nameOf: (id) => this.nameOf(id),
     ownPort: () => this.options.remotePort?.() ?? null,
   });
+  /** Canvases there that windows here have open, each on a port of its own here. */
+  private readonly canvases = new RemoteCanvasViews({
+    ask: (id, method, params) => this.ask(id, method, params, REMOTE_FEATURE_CANVASES, 'open its canvases here'),
+    stream: async (id, handle) => this.linkOf(id).openStream({ kind: 'canvas', handle } satisfies RemoteStreamRequest),
+    ownPort: () => this.options.remotePort?.() ?? null,
+    log: (message) => this.log('info', `Other computers: ${message}`),
+    nameOf: (id) => this.nameOf(id),
+  });
   /** The windows' views of terminals there (#551). */
   readonly terminals = new ComputerTerminals({
     open: async (id, request) => {
@@ -150,6 +161,7 @@ export class ComputerHub {
     this.stopped = true;
     this.pairingAbort?.abort();
     this.forwards.stop();
+    this.canvases.stop();
     this.terminals.stop();
     this.pages.stop();
     for (const { link } of this.links.values()) link.stop();
@@ -176,6 +188,7 @@ export class ComputerHub {
     const hash = text.indexOf('#');
     const link = parseRemoteLink(hash >= 0 ? text.slice(hash + 1) : text);
     if (!link) throw new RpcError('INVALID_LINK', 'That isn’t a link from Seshboard. On the other computer, click Pair a phone in Settings › Remote, then Copy link.');
+    if (link.kind === 'app') throw new RpcError('INVALID_LINK', 'That link opens a companion as an app on a phone. On the other computer, click Pair a phone in Settings › Remote, then Copy link.');
     if (link.kind === 'connect') {
       const known = this.store.find(link.enginePublicKey);
       if (!known) throw new RpcError('NOT_PAIRED', 'This computer isn’t paired yet. Copy the link from Pair a phone on it instead.');
@@ -330,6 +343,15 @@ export class ComputerHub {
     const servers = checkServers(await this.askUnread(id, 'servers.list', { sessionId }, REMOTE_FEATURE_SERVERS, 'open its dev servers here'));
     if (!servers) throw new RpcError('UNREADABLE', unreadableLine(this.nameOf(id), null));
     return servers;
+  }
+
+  /** A canvas of a session there, for a person's window only: it runs there, and its page comes through a port here. */
+  openCanvas(id: string, sessionId: string, canvas: string, window: { onDispose(cleanup: () => void): void }): Promise<ResultOf<Contract, 'computers.openCanvas'>> {
+    return this.canvases.open(id, sessionId, canvas, window);
+  }
+
+  closeCanvas(viewId: string): void {
+    this.canvases.close(viewId);
   }
 
   /** The terminals of its sessions, with the ids this computer's windows use. For a person's window only, as everything below. */
@@ -508,6 +530,8 @@ export class ComputerHub {
             // Revoked there: its servers can't be reached any more.
             this.forwards.end(computer.id);
           }
+          // What it had open for this connection went with it: a window that still shows one opens it again.
+          if (state.kind !== 'connected') this.canvases.end(computer.id);
           this.changed();
         },
         onEvent: (name, payload) => {

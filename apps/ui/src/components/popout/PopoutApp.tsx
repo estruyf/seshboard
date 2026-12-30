@@ -116,7 +116,7 @@ export function PopoutApp({ sessionId: opened }: { sessionId: string }) {
 
   return (
     <div className="flex h-full">
-      <main className="relative flex min-w-0 flex-1 flex-col overflow-hidden">{shown && <TranscriptView sessionId={sessionId} leading={false} />}</main>
+      <main className="relative flex min-w-0 flex-1 flex-col overflow-clip">{shown && <TranscriptView sessionId={sessionId} leading={false} />}</main>
       <WebPreviewHost />
       {overlay === 'palette' && <CommandPalette />}
       {overlay === 'shortcuts' && <ShortcutsSheet />}

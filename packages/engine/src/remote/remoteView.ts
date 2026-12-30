@@ -53,6 +53,8 @@ import { looseEndText, markHidden, menuChoices, type GitLooseEnd, type ModelMenu
   doneAtOf,
   followUpOf,
   type SessionSummary,
+  type CanvasListed,
+  type RemoteCanvas,
 } from '@seshboard/protocol';
 import { companionSessions, doneSessions, promptsFor, sessionsFor, type SessionSources } from '../companion/companionSessions.ts';
 
@@ -789,5 +791,36 @@ export function remoteUsage(breakdown: UsageBreakdown, projectNames: ReadonlyMap
       const projectRow = projectId !== null && row.key === projectRoot;
       return { ...row, key: projectRow ? projectId : row.key, label: projectRow ? projectName! : row.label, projectId, projectName };
     }),
+  };
+}
+
+/** A canvas a session or a companion reaches here, and where it runs. */
+export interface SharedCanvas extends CanvasListed {
+  cwd: string;
+  /** Its project's name, for a companion with several. */
+  project: string | null;
+  /** The companion's own canvas. */
+  own: boolean;
+}
+
+/** A canvas's key for other devices: the same each time, and no folder in it. */
+export const canvasKey = (c: { cwd: string; id: string }): string => createHash('sha256').update(`${c.cwd}\0${c.id}`).digest('hex').slice(0, 24);
+
+/** A canvas as another device gets it. `app`: a companion's app, which doesn't hear why one failed: that can name files. */
+export function remoteCanvas(c: SharedCanvas, app: boolean): RemoteCanvas {
+  return {
+    key: canvasKey(c),
+    id: c.id.slice(0, 200),
+    name: c.name.slice(0, 200),
+    description: c.description?.slice(0, 2_000) ?? null,
+    icon: c.icon,
+    project: c.project?.slice(0, 200) ?? null,
+    own: c.own,
+    trusted: c.trusted,
+    needsProject: c.folder === null,
+    held: c.held,
+    state: c.state,
+    error: app ? null : (c.error?.slice(0, 2_000) ?? null),
+    badge: c.badge,
   };
 }
