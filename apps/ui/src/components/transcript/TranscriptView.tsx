@@ -81,7 +81,7 @@ import { useMods, useSessionMods } from '../../state/modsStore.ts';
 import { ModReplaced } from '../mods/ModReplaced.tsx';
 import { TriggerOriginBar } from '../triggers/TriggerOriginBar.tsx';
 import { lastQueued, mergeIntoBox, sessionUpNext } from '../composer/upNext.ts';
-import { contextFromPrompt } from '../composer/contextItems.ts';
+import { contextFromPrompt, typedText } from '../composer/contextItems.ts';
 import { sessionHistory } from '../composer/promptHistory.ts';
 import { ActionPills } from '../actions/ActionPills.tsx';
 import { useActionsMenu } from '../actions/useActionsMenu.tsx';
@@ -1984,7 +1984,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
           ...(onRestarted ? {} : { sidePanel: openSidePanelOnStart }),
           open: (id) => {
             // This view goes before its box empties, which would leave the message unsent here.
-            if (unsent && typed.includes(unsent.text.trim())) useDrafts.getState().draftSent(sessionId, unsent);
+            if (unsent && typed.includes(typedText(unsent.text, unsent.context ?? []))) useDrafts.getState().draftSent(sessionId, unsent);
             (onRestarted ?? select)(id);
           },
         },

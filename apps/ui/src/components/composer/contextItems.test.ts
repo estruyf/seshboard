@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { ContextItem } from '@seshboard/protocol/client';
 import { MAX_CONTEXT_ITEMS, MAX_PROMPT_LENGTH } from '@seshboard/protocol/client';
-import { addChips, chipLabel, chipsForText, chipToken, chipsSummary, contextFromPrompt, fenceFor, fileLinesItem, isLongPaste, longText, mentionFor, PASTE_CARD_CHARS, PASTE_CARD_LINES, pastedItem, pasteSize, pasteTooLongReason, promptWithContext, searchResultsItem, tooLongReason, withPasteTag } from './contextItems.ts';
+import { addChips, chipLabel, chipsForText, chipToken, chipsSummary, contextFromPrompt, fenceFor, fileLinesItem, isLongPaste, longText, mentionFor, PASTE_CARD_CHARS, PASTE_CARD_LINES, pastedItem, pasteSize, pasteTooLongReason, promptWithContext, searchResultsItem, tooLongReason, typedText, withPasteTag } from './contextItems.ts';
 import { padTag, tagIndex } from './tags.ts';
 
 const file = (path: string, extra: Partial<Extract<ContextItem, { kind: 'file' }>> = {}): Extract<ContextItem, { kind: 'file' }> => ({ kind: 'file', path, directory: false, ...extra });
@@ -99,6 +99,14 @@ describe('pasted text', () => {
     expect(promptWithContext('@Pasted text and @Pasted text 2', both, null)).not.toContain('@Pasted');
     // Read back from a saved draft, or added again under its own name, it is there once.
     expect(addChips(both, both)).toHaveLength(2);
+  });
+
+  it('says what you typed as it is sent, without what goes after it', () => {
+    const chips: ContextItem[] = [pastedItem('a log', []), file('/repo/a.ts')];
+    const text = `see ${padTag('@Pasted text')} `;
+    expect(typedText(text, chips)).toBe('see\n\n```\na log\n```');
+    expect(promptWithContext(text, chips, '/repo')).toContain(typedText(text, chips));
+    expect(typedText('  plain ', chips)).toBe('plain');
   });
 
   it('puts its tag where the text would have gone, with a space on each side', () => {
@@ -202,6 +210,21 @@ describe('chipsForText: new text in place of the box’s', () => {
     const chips = chipsForText(current, '', next, [session('s2', 'Shop'), paste('Pasted text', 'new')], '/repo');
     expect(bare(chips)).toEqual([paste('Pasted text 3', 'one'), paste('Pasted text 2', 'two'), session('s1', 'Shop (2)'), session('s2', 'Shop'), paste('Pasted text', 'new')]);
     expect(chips.filter((chip) => tagIndex(next, padTag(chipToken(chip, '/repo')!)) >= 0)).toHaveLength(2);
+  });
+
+  it('keeps an issue in the tray when the pill with its number goes, and when it comes back', () => {
+    const issue = (repo: string): ContextItem => ({ kind: 'github', type: 'issue', repo, number: 148, title: 'T', url: `https://github.com/${repo}/issues/148` });
+    const text = `fix ${padTag('#148')} `;
+    const browsing = chipsForText(addChips([], [issue('o/tray'), issue('o/pill')]), text, 'an earlier message', [], '/repo');
+    expect(bare(browsing)).toEqual([issue('o/tray')]);
+    expect(bare(chipsForText(browsing, 'an earlier message', text, [issue('o/pill')], '/repo'))).toEqual([issue('o/tray'), issue('o/pill')]);
+  });
+
+  it('names a chip from the tray apart from every new one, not only the one whose name it had', () => {
+    const current = addChips([], [paste('Pasted text', 'one'), session('s1', 'Shop')]);
+    const items = [paste('Pasted text', 'new'), paste('Pasted text 2', 'newer'), session('s2', 'Shop'), session('s3', 'Shop (2)')];
+    const next = items.map((item) => padTag(chipToken(item, '/repo')!)).join(' ');
+    expect(bare(chipsForText(current, '', next, items, '/repo'))).toEqual([paste('Pasted text 3', 'one'), session('s1', 'Shop (3)'), ...items]);
   });
 
   it('keeps a chip whose tag the new text still has, and brings one from the tray back under the name the text uses', () => {

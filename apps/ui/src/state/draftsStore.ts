@@ -3,7 +3,7 @@ import { attachmentsAfterSend, textAfterSend } from '@seshboard/protocol/client'
 import type { ContextItem, ImageAttachment, SavedPrompt } from '@seshboard/protocol/client';
 import { addChips, chipsForText, contextFromPrompt } from '../components/composer/contextItems.ts';
 import type { FillState } from '../components/savedPrompts/fillModel.ts';
-import { DRAFT_SETTLE_MS, isCountingDraft, nextDraft, settleFirstPrompts, type Draft, type DraftForm, type FirstPrompt, type SessionsSeen } from './drafts.ts';
+import { DRAFT_SETTLE_MS, isCountingDraft, nextDraft, ownDraft, relayedDraft, settleFirstPrompts, type Draft, type DraftForm, type FirstPrompt, type SessionsSeen } from './drafts.ts';
 
 export type ComposerDraft = Draft<ImageAttachment>;
 
@@ -39,7 +39,11 @@ interface DraftsState {
   list: { x: number; y: number; above: boolean } | null;
   archivePrompt: ArchivePrompt | null;
   /** The message box changed: keeps it (or forgets an empty one). */
-  setDraft(key: string, draft: { text: string; attachments: ImageAttachment[]; fill?: FillState | null }): void;
+  setDraft(key: string, draft: { text: string; attachments: ImageAttachment[]; fill?: FillState | null; behind?: ComposerDraft['behind'] | null }): void;
+  /** Written from outside the message box (the palette's New session step): that is your own text, so an earlier message ↑ put there makes way first. */
+  setOwnDraft(key: string, draft: { text: string; attachments: ImageAttachment[] }): void;
+  /** The box with this key is gone or shows another draft: an earlier message ↑ put in it makes way for what you were writing (`ownDraft`). */
+  leaveHistory(key: string): void;
   /** Adds context chips to a box (from the editor, a drop, the Add context picker); one that is there already isn't added again. */
   addContext(key: string, items: readonly ContextItem[]): void;
   /** The box's text makes way for `text`, which brings `items`: the old text's chips go with it (`chipsForText`). */
@@ -64,7 +68,7 @@ interface DraftsState {
   settleFirstPrompts(seen: SessionsSeen): void;
   /** Drafts read back after a restart; anything typed meanwhile wins. */
   load(drafts: Record<string, ComposerDraft>, firstPrompts?: Record<string, FirstPrompt<ImageAttachment>>): void;
-  /** Drafts that changed in another window, by key (`null`: gone). That window settles them; this one takes them as they are. */
+  /** Drafts that changed in another window, by key (`null`: gone). That window settles them; this one takes them as they are, but for an earlier message ↑ shows here (`relayedDraft`). */
   applyRelayed(change: Record<string, ComposerDraft | null>): void;
   /** `soft`: only when no dialog, menu or permission card needs the focus (`focusHeld`); the caret still goes to the end. */
   requestFocus(key: string, options?: { soft?: boolean }): void;
@@ -148,6 +152,17 @@ export const useDrafts = create<DraftsState>()((set, get) => {
       set((s) => ({ drafts: { ...s.drafts, [key]: draft } }));
       settleLater(key, draft);
     },
+    setOwnDraft: (key, value) => {
+      get().leaveHistory(key);
+      get().setDraft(key, value);
+    },
+    leaveHistory: (key) => {
+      const draft = get().drafts[key];
+      if (!draft?.behind) return;
+      const own = ownDraft(draft);
+      set((s) => ({ drafts: own ? { ...s.drafts, [key]: own } : without(s.drafts, [key]) }));
+      if (own) settleLater(key, own);
+    },
     addContext: (key, items) => {
       const previous = get().drafts[key];
       const context = addChips(previous?.context ?? [], items);
@@ -194,7 +209,7 @@ export const useDrafts = create<DraftsState>()((set, get) => {
       const now = get().drafts[key];
       if (!now) return;
       get().removeContext(key, (sent.context ?? []).map((chip) => chip.id));
-      get().setDraft(key, { text: textAfterSend(now.text, sent.text), attachments: attachmentsAfterSend(now.attachments, sent.attachments), ...(now.fill === sent.fill ? { fill: null } : {}) });
+      get().setDraft(key, { text: textAfterSend(now.text, sent.text), attachments: attachmentsAfterSend(now.attachments, sent.attachments), ...(now.fill === sent.fill ? { fill: null } : {}), behind: null });
     },
     removeDraft: (key) => get().removeDrafts([key]),
     removeDrafts: (keys) => {
@@ -228,7 +243,7 @@ export const useDrafts = create<DraftsState>()((set, get) => {
         const drafts = without(s.drafts, keys);
         for (const key of keys) {
           const draft = change[key];
-          if (draft) drafts[key] = draft;
+          if (draft) drafts[key] = relayedDraft(s.drafts[key], draft);
         }
         return { drafts };
       });
