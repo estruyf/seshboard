@@ -720,6 +720,48 @@ describe('agyDriver', () => {
     });
   });
 
+  it('does not open a closed session again for a change of its model or thinking level', async () => {
+    const { fake, driver } = fakeAgy();
+    const session = await driver.start({ cwd: '/w', model: null, permissionMode: 'default' }, recorder().events);
+    await session.close();
+    const before = fake.requests.length;
+    await expect(session.setModel('gemini-3.8-flash')).rejects.toThrow('This Antigravity session was closed');
+    await expect(session.setEffort!('low')).rejects.toThrow('This Antigravity session was closed');
+    expect(fake.requests).toHaveLength(before);
+    expect(fake.holds()).toBe(0);
+  });
+
+  it('sends no model to a session that was closed while it resumed', async () => {
+    let applied: (() => void) | null = null;
+    let slow = false;
+    const { fake, driver } = fakeAgy({ 'session/resume': {}, 'session/set_mode': () => (slow ? new Promise((resolve) => (applied = () => resolve({}))) : {}) });
+    const session = await driver.start({ cwd: '/w', model: null, permissionMode: 'default' }, recorder().events);
+    fake.exit();
+    slow = true;
+    const change = expect(session.setModel('gemini-3.8-flash')).rejects.toThrow('This Antigravity session was closed');
+    await vi.waitFor(() => expect(applied).not.toBeNull());
+    await session.close();
+    applied!();
+    await change;
+    expect(fake.sent).not.toContain('session/set_config_option');
+  });
+
+  it('ends a turn that had a tool call with fields of another shape, and shows it', async () => {
+    for (const odd of [{ path: '/w/a' }, 'here', 5, [null, { path: 7 }]]) {
+      for (const kind of ['read', 'edit', 'other']) {
+        const { fake, driver, prompts } = fakeAgy();
+        const r = recorder();
+        const session = await driver.start({ cwd: '/w', model: null, permissionMode: 'default' }, r.events);
+        await session.send('Look', []);
+        fake.update(ID, { sessionUpdate: 'tool_call', toolCallId: 'a', kind, status: 'completed', title: odd, locations: odd, content: odd, rawInput: odd, rawOutput: odd });
+        prompts[0]!.resolve({ stopReason: 'end_turn' });
+        await tick();
+        expect(r.states).toEqual(['running', 'idle']);
+        expect(r.messages.map((m) => m.type)).toEqual(['user', 'assistant', 'user']);
+      }
+    }
+  });
+
   it('lets what cannot change anything run unasked in Ask: reads, search and the task list', async () => {
     const { fake, ask } = scriptedFork((update) => {
       update({ sessionUpdate: 'tool_call', toolCallId: 'a', name: 'update_steps', kind: 'other', status: 'in_progress' });
