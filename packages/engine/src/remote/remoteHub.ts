@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import {
   toBase64Url,
@@ -29,6 +29,7 @@ import {
   defuseStubs,
   keyPairFromSecret,
   REMOTE_APP_URL,
+  REMOTE_APPS_PATH,
   REMOTE_DEFAULT_PORT,
   REMOTE_PREVIEW_APP_URL,
   remoteLinkFragment,
@@ -124,6 +125,7 @@ import type { Duplex } from 'node:stream';
 import type { AppStateStore } from '../db/appState.ts';
 import type { SessionSources } from '../companion/companionSessions.ts';
 import { parseRemoteKey } from '../orchestrator/remoteStart.ts';
+import { appEvents, appHandlers, appScope, type AppScope } from './appAccess.ts';
 import { DeviceStore, type RemoteDevice } from './devices.ts';
 import { checkAttachments, promptWithFiles, pruneRemoteFiles, saveRemoteFiles } from './remoteFiles.ts';
 import { fitAnswer, sharedMatches, sharedRoot } from './projectFiles.ts';
@@ -137,7 +139,7 @@ import { noFullAccess, RemoteServer } from './remoteServer.ts';
 import { nextFreePort } from './freePort.ts';
 import { RemoteLog } from './remoteLog.ts';
 import { findTool, Tunnel, type TunnelTool } from './tunnel.ts';
-import { finishedLine, needsYouLine, promptAnswers, pushTargets, TurnEnds, withoutMuted, type OnlyWhenAway, type PushPayload } from './pushEvents.ts';
+import { finishedLine, needsYouLine, promptAnswers, pushTargets, replyLine, TurnEnds, withoutMuted, type OnlyWhenAway, type PushPayload } from './pushEvents.ts';
 import { IdleUpdate } from './idleUpdate.ts';
 import { generateVapidKeys, isPushEndpoint, sendPush, validVapidKeys, type VapidKeys } from './webPush.ts';
 import { SessionOrigins } from './sessionOrigins.ts';
@@ -688,7 +690,13 @@ export class RemoteHub {
       address: () => this.address,
       cloudflare: () => this.settings.tunnel === 'cloudflare',
       log: this.log,
-      handlers: (device, features) => this.handlers(device, features),
+      handlers: (device, features) => {
+        const handlers = this.handlers(device, features);
+        // A companion's app gets its companion's chat and nothing else, whatever it asks (`appAccess.ts`).
+        return device.app ? appHandlers(handlers, () => this.scopeOf(device), { readTranscript: (id) => this.options.readTranscript(id), cards: () => (this.options.companions?.cards?.(device.app!.companionId) ?? []).map(remoteCard) }) : handlers;
+      },
+      filterEvents: (device) => (device.app ? appEvents(() => this.scopeOf(device)) : null),
+      onReplaced: (deviceId) => this.revoke(deviceId),
       onStream: (device, request) => this.openStream(device, request),
       onPaired: (deviceId) => {
         // Allowed again for a key it already had: a new pairing starts at Sessions (#551), taken back as Settings does it.
@@ -835,6 +843,32 @@ export class RemoteHub {
     const { identity, address } = this.reachable();
     const { secret, expiresAt } = this.pairing.start(back);
     return { url: `${this.appUrl}#${remoteLinkFragment({ kind: 'pair', enginePublicKey: identity.publicKey, secret, address })}`, expiresAt };
+  }
+
+  /**
+   * Use as an app on your phone: a link that lets in one device as this companion's app, under `name`. The page is
+   * `/apps/` on the site phones use: the preview's while this computer accepts that one, since a version from before the
+   * release has its app only there.
+   */
+  startAppPairing(companionId: string, name: string): { url: string; expiresAt: number } {
+    const { identity, address } = this.reachable();
+    const companion = this.companions().list().find((c) => c.id === companionId);
+    if (!companion) throw new RpcError('NOT_FOUND', 'That companion was deleted');
+    const { secret, expiresAt } = this.pairing.start(false, { companionId, name });
+    const site = this.previewApp && this.appUrl === REMOTE_APP_URL ? REMOTE_PREVIEW_APP_URL : this.appUrl;
+    const app = { id: randomBytes(9).toString('base64url'), name, body: companion.body, color: companion.color, ...(companion.appearance === 'initial' ? { initial: true as const } : {}) };
+    return { url: `${new URL(REMOTE_APPS_PATH, site).href}#${remoteLinkFragment({ kind: 'app', enginePublicKey: identity.publicKey, secret, address, app })}`, expiresAt };
+  }
+
+  /** What a companion's app reaches now; null once its companion is deleted. */
+  private scopeOf(device: RemoteDevice): AppScope | null {
+    const companion = device.app && this.options.companions?.list().find((c) => c.id === device.app!.companionId);
+    return companion ? appScope(companion) : null;
+  }
+
+  /** A companion was deleted: its apps end with it. */
+  companionRemoved(companionId: string): void {
+    for (const device of this.devices.list()) if (device.app?.companionId === companionId) this.revoke(device.id);
   }
 
   /** For phones already paired: the engine's address now (a quick tunnel gets a new one each time it starts). */
@@ -1140,7 +1174,7 @@ export class RemoteHub {
   permissionAsked(request: PermissionRequest): void {
     const session = this.list().sessions.find((s) => s.id === request.sessionId);
     if (!session) return;
-    this.push({ kind: 'needs-you', sessionId: session.id, title: session.title, project: session.projectName, ...profileOf(session), line: needsYouLine(request, agentName(session.provider)), ...promptAnswers(request) });
+    this.push({ kind: 'needs-you', sessionId: session.id, title: session.title, project: session.projectName, ...profileOf(session), line: needsYouLine(request, agentName(session.provider)), ...promptAnswers(request) }, (name) => needsYouLine(request, name));
   }
 
   /** A session's process changed state: a turn that ended sends its push once the catch-up is in (or soon without). */
@@ -1363,19 +1397,20 @@ export class RemoteHub {
     if (!session) return;
     // A turn that ends in a step of a run that goes on is the run's news: it says when it needs you, stops or is done.
     if (this.options.pipelines?.runs().some(({ run, steps }) => run.status !== 'done' && run.status !== 'stopped' && steps.some((s) => s.sessionId === sessionId))) return;
-    this.push({ kind: 'finished', sessionId, title: session.title, project: session.projectName, ...profileOf(session), line: finishedLine(this.options.catchUp(sessionId), agentName(session.provider)) });
+    this.push({ kind: 'finished', sessionId, title: session.title, project: session.projectName, ...profileOf(session), line: finishedLine(this.options.catchUp(sessionId), agentName(session.provider)) }, async () => replyLine(await this.options.lastReply?.(sessionId).catch(() => null)));
   }
 
   /**
    * Sends a push to every device that wants this kind and doesn't have the app on screen, and holds back the moments a
    * device wants only while you're away when someone uses this computer. Do not disturb holds them all. A subscription the push service says is gone
-   * is forgotten.
+   * is forgotten. `inApp`: what a companion's app says of it, by the app's name; without it, the payload's own line.
    */
-  private push(payload: PushPayload): void {
+  private push(payload: PushPayload, inApp?: (name: string) => string | Promise<string>): void {
     if (!this.settings.enabled || this.options.holding?.()) return;
     const entries = this.pushEntries();
     if (!entries.length) return;
-    const known = new Set(this.devices.list().map((d) => d.id));
+    const devices = new Map(this.devices.list().map((d) => [d.id, d]));
+    const known = new Set(devices.keys());
     // A companion's chat (its notify_me, its questions) goes only to the devices that didn't turn that companion off.
     const companion = this.options.companions?.list().find((c) => c.sessionId === payload.sessionId)?.id ?? null;
     const targets = withoutMuted(pushTargets(entries, payload.kind, new Set(this.visible.values()), known, this.present), companion);
@@ -1383,9 +1418,15 @@ export class RemoteHub {
     // At most 32 characters: a newer push about the same session replaces one the phone hasn't had yet.
     const topic = createHash('sha256').update(`${payload.kind}:${payload.sessionId}`).digest('base64url').slice(0, 32);
     for (const target of targets) {
+      const device = devices.get(target.deviceId)!;
+      // A companion's app hears only of its chat, and of what a session its companion started asks: under the app's name.
+      const scope = device.app ? this.scopeOf(device) : null;
+      if (device.app && !(scope?.sessionId && (payload.sessionId === scope.sessionId || (payload.kind === 'needs-you' && scope.jobs.has(payload.sessionId))))) continue;
       // The device id tells a phone paired with more than one computer which one it came from.
-      const body: PushPayload = { ...payload, deviceId: target.deviceId, ...(target.label ? { computer: target.label } : {}) };
-      void sendPush(target.subscription, body, { keys: target.vapid ?? this.vapid(), subject: new URL(this.appUrl).origin, urgent: payload.kind === 'needs-you', topic, ...(this.options.pushFetch ? { fetch: this.options.pushFetch } : {}) }).then(
+      const body: Promise<PushPayload> = device.app
+        ? Promise.resolve(inApp ? inApp(device.app.name) : payload.line).then((line) => ({ kind: payload.kind, sessionId: scope!.sessionId!, title: device.app!.name, project: '', line, deviceId: target.deviceId }))
+        : Promise.resolve({ ...payload, deviceId: target.deviceId, ...(target.label ? { computer: target.label } : {}) });
+      void body.then((sent) => sendPush(target.subscription, sent, { keys: target.vapid ?? this.vapid(), subject: new URL(this.appUrl).origin, urgent: payload.kind === 'needs-you', topic, ...(this.options.pushFetch ? { fetch: this.options.pushFetch } : {}) })).then(
         (result) => {
           if (result === 'gone') this.setPush(target.deviceId, null);
           if (result === 'failed') this.log('warn', `Remote: a push service refused a notification`);

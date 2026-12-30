@@ -3744,3 +3744,131 @@ describe('transcript pages', () => {
     expect(ids(transcriptPage(all, { after: 'gone', limit: 2 }))).toEqual(['d', 'e']);
   });
 });
+
+describe('a companion as its own app on a phone', () => {
+  const OTHER = '33333333-3333-4333-8333-333333333333';
+  const other = () => ({ ...summary(OTHER, true), title: 'Not for the app' });
+
+  /** Pairs a device with the link of Use as an app on your phone. */
+  async function pairApp(hub: RemoteHub, port: number, phone = generateKeyPair(), origin = APP_ORIGIN) {
+    const { url } = hub.startAppPairing('c1', 'Coach');
+    const link = parseRemoteLink(new URL(url).hash);
+    if (link?.kind !== 'app') throw new Error('Not an app link');
+    const pairing = await handshake(port, 'pair', phone, link.enginePublicKey, pskFromSecret(link.secret), origin);
+    const asked = client<RemotePairContract>(pairing.frames, pairing.session!).call('pair.request', { name: 'iPhone' });
+    await until(() => hub.status().pairing.request !== null);
+    const request = hub.status().pairing.request!;
+    hub.decidePairing(request.id, true);
+    await asked;
+    pairing.ws.close();
+    const connect = async () => {
+      const socket = await handshake(port, 'connect', phone, link.enginePublicKey, undefined, origin);
+      return { ...socket, remote: socket.session ? client<RemoteContract>(socket.frames, socket.session) : null };
+    };
+    const socket = await connect();
+    const hello = await socket.remote!.call('hello', { client: { version: '1' } });
+    return { url, link, request, remote: socket.remote!, socket, connect, hello, phone };
+  }
+
+  it('makes a link for the apps page, with the name and face only after the #', async () => {
+    const { hub, port, on } = await setup({ companionChat: SESSION });
+    await on();
+    const { url, link, request } = await pairApp(hub, port);
+    expect(url.split('#')[0]).toBe(`${APP_ORIGIN}/apps/`);
+    expect(link.app).toMatchObject({ name: 'Coach', body: 'blob', color: 'violet' });
+    expect(request).toMatchObject({ name: 'iPhone', app: { companionId: 'c1', name: 'Coach' } });
+    expect(hub.status().devices).toEqual([expect.objectContaining({ name: 'iPhone', app: { companionId: 'c1', name: 'Coach' } })]);
+    expect(() => hub.startAppPairing('gone', 'Coach')).toThrow('deleted');
+  });
+
+  it('gets its chat over its connection, and no other session, project or event', async () => {
+    const { hub, port, on, late, sent } = await setup({ companionChat: SESSION });
+    late.push(other());
+    await on();
+    const { remote, hello } = await pairApp(hub, port);
+    expect((await remote.call('sessions.list', {})).sessions.map((s) => s.id)).toEqual([SESSION]);
+    expect((await remote.call('transcript.get', { sessionId: SESSION, limit: 10 })).messages).toHaveLength(3);
+    await remote.call('session.send', { sessionId: SESSION, text: 'Hi', mode: 'queue', images: [] });
+    expect(sent).toEqual(['Hi']);
+    for (const call of [
+      () => remote.call('transcript.get', { sessionId: OTHER, limit: 10 }),
+      () => remote.call('session.send', { sessionId: OTHER, text: 'Hi', mode: 'queue', images: [] }),
+      () => remote.call('projects.list', {}),
+      () => remote.call('sessions.archived', {}),
+      () => remote.call('options.get', {}),
+      () => remote.call('files.read', { sessionId: SESSION, path: '/etc/hosts' }),
+    ])
+      await expect(call()).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    expect(sent).toEqual(['Hi']);
+    expect(hello.features).not.toContain('projects.clone');
+
+    const heard: string[] = [];
+    remote.on('theme.changed', () => heard.push('theme'));
+    remote.on('app.icon', () => heard.push('icon'));
+    remote.on('companion.cards', (event) => heard.push(event.id));
+    hub.setAppIcon('neon');
+    hub.companionCardsChanged('c2', []);
+    hub.companionCardsChanged('c1', []);
+    await until(() => heard.length > 0);
+    expect(heard).toEqual(['c1']);
+  });
+
+  it('is never a computer, whatever it pairs from', async () => {
+    const { hub, port, on } = await setup({ companionChat: SESSION });
+    await on();
+    const { hello } = await pairApp(hub, port, generateKeyPair(), REMOTE_DESKTOP_ORIGIN);
+    const [device] = hub.status().devices;
+    expect(device!.kind).toBe('browser');
+    expect(() => hub.setAccess(device!.id, 'full')).toThrow();
+    expect(hello.features).not.toContain('streams');
+  });
+
+  it('loses its access at once when it is turned off, and when its companion is deleted', async () => {
+    for (const end of [(hub: RemoteHub) => hub.revoke(hub.status().devices[0]!.id), (hub: RemoteHub) => hub.companionRemoved('c1')]) {
+      const { hub, port, on, pushes } = await setup({ companionChat: SESSION });
+      await on();
+      const { remote, socket, connect } = await pairApp(hub, port);
+      await remote.call('push.subscribe', { subscription: PUSH, needsYou: true, finished: true });
+      hub.companionRemoved('another');
+      expect(hub.status().devices).toHaveLength(1);
+      end(hub);
+      await socket.closed;
+      expect(hub.status().devices).toEqual([]);
+      expect((await connect()).code).toBe(4403);
+      hub.pushNote(SESSION, 'Still there?', false);
+      await new Promise((r) => setTimeout(r, 40));
+      expect(pushes).toHaveLength(0);
+    }
+  });
+
+  it('gets pushes of its chat alone, under its own name', async () => {
+    const { hub, port, on, late, pushes, pushBodies, permissions } = await setup({ companionChat: SESSION });
+    late.push(other());
+    await on();
+    const { remote } = await pairApp(hub, port);
+    await remote.call('push.subscribe', { subscription: PUSH, needsYou: true, finished: true });
+    hub.permissionAsked({ ...permissions[0]!, sessionId: OTHER });
+    hub.hostChanged({ sessionId: OTHER, state: 'running' } as SessionHostInfo);
+    hub.hostChanged({ sessionId: OTHER, state: 'idle' } as SessionHostInfo);
+    await new Promise((r) => setTimeout(r, 80));
+    expect(pushes).toHaveLength(0);
+    hub.hostChanged({ sessionId: SESSION, state: 'running' } as SessionHostInfo);
+    hub.hostChanged({ sessionId: SESSION, state: 'idle' } as SessionHostInfo);
+    await until(() => pushes.length === 1);
+    // The reply itself, with no session title, project or profile.
+    expect(readPush(pushBodies[0]!.body)).toEqual({ kind: 'finished', sessionId: SESSION, title: 'Coach', project: '', line: 'myapp://auth/callback', deviceId: hub.status().devices[0]!.id });
+  });
+
+  it('pairs again as what you allowed last: a phone’s key never keeps more than its new pairing gives', async () => {
+    const { hub, port, on, late } = await setup({ companionChat: SESSION });
+    late.push(other());
+    await on();
+    const phone = await pair(hub, port);
+    expect((await phone.remote.call('sessions.list', {})).sessions).toHaveLength(2);
+    const app = await pairApp(hub, port, phone.keys);
+    // Its earlier connection, with everything, is closed.
+    await phone.connected.closed;
+    expect(hub.status().devices).toHaveLength(1);
+    expect((await app.remote.call('sessions.list', {})).sessions).toHaveLength(1);
+  });
+});

@@ -344,3 +344,8 @@ export const REMOTE_UPDATE_SINCE = '1.3.0';
 /** The keys that reach an agent's page on another computer by name, as a browser's `KeyboardEvent.key` names them; other keys go as text. */
 export const PAGE_KEYS = ['Enter', 'Escape', 'Tab', 'Backspace', 'Delete', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End', 'PageUp', 'PageDown', 'SelectAll'] as const;
 export type PageKey = (typeof PAGE_KEYS)[number];
+
+/** Where a companion as its own app lives on the same site (docs/remote-access.md): beside the remote app, not inside it. */
+export const REMOTE_APPS_PATH = '/apps/';
+/** The longest an app's name may be: what a home screen shows, and a companion's own limit. */
+export const REMOTE_APP_NAME_MAX = 24;

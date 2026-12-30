@@ -176,6 +176,7 @@ export class ComputerHub {
     const hash = text.indexOf('#');
     const link = parseRemoteLink(hash >= 0 ? text.slice(hash + 1) : text);
     if (!link) throw new RpcError('INVALID_LINK', 'That isn’t a link from Seshboard. On the other computer, click Pair a phone in Settings › Remote, then Copy link.');
+    if (link.kind === 'app') throw new RpcError('INVALID_LINK', 'That link opens a companion as an app on a phone. On the other computer, click Pair a phone in Settings › Remote, then Copy link.');
     if (link.kind === 'connect') {
       const known = this.store.find(link.enginePublicKey);
       if (!known) throw new RpcError('NOT_PAIRED', 'This computer isn’t paired yet. Copy the link from Pair a phone on it instead.');
