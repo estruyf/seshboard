@@ -62,7 +62,7 @@ import { installWebPreviewGuards } from './webPreview.ts';
 import { runWebPreviewStep } from './webPreviewSmoke.ts';
 import { installBrowserAgent } from './browserAgent.ts';
 import { runSessionBlockedStep } from './blockedSmoke.ts';
-import { runBrowserAgentStep, runBrowserBlockedStep, runBrowserFileStep, runBrowserFullScreenStep, runBrowserScriptsStep, runBrowserServerStep, type BlockedSmokeDeps } from './browserAgentSmoke.ts';
+import { runBrowserAgentStep, runBrowserBlockedStep, runBrowserFileStep, runBrowserFullScreenStep, runBrowserScriptsStep, runBrowserServerStep, runBrowserTypingStep, type BlockedSmokeDeps } from './browserAgentSmoke.ts';
 import { runAccessPanelStep, runPanelLauncherStep, runToolRailAppsStep, runToolRailBadgesStep, runToolRailOrderStep, runToolRailStep } from './toolRailSmoke.ts';
 import { runNavRailCustomizeStep, runNavRailHeadersStep, runNavRailLayoutStep, runNavRailMinimalStep, runNavRailPanelStep, runNavRailPeekStep, runNavRailStateStep, runTitleBarStep, type NavRailSmoke } from './navRailSmoke.ts';
 import { runAttentionChipStep, runAttentionListStep, runAttentionPrefsStep, runAttentionPushStep, runAttentionSettingsStep, runAttentionWaitingStep, runAttentionWizardStep, type AttentionSmokeDeps } from './attentionSmoke.ts';
@@ -24004,6 +24004,10 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('browser server: runs as this app, lists its tools, and says when it has no session', () => runBrowserServerStep(browserMcpServer()));
   await step('browser control: open, snapshot, type, click, screenshot and console on a local page, in the session’s own tab', () =>
     runBrowserAgentStep(win, { run: (request) => browserAgent.run(request), setPrefs: updatePreferences, prefs: () => preferences.get(), shot: bothSchemes }),
+  );
+  await step('browser typing: what you type while the agent clicks and types in its page stays in the message box', () =>
+    runBrowserTypingStep(win, { run: (request) => browserAgent.run(request), setPrefs: updatePreferences, prefs: () => preferences.get(), shot: bothSchemes, browserWindowOf: (id) => { const open = browserPopouts.get(id); return open && !open.isDestroyed() ? open : undefined; } }),
+    { timeoutMs: 90_000 },
   );
   await step('browser full screen: only a page on screen keeps it, and a tool that reads never gives it', () =>
     runBrowserFullScreenStep(win, { run: (request) => browserAgent.run(request), setPrefs: updatePreferences, prefs: () => preferences.get(), shot: bothSchemes }),
