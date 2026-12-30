@@ -221,6 +221,52 @@ describe('codexDriver', () => {
     await session.close();
   });
 
+  it('keeps a mode and a model you pick between two messages Codex still has to answer, whatever the first one’s echo says', async () => {
+    const answers: Array<() => void> = [];
+    const { server, driver, turnStarts } = setup({ turnStart: () => new Promise((resolve) => answers.push(() => resolve({ turn: turn('turn-1') }))) });
+    const { events, log } = recorder();
+    const session = await driver.start({ cwd: CWD, model: 'gpt-5-mini', permissionMode: 'auto' }, events);
+    const echo = (approvalPolicy: string, type: string, model: string) => server.notify('thread/settings/updated', { threadId: T, threadSettings: { model, approvalPolicy, sandboxPolicy: { type }, collaborationMode: { mode: 'default', settings: {} } } });
+    const first = session.send('one', []);
+    await vi.waitFor(() => expect(answers).toHaveLength(1));
+    await session.setMode('default');
+    await session.setModel('gpt-5.5');
+    const second = session.send('two', [], true);
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    answers[0]!();
+    echo('never', 'workspaceWrite', 'gpt-5-mini');
+    echo('on-request', 'readOnly', 'gpt-5.5');
+    answers[1]!();
+    await Promise.all([first, second]);
+    expect(log).toEqual([]);
+    server.notify('turn/completed', { threadId: T, turn: { ...turn('turn-1'), status: 'completed' } });
+    // Both are answered: from here on it is a change of Codex's own.
+    echo('never', 'workspaceWrite', 'gpt-5.5');
+    expect(log).toEqual(['mode auto']);
+    await session.setMode('default');
+    const third = session.send('three', []);
+    await vi.waitFor(() => expect(answers).toHaveLength(3));
+    expect(turnStarts()[2]).toMatchObject({ model: 'gpt-5.5', approvalPolicy: 'on-request', sandboxPolicy: { type: 'readOnly' } });
+    answers[2]!();
+    await third;
+    await session.close();
+  });
+
+  it('starts the turn in a mode you pick while it still asks for the default model', async () => {
+    let listed = () => {};
+    const models = () => new Promise((resolve) => (listed = () => resolve({ data: [model('gpt-5.5', { isDefault: true })], nextCursor: null })));
+    const { server, driver, turnStarts } = setup({ models });
+    const session = await driver.start({ cwd: CWD, model: 'gpt-5-mini', permissionMode: 'auto' }, recorder().events);
+    await session.setModel(null);
+    const sent = session.send('go', []);
+    await vi.waitFor(() => expect(server.calls.at(-1)!.method).toBe('model/list'));
+    await session.setMode('default');
+    listed();
+    await sent;
+    expect(turnStarts()[0]).toMatchObject({ approvalPolicy: 'on-request', sandboxPolicy: { type: 'readOnly' } });
+    await session.close();
+  });
+
   it('starts a thread in the folder with the mode, holds the server while it runs, and lets go when closed', async () => {
     const { server, driver } = setup();
     const { events } = recorder();

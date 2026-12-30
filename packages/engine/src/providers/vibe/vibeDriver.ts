@@ -552,6 +552,7 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
       const servers = vibeServers(config.readOnly ? undefined : config.mcpServers);
       /** Starts or resumes the session. Its answer names it, its model and (on a resume) the history so far. */
       const open = async (resume: string | null): Promise<SessionState> => {
+        let asked = mode;
         // The instructions and the servers go on a resume too: Vibe takes the session's config again as it opens it.
         // The personal memory's folder is readable and writable without a prompt, as a root that is never opened as a
         // project. Its text isn't sent: the block in the profile's AGENTS.md reaches every Vibe session (`sharedMemory.ts`).
@@ -574,10 +575,11 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
           if (agentConfig.approvalPolicy !== 'smart-approve' || !/approval policy|smart/i.test(failed.message)) throw failed;
           log('warn', `Vibe's Smart Approve isn't on for this account (${failed.message}), so the session asks before edits`);
           // Said here, not read back: a Vibe that leaves the policy out of its state would keep the menu on Auto.
-          if (!config.readOnly && mode !== 'default') {
+          if (!config.readOnly && mode === asked && mode !== 'default') {
             mode = 'default';
             events.mode?.('default');
           }
+          asked = 'default';
           return begin(vibePolicy('default'));
         });
         const session = obj(state.session);
@@ -585,9 +587,14 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
         sessionModel = str(session.model) ?? model;
         // A config that sets its own policy must not show as Auto: the state says which one runs, where Vibe sends it.
         const running = config.readOnly ? null : vibeModeOf(str(obj(session.approvalPolicy).name));
-        if (running && running !== mode) {
-          mode = running;
+        if (mode === asked && running && running !== mode) {
+          mode = asked = running;
           events.mode?.(running);
+        }
+        // You picked another one while Vibe opened the session: Vibe has it before a message goes out, or the opening fails.
+        while (mode !== asked) {
+          asked = mode;
+          await conn.request('session/approvalPolicy/update', { sessionId, approvalPolicy: policy() });
         }
         loaded = true;
         // The session lives in this process: it must not stop for being idle while it runs here.
@@ -731,6 +738,8 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
 
       const skillsOf = () => (loaded ? conn.request('skills/list', { sessionId }) : server.request('skills/list', { cwd: config.cwd })).then((read) => read.skills, () => []);
 
+      /** A model or an effort picked after a crash: Vibe gets it once the session is open again. */
+      const onceOpen: Array<() => Promise<unknown>> = [];
       /** Gone with a crashed process: the session is resumed in the next one first, read by a new `VibeLive`. */
       const resume = async () => {
         const state = await open(sessionId);
@@ -740,6 +749,7 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
         live.setSession(obj(state.session), state.history);
         crashed = false;
         running.set(sessionId, session_);
+        for (const write of onceOpen.splice(0)) await write();
       };
       /** The resume under way, shared by all that need it: in Vibe a second one shuts the first one's session down. */
       let resuming: Promise<void> | null = null;
@@ -818,13 +828,19 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
         },
         async setModel(next: string | null) {
           model = next;
-          // An effort change goes with the model the session runs on now, so it must not undo this pick.
-          sessionModel = next ?? sessionModel;
-          if (loaded) await conn.request('config/model/write', { sessionId, modelAlias: next, sessionOnly: true }).catch((error: Error) => log('warn', `Setting the model: ${error.message}`));
+          const write = () => {
+            // An effort change goes with the model the session runs on now, so it must not undo this pick.
+            sessionModel = next ?? sessionModel;
+            return conn.request('config/model/write', { sessionId, modelAlias: next, sessionOnly: true }).catch((error: Error) => log('warn', `Setting the model: ${error.message}`));
+          };
+          if (loaded) await write();
+          else onceOpen.push(write);
         },
         async setEffort(next: Effort | null) {
           effort = next;
-          if (loaded) await conn.request('config/model/write', { sessionId, modelAlias: sessionModel, reasoningEffort: next, sessionOnly: true }).catch((error: Error) => log('warn', `Setting the effort: ${error.message}`));
+          const write = () => conn.request('config/model/write', { sessionId, modelAlias: sessionModel, reasoningEffort: next, sessionOnly: true }).catch((error: Error) => log('warn', `Setting the effort: ${error.message}`));
+          if (loaded) await write();
+          else onceOpen.push(write);
         },
         respond(requestId: string, decision: PermissionDecision) {
           const open = pending.get(requestId);

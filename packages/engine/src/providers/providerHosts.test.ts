@@ -380,6 +380,240 @@ describe('ProviderHosts session actions', () => {
     expect(settings.get(ID)).toMatchObject({ model: 'gpt-5', effort: null });
   });
 
+  describe('what you pick while the session starts', () => {
+    /** A resume the test finishes, with a message waiting for it. */
+    const opening = async () => {
+      const s = setup();
+      s.driver.modes.push({ value: 'bypassPermissions', label: 'Bypass', description: '' });
+      s.settings.set(ID, { permissionMode: 'bypassPermissions' });
+      const start = s.driver.start;
+      let opened = () => {};
+      s.driver.start = async (config, e) => {
+        const session = await start(config, e);
+        await new Promise<void>((resolve) => (opened = resolve));
+        // The provider says what it opened with, which is not what you picked since.
+        e.mode?.(config.permissionMode);
+        return session;
+      };
+      const sent = send(s.hosts, 'go on');
+      await vi.waitFor(() => expect(s.calls).toEqual([`start:${ID}:bypassPermissions`]));
+      return { ...s, sent, open: () => opened() };
+    };
+
+    it('goes to the provider before the message, the last one of each', async () => {
+      const { hosts, calls, settings, last, sent, open } = await opening();
+      await hosts.setPermissionMode(ID, 'plan');
+      await hosts.setPermissionMode(ID, 'default');
+      await hosts.setEffort(ID, 'low');
+      await hosts.setModel(ID, 'gpt-5');
+      await hosts.setEffort(ID, 'high');
+      await expect(hosts.setPermissionMode(ID, 'auto')).rejects.toMatchObject({ code: 'INVALID' });
+      expect(last()).toMatchObject({ state: 'starting', permissionMode: 'default', model: 'gpt-5', effort: 'high' });
+      open();
+      await sent;
+      expect(calls.slice(1)).toEqual(['mode:default', 'model:gpt-5', 'effort:high', 'send:go on']);
+      expect(last()).toMatchObject({ permissionMode: 'default', model: 'gpt-5', effort: 'high' });
+      expect(settings.get(ID)).toEqual({ permissionMode: 'default', model: 'gpt-5', effort: 'high' });
+    });
+
+    it('holds the message for one more pick that comes while the first is handed over', async () => {
+      const { hosts, session, calls, sent, open } = await opening();
+      session.setMode = async (m) => {
+        calls.push(`mode:${m}`);
+        if (m === 'plan') await hosts.setPermissionMode(ID, 'default');
+      };
+      await hosts.setPermissionMode(ID, 'plan');
+      open();
+      await sent;
+      expect(calls.slice(1)).toEqual(['mode:plan', 'mode:default', 'send:go on']);
+    });
+
+    it('sends nothing when the provider refuses it, says why, and starts in it next time', async () => {
+      const { hosts, driver, session, calls, last, sent, open } = await opening();
+      session.setMode = async () => Promise.reject(new Error('not on this plan'));
+      await hosts.setPermissionMode(ID, 'default');
+      open();
+      await expect(sent).rejects.toThrow('GitHub Copilot refused what you picked while the session started: not on this plan');
+      expect(calls.slice(1)).toEqual(['close']);
+      expect(last()).toMatchObject({ state: 'closed', permissionMode: 'default' });
+      driver.start = async (config) => (calls.push(`again:${config.permissionMode}`), session);
+      await send(hosts, 'go on');
+      expect(calls.slice(2)).toEqual(['again:default', 'send:go on']);
+    });
+  });
+
+  describe('what you pick while the session starts, when it does not get that far', () => {
+    /** A session that opens in Bypass while you pick Ask, with the provider's answer to that still to come. */
+    const picking = async (before = async (_s: ReturnType<typeof setup>) => {}) => {
+      const s = setup();
+      await before(s);
+      s.calls.length = 0;
+      s.driver.modes.push({ value: 'bypassPermissions', label: 'Bypass', description: '' });
+      s.settings.set(ID, { permissionMode: 'bypassPermissions' });
+      const start = s.driver.start;
+      let opened = () => {};
+      s.driver.start = async (config, e) => {
+        const session = await start(config, e);
+        await new Promise<void>((resolve) => (opened = resolve));
+        return session;
+      };
+      let take = () => {};
+      let refuse = (_error: Error) => {};
+      const setMode = s.session.setMode;
+      s.session.setMode = (m) => new Promise<void>((resolve, reject) => ((take = resolve), (refuse = reject), void setMode(m)));
+      const open = async () => {
+        await vi.waitFor(() => expect(s.calls.some((c) => c.startsWith('start:'))).toBe(true));
+        await s.hosts.setPermissionMode(ID, 'default');
+        opened();
+        await vi.waitFor(() => expect(s.calls).toContain('mode:default'));
+        s.driver.start = start;
+        s.session.setMode = setMode;
+      };
+      return { ...s, open, take: () => take(), refuse: (error: Error) => refuse(error) };
+    };
+    it('a close: nothing is sent, and what you pick after it is not undone', async () => {
+      const { hosts, calls, settings, last, open, take } = await picking();
+      const sent = expect(send(hosts, 'go on')).rejects.toThrow('This session was closed');
+      await open();
+      const closed = hosts.close(ID);
+      await hosts.setPermissionMode(ID, 'plan');
+      take();
+      await Promise.all([sent, closed]);
+      expect(calls.slice(1)).toEqual(['mode:default', 'close']);
+      expect(settings.get(ID)?.permissionMode).toBe('plan');
+      expect(last().state).toBe('closed');
+      await send(hosts, 'again');
+      expect(calls.slice(3)).toEqual([`start:${ID}:plan`, 'send:again']);
+    });
+
+    it('a close with picks still to hand over: they are left', async () => {
+      const { hosts, calls, settings, open, take } = await picking();
+      const sent = expect(send(hosts, 'go on')).rejects.toThrow('This session was closed');
+      await open();
+      // Two at once: the second waits for the first.
+      await hosts.setPermissionMode(ID, 'bypassPermissions');
+      const closed = hosts.close(ID);
+      await hosts.setPermissionMode(ID, 'plan');
+      take();
+      await Promise.all([sent, closed]);
+      expect(calls.slice(1)).toEqual(['mode:default', 'close']);
+      expect(settings.get(ID)?.permissionMode).toBe('plan');
+    });
+
+    it('a Stop: the message waits in Up next, and the session runs in your pick', async () => {
+      const { hosts, calls, last, open, take } = await picking();
+      const sent = send(hosts, 'go on');
+      await open();
+      await hosts.interrupt(ID);
+      take();
+      expect(await sent).toMatchObject({ queued: true });
+      expect(calls.slice(1)).toEqual(['mode:default']);
+      expect(last()).toMatchObject({ state: 'idle', permissionMode: 'default', queueHold: 'stopped', queue: [expect.objectContaining({ text: 'go on' })] });
+    });
+
+    it('a refusal: Up next keeps what waited and what came back meanwhile, and Try again starts in your pick', async () => {
+      let late: DriverEvents | undefined;
+      const { hosts, calls, saved, last, open, refuse } = await picking(async (s) => {
+        await send(s.hosts, 'go');
+        late = s.events();
+        await s.hosts.close(ID);
+        s.saved.set(ID, [{ id: 'q1', text: 'waiting', attachments: [], createdAt: 1 }]);
+      });
+      const sent = expect(send(hosts, 'go on')).rejects.toThrow('not on this plan');
+      await open();
+      // The session from before, slow to close.
+      late!.dropped!([], ['came back']);
+      refuse(new Error('not on this plan'));
+      await sent;
+      expect(calls.slice(1)).toEqual(['mode:default', 'close']);
+      expect(saved.get(ID)!.map((m) => m.text)).toEqual(['came back', 'waiting']);
+      expect(last()).toMatchObject({ state: 'closed', permissionMode: 'default' });
+      await hosts.retry(ID);
+      expect(calls.slice(3)).toEqual([`start:${ID}:default`, 'send:go on']);
+    });
+
+    it('a quit: the message is in Up next once, and is not sent', async () => {
+      const { hosts, calls, saved, open, take } = await picking();
+      const sent = expect(send(hosts, 'go on')).rejects.toThrow('This session was closed');
+      await open();
+      const quit = hosts.closeAll();
+      expect(saved.get(ID)!.map((m) => m.text)).toEqual(['go on']);
+      take();
+      await Promise.all([sent, quit]);
+      expect(saved.get(ID)!.map((m) => m.text)).toEqual(['go on']);
+      expect(calls.filter((c) => c.startsWith('send'))).toEqual([]);
+    });
+  });
+
+  it('does not take a mode the provider says after the session was closed over the one you picked since', async () => {
+    const { hosts, events, settings } = setup();
+    await send(hosts, 'go');
+    await hosts.close(ID);
+    await hosts.setPermissionMode(ID, 'plan');
+    events().mode!('acceptEdits');
+    expect(settings.get(ID)?.permissionMode).toBe('plan');
+  });
+
+  it('shows the mode its next start is in when the session closed before the provider answered, also after a refusal', async () => {
+    const { hosts, driver, session, last } = setup();
+    await send(hosts, 'go');
+    let refuse = (_error: Error) => {};
+    session.setMode = () => new Promise((_resolve, reject) => (refuse = reject));
+    const picked = hosts.setPermissionMode(ID, 'plan');
+    await hosts.close(ID);
+    refuse(new Error('closed'));
+    await picked;
+    expect(last()).toMatchObject({ state: 'closed', permissionMode: 'plan' });
+    // The next start is where the provider confirms or refuses it.
+    driver.start = async (config) => Promise.reject(new Error(`no ${config.permissionMode} here`));
+    await expect(send(hosts, 'go on')).rejects.toThrow('no plan here');
+  });
+
+  it('starts again in the mode the provider still had to answer for when the session closed', async () => {
+    const { hosts, session, calls, last } = setup();
+    await send(hosts, 'go');
+    let refuse = (_error: Error) => {};
+    session.setMode = () => new Promise((_resolve, reject) => (refuse = reject));
+    const picked = hosts.setPermissionMode(ID, 'plan');
+    await hosts.close(ID);
+    await send(hosts, 'go on');
+    refuse(new Error('closed'));
+    await picked;
+    expect(calls.filter((c) => c.startsWith('start:'))).toEqual([`start:${ID}:default`, `start:${ID}:plan`]);
+    expect(last().permissionMode).toBe('plan');
+  });
+
+  it('keeps the mode it has when the provider refuses another one', async () => {
+    const { hosts, session, last, settings } = setup();
+    await send(hosts, 'go');
+    session.setMode = async () => Promise.reject(new Error('not on this plan'));
+    await expect(hosts.setPermissionMode(ID, 'plan')).rejects.toThrow('not on this plan');
+    expect(last().permissionMode).toBe('default');
+    expect(settings.get(ID)?.permissionMode).toBe('default');
+  });
+
+  it('gives a model or an effort to the session that runs now when the one it was picked on closed meanwhile', async () => {
+    const { hosts, driver, session, calls, last } = setup();
+    await send(hosts, 'go');
+    const next = { ...session, setModel: async (m: string | null) => void calls.push(`new model:${m}`), setEffort: async (e: Effort | null) => void calls.push(`new effort:${e}`) };
+    const reopen = async () => {
+      await hosts.close(ID);
+      driver.start = async () => next;
+      await send(hosts, 'go on');
+    };
+    session.setModel = reopen;
+    await hosts.setModel(ID, 'gpt-5');
+    expect(calls.at(-1)).toBe('new model:gpt-5');
+    driver.start = async () => next;
+    next.setEffort = async () => {
+      next.setEffort = async (e) => void calls.push(`new effort:${e}`);
+      await reopen();
+    };
+    await hosts.setEffort(ID, 'high');
+    expect(calls.at(-1)).toBe('new effort:high');
+    expect(last()).toMatchObject({ model: 'gpt-5', effort: 'high' });
+  });
+
   it('starts without an effort when no model is picked (the provider\'s Auto has none)', async () => {
     const { hosts, calls } = setup();
     await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'hi', attachments: [], model: null, effort: 'high' });

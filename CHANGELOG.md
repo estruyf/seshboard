@@ -74,6 +74,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- A permission mode, model or effort you pick while another provider's session is still opening now counts for the message you just sent. Before, the session could go on in the old mode, such as Bypass. If the provider refuses it, the message is not sent and you see why.
 - **The Waiting for you header stays on one line while you select sessions.** The total waiting time makes room for **Select all**, and comes back when you stop selecting.
 - **Duties in a companion's settings no longer leaves half the page empty.** In **Settings › Companions**, a click on **Duties**, or another button in that row, could push the whole page up, with no way back to the top. It now scrolls to that part only, and you can scroll back.
 - **A prompt for another provider keeps its model and effort.** Before the provider's list of models was there, **Add to queue** and **Schedule a session** in the command palette could save a prompt without its model, so it started on the provider's default. A link that starts a session by itself could do the same, and opening a queued prompt could remove its effort. The commands and the link now wait until the provider is ready, and an open queued prompt keeps its effort.

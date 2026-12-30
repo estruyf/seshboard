@@ -583,6 +583,8 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
        * that differ are another client's or Codex's own change, which the session follows. None before the first turn.
        */
       let sent: { model: string | null; mode: PermissionMode } | null = null;
+      /** What went out before `sent` while Codex still has to answer for both: those settings can come after a change of yours, which stays. */
+      const sentBefore: Array<{ model: string | null; mode: PermissionMode }> = [];
       /** When each running command's item started, by item id: its start time as a background task. */
       const commandStarts = new Map<string, number>();
       /** Each read of the background terminals gets a number: only the latest answer counts. */
@@ -780,7 +782,7 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
         if (!sent) return;
         const next = str(settings.model);
         // A turn sent without a model name has nothing to compare: the first answer names it.
-        if (next && next !== sent.model) {
+        if (next && next !== sent.model && !sentBefore.some((before) => before.model === next)) {
           const own = sent.model === null;
           sent.model = next;
           if (!own) {
@@ -791,7 +793,7 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
           }
         }
         const nextMode = modeOfSettings(settings);
-        if (nextMode && nextMode !== sent.mode) {
+        if (nextMode && nextMode !== sent.mode && !sentBefore.some((before) => before.mode === nextMode)) {
           sent.mode = nextMode;
           mode = nextMode;
           events.mode?.(nextMode);
@@ -974,18 +976,22 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
 
       /** The mode's settings, the model and the effort, as each turn takes them. */
       const turnSettings = async (): Promise<Omit<TurnStartParams, 'threadId' | 'input'>> => {
-        const { sandbox, approvalPolicy, plan } = settings();
-        const out: Omit<TurnStartParams, 'threadId' | 'input'> = { approvalPolicy, sandboxPolicy: sandboxPolicy(sandbox, config.personalMemory ? [config.personalMemory.dir] : [], workspace) };
+        const out: Omit<TurnStartParams, 'threadId' | 'input'> = {};
         // Back to Codex's default model (and that model's default effort) is a model of its own to send.
         if (model) out.model = model;
         else if (modelChanged) out.model = (await defaultModel())?.model ?? null;
         if (effort) out.effort = effort;
         else if (effortChanged || modelChanged) out.effort = await defaultEffort(out.model ?? model ?? threadModel);
+        // Read last: a mode picked while the defaults above were asked for counts for this turn.
+        const { sandbox, approvalPolicy, plan } = settings();
+        out.approvalPolicy = approvalPolicy;
+        out.sandboxPolicy = sandboxPolicy(sandbox, config.personalMemory ? [config.personalMemory.dir] : [], workspace);
         if (summary) out.summary = summary;
         if (out.model === null) delete out.model;
         if (out.effort === null) delete out.effort;
         const planModel = out.model ?? model ?? threadModel;
         // What went out: Plan mode when the turn carries it, else the mode's sandbox (a read-only session's is its own).
+        if (sent && starting > 1) sentBefore.push(sent);
         sent = { model: planModel ?? null, mode: plan ? (noPlanMode() ? 'default' : 'plan') : mode === 'plan' ? 'default' : codexModeOf(mode) };
         planTurn = plan && !noPlanMode();
         if (!noPlanMode() && planModel && (plan || planSent)) {
@@ -1050,7 +1056,7 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
           startedTurn = started.id;
           joined(clientId, started.id);
         } finally {
-          starting--;
+          if (!--starting) sentBefore.length = 0;
         }
       };
 
