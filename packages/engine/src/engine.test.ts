@@ -562,6 +562,7 @@ describe('engine over a MessagePort', () => {
           previewRewind: async () => ({ available: true, files: [{ path: join(PARSER, 'a.ts'), linesAdded: 3, linesRemoved: 1 }] }),
           rewind: async ({ eventId, mode }) => (calls.push(`rewind:${eventId}:${mode}`), { outcome: 'success', restoredFiles: [join(PARSER, 'a.ts')] }),
         },
+        queue: { withdrawMessage: async () => ({ removed: false }) },
         tasks: {
           list: async () => ({ tasks: [{ type: 'shell', id: 't1', description: 'Dev server', status: 'running', startedAt: '2026-10-30T10:00:00.000Z', attachmentMode: 'detached' }] }),
           cancel: async ({ id }) => (calls.push(`cancel:${id}`), { cancelled: true }),
@@ -689,6 +690,7 @@ describe('engine over a MessagePort', () => {
         agent: { list: async () => ({ agents: [] }) },
         name: { set: async ({ name }) => void calls.push(`name:${sessionId.slice(-1)}:${name}`) },
         history: { listRewindPoints: async () => ({ fileChangeTrackingEnabled: true, points: [] }), previewRewind: async () => ({ available: false, files: [] }), rewind: async () => ({ outcome: 'success', restoredFiles: [] }) },
+        queue: { withdrawMessage: async () => ({ removed: false }) },
         tasks: { list: async () => ({ tasks: [] }), cancel: async () => ({ cancelled: false }) },
       },
     });
@@ -771,6 +773,7 @@ describe('engine over a MessagePort', () => {
             agent: { list: async () => ({ agents: [] }) },
             name: { set: async () => {} },
             history: { listRewindPoints: async () => ({ fileChangeTrackingEnabled: true, points: [] }), previewRewind: async () => ({ available: false, files: [] }), rewind: async () => ({ outcome: 'success', restoredFiles: [] }) },
+            queue: { withdrawMessage: async () => ({ removed: false }) },
             tasks: { list: async () => ({ tasks: [] }), cancel: async () => ({ cancelled: false }) },
           },
         };
@@ -888,6 +891,7 @@ describe('engine over a MessagePort', () => {
             agent: { list: async () => ({ agents: [] }) },
             name: { set: async () => {} },
             history: { listRewindPoints: async () => ({ fileChangeTrackingEnabled: true, points: [] }), previewRewind: async () => ({ available: false, files: [] }), rewind: async () => ({ outcome: 'success', restoredFiles: [] }) },
+            queue: { withdrawMessage: async () => ({ removed: false }) },
             tasks: { list: async () => ({ tasks: [] }), cancel: async () => ({ cancelled: false }) },
           },
         };
@@ -939,6 +943,7 @@ describe('engine over a MessagePort', () => {
           agent: { list: async () => ({ agents: [] }) },
           name: { set: async () => {} },
           history: { listRewindPoints: async () => ({ fileChangeTrackingEnabled: true, points: [] }), previewRewind: async () => ({ available: false, files: [] }), rewind: async () => ({ outcome: 'success', result: null }) } as never,
+          queue: { withdrawMessage: async () => ({ removed: false }) },
           tasks: { list: async () => ({ tasks: [] }), cancel: async () => ({ cancelled: false }) },
         },
       }),
@@ -987,6 +992,7 @@ describe('engine over a MessagePort', () => {
           agent: { list: async () => ({ agents: [] }) },
           name: { set: async () => {} },
           history: { listRewindPoints: async () => ({ fileChangeTrackingEnabled: true, points: [] }), previewRewind: async () => ({ available: false, files: [] }), rewind: async () => ({ outcome: 'success', restoredFiles: [] }) },
+          queue: { withdrawMessage: async () => ({ removed: false }) },
           tasks: { list: async () => ({ tasks: [] }), cancel: async () => ({ cancelled: false }) },
         },
       }),
@@ -3162,6 +3168,7 @@ function copilotSessions(ids = 'aaaaaaaa') {
         agent: { list: async () => ({ agents: [] }) },
         name: { set: async () => {} },
         history: { listRewindPoints: async () => ({ fileChangeTrackingEnabled: false, points: [] }), previewRewind: async () => ({ available: false, files: [] }), rewind: async () => ({ outcome: 'success', restoredFiles: [] }) },
+        queue: { withdrawMessage: async () => ({ removed: false }) },
         tasks: { list: async () => ({ tasks: [] }), cancel: async () => ({ cancelled: false }) },
       },
     } as CopilotSdkSession;

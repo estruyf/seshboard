@@ -74,13 +74,13 @@ export interface VibeAppServer {
 
 /**
  * Why a request failed: Vibe isn't installed, it didn't answer in time, the process ended, Vibe answered with an
- * error (`rpcCode` is its JSON-RPC code), or the server was disposed.
+ * error (`rpcCode` is its code: Vibe's own are words, such as `stale_turn`), or the server was disposed.
  */
 export class VibeServerError extends Error {
   constructor(
     message: string,
     readonly code: 'notInstalled' | 'timeout' | 'exited' | 'rpc' | 'disposed',
-    readonly rpcCode?: number,
+    readonly rpcCode?: number | string,
     /** The error's own `data` (Vibe's `reason`, such as `background_processes_running`). */
     readonly data?: unknown,
   ) {
@@ -273,7 +273,7 @@ export function createVibeAppServer(options: VibeAppServerOptions): VibeAppServe
     clearTimeout(entry.timer);
     if (message.error) {
       const text = typeof message.error.message === 'string' ? message.error.message : 'unknown error';
-      entry.reject(new VibeServerError(`Vibe ${entry.method}: ${text}`, 'rpc', typeof message.error.code === 'number' ? message.error.code : undefined, message.error.data));
+      entry.reject(new VibeServerError(`Vibe ${entry.method}: ${text}`, 'rpc', typeof message.error.code === 'number' || typeof message.error.code === 'string' ? message.error.code : undefined, message.error.data));
     } else {
       entry.resolve(message.result);
     }

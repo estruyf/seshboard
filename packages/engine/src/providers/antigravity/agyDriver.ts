@@ -596,7 +596,10 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
       /** The resume under way: a message and a model change at once share it. */
       let resuming: Promise<void> | null = null;
       const ensureLoaded = async () => {
+        if (closed) throw new Error(CLOSED);
         if (!loaded) await (resuming ??= resume().finally(() => (resuming = null)));
+        // Closed while it resumed.
+        if (closed) throw new Error(CLOSED);
       };
 
       /** The end of the last answered prompt: it is said once its unasked tools are judged. */
@@ -667,9 +670,7 @@ export function agyDriver(options: AgyDriverOptions): AgyDriver {
         // The turn before ends first, with its own checks: they must not stop this one.
         await guard.settled();
         await ending;
-        if (closed) throw new Error(CLOSED);
         await ensureLoaded();
-        if (closed) throw new Error(CLOSED);
         const blocks = acpPrompt(text, attachments, config.cwd);
         const n = live.prompted(blocks);
         events.state('running');
