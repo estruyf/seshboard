@@ -26,6 +26,8 @@ const SESSION_COLUMNS: ReadonlyArray<readonly [table: string, column: string]> =
   ['limit_resumes', 'session_id'],
   // A pinned browser tab's owner is a session id (or the shared owner, which no session has).
   ['browser_tabs', 'owner'],
+  // A folder added in the Access panel belongs to a session id, or to a project's root (which no session has as its id).
+  ['access_folders', 'owner'],
 ];
 
 /**

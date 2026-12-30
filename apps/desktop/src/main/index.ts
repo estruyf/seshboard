@@ -2302,7 +2302,7 @@ ipcMain.handle(IpcChannel.pickFolder, async (event, defaultPath: unknown) => {
   }
   const win = BrowserWindow.fromWebContents(event.sender);
   const options: Electron.OpenDialogOptions = {
-    title: 'Choose a folder for the new session',
+    title: 'Choose a folder',
     properties: ['openDirectory', 'createDirectory'],
     ...(typeof defaultPath === 'string' ? { defaultPath } : {}),
   };

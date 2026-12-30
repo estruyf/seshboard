@@ -1031,10 +1031,17 @@ export const contract = {
       params: z.object({ sessionId: SessionId.optional(), cwd: AbsolutePath, refresh: z.boolean().default(false), reload: z.boolean().default(false), profileId: ProfileId.optional() }),
       result: Capabilities,
     },
-    /** What a session may reach without asking: folders, web sites and its sandbox (the Access panel). */
+    /** What a session may reach without asking: folders, permission rules, web sites and its sandbox (the Access panel). */
     'session.access': { params: z.object({ sessionId: SessionId, cwd: AbsolutePath }), result: SessionAccess },
     /** Takes a site back from a session, or from its whole project: the browser tools ask again there. */
     'session.access.removeSite': { params: z.object({ sessionId: SessionId, site: AccessSite }), result: z.object({}) },
+    /**
+     * Adds a folder to a Claude Code session, as if it were its own, or to every session of its project. A running one
+     * has it at once, and it stays when the session stops and starts again.
+     */
+    'session.access.addFolder': { params: z.object({ sessionId: SessionId, cwd: AbsolutePath, path: AbsolutePath, scope: z.enum(['session', 'project']) }), result: z.object({}) },
+    /** Removes a folder added there (`AccessFolder.added`). One from a settings file or a card stays. */
+    'session.access.removeFolder': { params: z.object({ sessionId: SessionId, cwd: AbsolutePath, path: AbsolutePath, scope: z.enum(['session', 'project']) }), result: z.object({}) },
     /**
      * Drops every cached list of skills and commands, so skills added or removed on disk show up.
      * Running sessions re-read their skill folders when they next list them; windows get `commands.changed`.
