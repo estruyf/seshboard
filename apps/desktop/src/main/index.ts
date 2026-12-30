@@ -22189,6 +22189,8 @@ async function runCanvasStep(win: BrowserWindow): Promise<string> {
     await js(`document.querySelector('${button}').click()`);
     // In a window of its own the session gets the canvas its agent opens too, in the theme's colours.
     if (!(await waitInPage(win, `!document.querySelector('${panel}')`, 3_000))) return 'failed: the canvas did not close before the pop-out';
+    const terminalState = `document.querySelector('[data-current-session] [data-rail-tool="terminal"]')?.dataset.railState`;
+    const terminalBefore = await js(terminalState);
     popOut(sessionId);
     try {
       const own = popouts.get(sessionId)!;
@@ -22207,6 +22209,8 @@ async function runCanvasStep(win: BrowserWindow): Promise<string> {
       await waitInPage(win, `!!document.querySelector('${button}')`, 5_000);
       await js(`document.querySelector('${button}')?.dataset.railState === 'front' && document.querySelector('${button}').click()`);
     }
+    // The terminals of actions that ran before don't open the panel in the new window, which would come back with the session.
+    if ((await js(terminalState)) !== terminalBefore) return `failed: the terminal was ${terminalBefore} before the pop-out and is ${await js(terminalState)} after it`;
     const logged = await call('canvas_log', { canvas: 'smoke-canvas' });
     if (!logged?.text.includes('seshboard Action ask ran')) return `failed: canvas_log said: ${logged?.text}`;
     const guide = await call('canvas_guide', {});

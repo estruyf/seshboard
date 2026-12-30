@@ -77,6 +77,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **The terminal stays closed when you open a session in its own window.** When a project action had run in the session, its terminal opened by itself in the new window, and stayed open when the session came back to the main window.
 - **Links in a companion's thread open in Seshboard's browser.** With the browser on, a link in a thread, in a session you opened inside it, under **Waiting on you** or in **Overview** now opens beside the chat, as in Messages. Before, it went to your default browser, or a pull request opened in the browser of its own session, out of sight. ⌘-click still uses your default browser, and a right-click offers both. The same for a companion on another computer.
 - **The Waiting for you header stays on one line while you select sessions.** The total waiting time makes room for **Select all**, and comes back when you stop selecting.
 - **Duties in a companion's settings no longer leaves half the page empty.** In **Settings › Companions**, a click on **Duties**, or another button in that row, could push the whole page up, with no way back to the top. It now scrolls to that part only, and you can scroll back.

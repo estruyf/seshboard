@@ -597,8 +597,11 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
 
   // Setup and project actions open their own terminal tab: show it as soon as one starts.
   const actionTerminals = useTerminals((s) => [...s.terminals.values()].filter((t) => t.sessionId === sessionId && t.kind === 'action').map((t) => t.id).join(','));
+  const terminalsLoaded = useTerminals((s) => s.loaded);
   const seenActionTerminals = useRef<Set<string> | null>(null);
   useEffect(() => {
+    // A window that just opened (a pop-out) has no list yet: the terminals in its first one aren't new.
+    if (!terminalsLoaded) return;
     const ids = actionTerminals ? actionTerminals.split(',') : [];
     if (seenActionTerminals.current === null) {
       seenActionTerminals.current = new Set(ids);
@@ -610,7 +613,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
       useTerminals.getState().togglePanel(sessionId, true);
       useTerminals.getState().setActive(sessionId, fresh.at(-1)!);
     }
-  }, [actionTerminals, sessionId]);
+  }, [actionTerminals, terminalsLoaded, sessionId]);
   const items = useMemo(() => buildDisplayItems(messages), [messages]);
   /** What Seshboard stopped in this session, one card per reason. */
   const blocked = useMemo(() => blockedNotices(messages), [messages]);
