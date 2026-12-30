@@ -898,6 +898,69 @@ describe('vibeDriver', () => {
     await session.close();
   });
 
+  /** What Vibe answers for a session it opened with this policy. */
+  const openedWith = (policy: string) => ({ state: { ...state(S).state, session: { ...state(S).state.session, approvalPolicy: { name: policy } } } }) as never;
+
+  it('has the mode you pick while it opens a crashed session again before the message, not the one it opened with', async () => {
+    const { server, driver } = setup();
+    const { events, modes } = recorder();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'bypassPermissions' }, events);
+    server.exit();
+    let opened = () => {};
+    server.setHandler('session/resume', ({ agentConfig }) => new Promise((resolve) => (opened = () => resolve(openedWith((agentConfig as { approvalPolicy: string }).approvalPolicy)))));
+    const sent = session.send('one', []);
+    await vi.waitFor(() => expect(server.calls.at(-1)?.method).toBe('session/resume'));
+    await session.setMode('default');
+    opened();
+    await sent;
+    const after = server.calls.slice(server.calls.findIndex((c) => c.method === 'session/resume') + 1).map((c) => c.method);
+    expect(after.slice(0, 1)).toEqual(['session/approvalPolicy/update']);
+    expect(server.calls.find((c) => c.method === 'session/approvalPolicy/update')!.params).toEqual({ sessionId: S, approvalPolicy: 'ask' });
+    expect(after.at(-1)).toBe('turn/start');
+    expect(modes).toEqual([]);
+    await session.close();
+  });
+
+  it('has the last one before the message when you pick another while Vibe takes the first', async () => {
+    const { server, driver, calls } = setup();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'bypassPermissions' }, recorder().events);
+    server.exit();
+    server.setHandler('session/resume', async () => (await session.setMode('acceptEdits'), state(S) as never));
+    server.setHandler('session/approvalPolicy/update', async ({ approvalPolicy }) => {
+      if (approvalPolicy === 'accept-edits') await session.setMode('default');
+      return {};
+    });
+    await session.send('one', []);
+    expect(calls('session/approvalPolicy/update').map((c) => (c as { approvalPolicy: string }).approvalPolicy)).toEqual(['accept-edits', 'ask']);
+    expect(server.calls.at(-1)?.method).toBe('turn/start');
+    await session.close();
+  });
+
+  it('sends nothing when it refuses that mode, and opens in it for the next message', async () => {
+    const { server, driver, calls } = setup();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'bypassPermissions' }, recorder().events);
+    server.exit();
+    server.setHandler('session/resume', async () => (await session.setMode('default'), state(S) as never));
+    server.setHandler('session/approvalPolicy/update', () => Promise.reject(new Error('unknown policy')));
+    await expect(session.send('one', [])).rejects.toThrow('unknown policy');
+    expect(calls('turn/start')).toEqual([]);
+    server.setHandler('session/resume', () => state(S) as never);
+    await session.send('one', []);
+    expect(calls('session/resume').at(-1)).toMatchObject({ agentConfig: { approvalPolicy: 'ask' } });
+    await session.close();
+  });
+
+  it('has the model and the effort you pick after a crash before the next message', async () => {
+    const { session, server, calls } = await crashedSession();
+    await session.setModel('quick');
+    await session.setEffort!('high');
+    expect(calls('config/model/write')).toEqual([]);
+    await session.send('one', []);
+    expect(calls('config/model/write')).toEqual([{ sessionId: S, modelAlias: 'quick', sessionOnly: true }, { sessionId: S, modelAlias: 'quick', reasoningEffort: 'high', sessionOnly: true }]);
+    expect(server.calls.at(-1)?.method).toBe('turn/start');
+    await session.close();
+  });
+
   it('shares the resume between a message and a rewind', async () => {
     const { session, calls } = await crashedSession();
     await Promise.all([session.rewind!('t-1~e-1', true), session.send('one', [])]);

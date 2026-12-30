@@ -100,6 +100,8 @@ export interface ChatThreads {
   names: ReadonlyMap<string, readonly string[]>;
   /** The thread the last turn is in, so what the companion writes now goes there; null: the chat. */
   live: string | null;
+  /** Where each turn belongs, by the key of its first item: a thread's root, or null for the chat. */
+  homes: ReadonlyMap<string, string | null>;
 }
 
 /** The tool's own name, without its MCP server's (`mcp__seshboard__start_session`). */
@@ -224,8 +226,10 @@ const isAgents = (item: ChatItem) => item.as === 'message' && (item.peer === tru
 export const STEER_GAP_MS = 5 * 60_000;
 
 /** Whether the message at `index` is an agent's that the companion read before or between the steps of your turn: that turn goes on. */
-function steeredIn(items: readonly ChatItem[], index: number): boolean {
-  if (!isAgents(items[index]!)) return false;
+const steeredIn = (items: readonly ChatItem[], index: number): boolean => isAgents(items[index]!) && goesOn(items, index);
+
+/** Whether the companion read the message at `index`, from anyone, before or between the steps of the turn before it. */
+function goesOn(items: readonly ChatItem[], index: number): boolean {
   let before = index - 1;
   while (before >= 0 && (items[before]!.as === 'relay' || items[before]!.as === 'card')) before--;
   const last = items[before];
@@ -287,6 +291,7 @@ export function readThreads(items: readonly ChatItem[], jobs: readonly ThreadJob
   // Sessions older than what is here have no root, until a report on one comes.
   const begins = items.find((item) => item.at !== null)?.at ?? Infinity;
   let live: string | null = null;
+  const homes = new Map<string, string | null>();
   let nextLoose = loose.findIndex((job) => job.startedAt >= begins);
   const hangLoose = (at: number | null) => {
     // One from before its first words here waits for them.
@@ -379,10 +384,52 @@ export function readThreads(items: readonly ChatItem[], jobs: readonly ThreadJob
         threadAt(root).elsewhere.push({ key: item.key, at: item.at, root: here });
       }
     });
+    homes.set(first.key, home);
     if (first.as === 'message') live = home;
   }
   hangLoose(Infinity);
-  return { threads, threadOf, inChat, rootOf, starts, queued, names, live, loose: loose.map((job) => ({ id: job.id, at: job.startedAt, root: rootOf.get(job.id) ?? null, ...(after.has(job.id) ? { after: after.get(job.id)! } : {}) })) };
+  return { threads, threadOf, inChat, rootOf, starts, queued, names, live, homes, loose: loose.map((job) => ({ id: job.id, at: job.startedAt, root: rootOf.get(job.id) ?? null, ...(after.has(job.id) ? { after: after.get(job.id)! } : {}) })) };
+}
+
+/** A permission, question or plan of the companion's own session, as its place in the conversation is read. */
+export interface ChatRequest {
+  /** The call it is about, when the conversation has it by that id. */
+  toolUseId?: string | null | undefined;
+  /** One of its subagents asks. */
+  subagent?: boolean | undefined;
+  createdAt: number;
+}
+
+const AGENT_TOOLS = new Set(['Agent', 'Task']);
+/** A subagent that works on by itself: its call has its result at once. */
+const inBackground = (tool: PlainTool) => /async agent launched/i.test(tool.result?.text ?? '');
+
+/**
+ * The thread a request of the companion's own belongs to: the one whose message the turn answers that asks. Null for
+ * the chat: a turn there, and one that took in messages from more than one place, where nothing says which it is for.
+ */
+export function threadOfRequest(items: readonly ChatItem[], asks: Pick<ChatThreads, 'homes'>, request: ChatRequest): string | null {
+  /** Every place the turn at `index` had messages from by then: messages that came in between its steps too. */
+  const places = (index: number): Set<string | null> => {
+    const found = new Set<string | null>();
+    for (let i = index; i >= 0; i--) {
+      const home = asks.homes.get(items[i]!.key);
+      if (home === undefined) continue;
+      found.add(home);
+      if (items[i]!.as !== 'message' || !goesOn(items, i)) break;
+    }
+    return found;
+  };
+  const before = (at: number) => items.findLastIndex((item) => item.as !== 'relay' && item.as !== 'card' && (item.at === null || item.at <= at));
+  const call = request.toolUseId ? items.findIndex((item) => item.tool?.id === request.toolUseId) : -1;
+  let from = [call >= 0 ? call : before(request.createdAt)];
+  if (request.subagent && call < 0) {
+    // Its own steps are not in the conversation: the call that started it is, and more than one can be at work.
+    const at = items.flatMap((item, i) => (item.tool && AGENT_TOOLS.has(item.tool.name) && (!item.tool.result || inBackground(item.tool)) && (item.at === null || item.at <= request.createdAt) ? [i] : []));
+    if (at.length) from = at;
+  }
+  const found = new Set(from.flatMap((index) => [...places(index)]));
+  return found.size === 1 ? [...found][0]! : null;
 }
 
 /** One of its questions, where it was asked. */

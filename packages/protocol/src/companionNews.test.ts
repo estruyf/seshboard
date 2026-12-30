@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { readThreads, type ChatItem, type ThreadJob } from './companionAsks.ts';
-import { chatNews, newsLabel, newsMarks, newsOutside, newsSide, newsSince, newsWords, pillPlaces, nextNews, placeOfWaiting, type ChatNews, type ChatNewsInput } from './companionNews.ts';
+import { askedInThreads, chatNews, newsLabel, newsMarks, newsOutside, newsSide, newsSince, newsWords, pillPlaces, nextNews, placeOfWaiting, type ChatNews, type ChatNewsInput } from './companionNews.ts';
 import type { WaitingItem } from './companionWaiting.ts';
 
 const JOBS: ThreadJob[] = ['a', 'b', 'c'].map((id, i) => ({ id, sessionId: `session-${id}`, title: `Session ${id.toUpperCase()}`, startedAt: i * 100 + 11 }));
@@ -135,5 +135,24 @@ describe('newsLabel', () => {
     expect(newsLabel([one({ fresh: 3 })])).toEqual({ needs: null, fresh: '1 thread with new replies' });
     expect(newsLabel([one({ needs: 1, fresh: 2 }), one({ fresh: 1 }), one({ fresh: 1 })])).toEqual({ needs: '1 needs you', fresh: '2 threads with new replies' });
     expect(newsWords([one({ needs: 2 }), one({ fresh: 1 })], 'above')).toBe('2 need you, 1 thread with new replies, above');
+  });
+});
+
+describe('a request of its own chat', () => {
+  const own = (id: string) => call({ kind: 'own', id, key: `own:${id}` });
+  const quiet = { seen: { 'you-0': 9_999, 'you-1': 9_999 } };
+
+  it('points to its thread once, and to nothing when it belongs to none', () => {
+    const requests = new Map([['r1', 'you-1']]);
+    expect(placeOfWaiting(input({ requests }), own('r1'))).toEqual({ key: 'you-1', thread: 'you-1' });
+    expect(placeOfWaiting(input({ requests }), own('r2'))).toBeNull();
+    const news = chatNews(input({ ...quiet, requests, waiting: { call: [own('r1'), own('r2')] } }));
+    expect(news.map((one) => [one.key, one.thread, one.needs])).toEqual([['you-1', 'you-1', 1]]);
+  });
+
+  it('has the questions that wait in a thread, not those put off, answered or in the chat', () => {
+    const ask = (id: string, later = false) => ({ open: { id, later } });
+    const asked = new Map([['plain', [ask('chat')]], ['report-0', [ask('thread'), ask('later', true), { open: null }]]]);
+    expect(askedInThreads({ ...input(), asked }).map((one) => [one.asked.open?.id, one.root, one.key])).toEqual([['thread', 'you-0', 'report-0']]);
   });
 });

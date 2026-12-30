@@ -22,12 +22,18 @@ export interface ChatRoom {
   canvasWidth: number;
 }
 
+/** Half of what the chat and its thread share: never so much that the chat goes under its minimum, unless the thread would. */
+const halfOf = (shared: number): number => Math.max(COMPANION_THREAD_MIN, Math.min(Math.floor(shared / 2), shared - CHAT_MIN));
+
 /**
  * What fits. `room`: the session's body less the panels of other tools (null: not measured, everything fits).
  * `thread`, `canvas`: how wide you made them; null for none. `wantsCanvas`: you pressed the canvas's button while a
- * thread is open, so the canvas stays and the thread goes over the chat instead.
+ * thread is open, so the canvas stays and the thread goes over the chat instead. `half`: the thread is as wide as the
+ * chat, whatever `thread` says; where half is too little for either, the chat keeps its minimum and then the thread its own.
  */
-export function chatRoom({ room, thread, canvas, wantsCanvas = false }: { room: number | null; thread: number | null; canvas: number | null; wantsCanvas?: boolean }): ChatRoom {
+export function chatRoom({ room, thread: side, canvas, wantsCanvas = false, half = false }: { room: number | null; thread: number | null; canvas: number | null; wantsCanvas?: boolean; half?: boolean }): ChatRoom {
+  const fitsCanvas = room !== null && canvas !== null && room - CHAT_MIN >= COMPANION_THREAD_MIN + Math.min(CANVAS_MIN, canvas);
+  const thread = half && side !== null && room !== null ? halfOf(room - (fitsCanvas ? canvas : 0)) : side;
   const wide = { thread: thread ?? COMPANION_THREAD_MIN, canvasWidth: canvas ?? CANVAS_MIN };
   if (room === null) return { beside: true, canvas: canvas !== null, ...wide };
   const leastCanvas = Math.min(CANVAS_MIN, wide.canvasWidth);

@@ -114,7 +114,7 @@ describe('listWorktrees', () => {
     expect(byName(list, 'empty')).toMatchObject({ ahead: 0, merged: false, unpushed: 0 });
     expect(byName(list, 'gone')).toMatchObject({ missing: true, uncommitted: 0 });
     for (const w of list.worktrees) expect(w.pr).toBeNull();
-  }, 20_000);
+  });
 
   it('lists a worktree outside .claude/worktrees, but not as one Claude Code made', async () => {
     const outside = await addWorktree('side', join(dir, 'side-checkout'));
@@ -175,7 +175,7 @@ describe('readWorktrees', () => {
     // listWorktrees is the same facts, all of them, in one call.
     const full = await listWorktrees(repo);
     expect(full.worktrees.map(({ lastActivity: _a, ...w }) => w)).toEqual(read.worktrees.map(({ lastActivity: _a, ...w }) => w));
-  }, 30_000);
+  });
 
   it('refuses to judge a removal on placeholders, and removes from the quick look after counting the changes itself', async () => {
     const tree = await addWorktree('judged');
@@ -188,7 +188,7 @@ describe('readWorktrees', () => {
     const [refused] = await removeWorktrees(repo, [{ path: tree, deleteBranch: false, recoveryRef: false }], { activity: () => [], release: async () => {} });
     expect(refused).toMatchObject({ ok: false, code: 'UNCOMMITTED' });
     expect(existsSync(tree)).toBe(true);
-  }, 20_000);
+  });
 
   it('says so when git could not read a worktree, instead of calling it clean and pushed', async () => {
     const tree = await addWorktree('vanishing');
@@ -199,7 +199,7 @@ describe('readWorktrees', () => {
     const facts = await quick.facts(tree);
     expect(facts).toMatchObject({ unreadable: true, merged: false, pushed: false });
     expect(mergeFacts(quick.list, [facts]).worktrees.find((w) => w.path === tree)).toMatchObject({ unreadable: true });
-  }, 20_000);
+  });
 
   it('reads pushed against a fetch that happened after the list', async () => {
     const tree = await addWorktree('later');
@@ -212,7 +212,7 @@ describe('readWorktrees', () => {
     await run(repo, 'fetch', '-q', '--prune');
     const facts = await quick.facts(tree);
     expect(facts).toMatchObject({ upstream: null, ahead: 1, unpushed: 1, pushed: false });
-  }, 20_000);
+  });
 });
 
 describe('removeWorktrees', () => {

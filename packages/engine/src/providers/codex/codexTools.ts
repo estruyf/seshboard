@@ -101,6 +101,8 @@ export function reviewTarget(text: string): ReviewTarget | null {
 
 export const REVIEW_NO_IMAGES = "Codex's review takes no images. Send /review on its own, or with words.";
 
+export const REVIEW_NOT_SET = 'Codex did not take the mode and model of this session, so the review did not start. Update Codex, or send a message first and ask for the review in it.';
+
 export const REVIEW_NOT_STEERED = 'Codex reviews between turns: send /review when this turn ends, or add it to Up next.';
 
 /** Whether a message is `/compact` (nothing after it: Codex's compaction takes no instructions). */
