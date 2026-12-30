@@ -18389,6 +18389,19 @@ function writeSmokeFork(source: string, parent: string): { id: string; file: str
 }
 
 /**
+ * Removes files the engine watches and waits until the page shows it (`gone`). macOS can drop a file event when other
+ * watchers open or close at that moment, so they are written and removed again.
+ */
+async function removeWatched(win: BrowserWindow, files: readonly string[], gone: string): Promise<boolean> {
+  for (let i = 0; i < 4; i++) {
+    if (i > 0) for (const file of files) writeFileSync(file, '{}');
+    for (const file of files) rmSync(file, { force: true });
+    if (await waitInPage(win, gone, 4_000)) return true;
+  }
+  return false;
+}
+
+/**
  * Six forks of a demo session, one pinned and two unread: under their parent they show by state, a label closes its group
  * with a click and opens it with →, the closed parent says what is to review, a group set to start closed does, and with
  * Group sub-sessions by state off they are one plain list.
@@ -18492,8 +18505,7 @@ async function runSubSessionGroupsStep(win: BrowserWindow): Promise<string> {
   } finally {
     updatePreferences({ subSessionGroups: before.subSessionGroups, subSessionGroupsClosed: before.subSessionGroupsClosed });
     rmSync(waiting, { force: true });
-    for (const { file } of forks) rmSync(file, { force: true });
-    await waitInPage(win, `!${row}?.querySelector('[data-row-sub-sessions]')`, 8_000);
+    if (forks.length) await removeWatched(win, forks.map((f) => f.file), `!${row}?.querySelector('[data-row-sub-sessions]')`);
   }
 }
 
@@ -18516,16 +18528,8 @@ async function runClaudeAppSubSessionsStep(win: BrowserWindow): Promise<string> 
   const files = [join(folder, 'local_smoke-parent.json'), join(folder, 'local_smoke-child.json')];
   const row = `document.querySelector('[data-session-list] [data-session-id="${parent}"]')`;
   const nested = `!!document.querySelector('[data-session-list] [data-tree-child-row] [data-session-id="${child}"]')`;
-  let forkFile: string | null = null;
-  /** Removes the Claude app's files and waits until the child is on its own. macOS can drop this event too, so again. */
-  const unlinked = async () => {
-    for (let i = 0; i < 4; i++) {
-      if (i > 0) for (const file of files) writeFileSync(file, '{}');
-      for (const file of files) rmSync(file, { force: true });
-      if (await waitInPage(win, `!${nested} && !!document.querySelector('[data-session-list] [data-session-id="${child}"]') && !${row}?.querySelector('[data-row-sub-sessions]')`, 4_000)) return true;
-    }
-    return false;
-  };
+  /** Without `files` the child is on its own and the parent has no sub-sessions. */
+  const unlinked = () => removeWatched(win, files, `!${nested} && !!document.querySelector('[data-session-list] [data-session-id="${child}"]') && !${row}?.querySelector('[data-row-sub-sessions]')`);
   try {
     mkdirSync(folder, { recursive: true });
     writeFileSync(files[0]!, JSON.stringify({ sessionId: 'local_smoke-parent', cliSessionId: parent, title: 'Refactor auth middleware' }));
@@ -18555,7 +18559,7 @@ async function runClaudeAppSubSessionsStep(win: BrowserWindow): Promise<string> 
     const source = readdirSync(projects).map((dir) => join(projects, dir, `${parent}.jsonl`)).find((file) => existsSync(file));
     if (!source) return 'the parent’s transcript is not in the demo home';
     const { id: forkId, file } = writeSmokeFork(source, parent);
-    forkFile = file;
+    files.push(file);
     if (!(await waitInPage(win, `${row}?.querySelector('[data-row-sub-sessions]')?.dataset.rowSubSessions === '1' && !!${row}.querySelector('[data-tree-toggle]')`, 10_000))) return 'the parent’s row did not count the fork';
     if ((await js(`${row}.querySelector('[data-tree-toggle]').dataset.treeToggle`)) !== 'true') await js(`${row}.querySelector('[data-tree-toggle]').click()`);
     const fork = `document.querySelector('[data-session-list] [data-tree-child-row] [data-session-id="${forkId}"]')`;
@@ -18565,7 +18569,6 @@ async function runClaudeAppSubSessionsStep(win: BrowserWindow): Promise<string> 
     if (!(await waitInPage(win, `!!${forkBar} && ${forkBar}.innerText.includes('Forked from')`, 5_000))) return 'the fork’s view does not say Forked from its parent';
     return 'ok: the child nested under its parent, whose row said 1 sub-session; Started by named the parent and Open opened it; without the files the child stood on its own again; a fork with forkedFrom nested too and said Forked from';
   } finally {
-    if (forkFile) rmSync(forkFile, { force: true });
     // The step after this one starts from the same parent without sub-sessions.
     if (existsSync(folder)) await unlinked();
     if (smokeSessionId) {
