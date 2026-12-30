@@ -137,6 +137,7 @@ import { bestMatches } from '../system/files.ts';
 import { leavesFolder, type GrepQuery, type GrepResult } from '../system/grep.ts';
 import { usuallySecret } from '../system/secretFiles.ts';
 import { Pairing } from './pairing.ts';
+import { peerLine } from './peerLine.ts';
 import { noFullAccess, RemoteServer } from './remoteServer.ts';
 import { nextFreePort } from './freePort.ts';
 import { RemoteLog } from './remoteLog.ts';
@@ -566,6 +567,9 @@ interface Watch {
 /** Settings only the policy for agents reads (#419): a change to them leaves the server and the tunnel running. */
 const POLICY_SETTINGS: ReadonlySet<string> = new Set(['agents', 'agentMessagesPerHour', 'agentMessagesWithoutYou']);
 
+/** Room for a refusal with two sessions' titles (200 characters each) and its reason. */
+const LOG_LINE_MAX = 1_000;
+
 export class RemoteHub {
   readonly devices: DeviceStore;
   /** The pull requests being created for another computer, by job: which one hears how it goes (`git.pr`), by its own id for it. */
@@ -659,7 +663,7 @@ export class RemoteHub {
     changed: () => this.emitAppUpdate(),
   });
 
-  /** Every Remote log line: to the app's windows, and to `remote.log` when the engine keeps one. */
+  /** Every Remote log line, its server's too: to the app's windows, and to `remote.log` when the engine keeps one. The names and titles in it can be another device's own words, so it stays one line, cut short. */
   private readonly log: RemoteHubOptions['log'];
   /** The engine's companions, or none (a hub without them: tests, an older engine). */
   private companions(): NonNullable<RemoteHubOptions['companions']> {
@@ -673,8 +677,9 @@ export class RemoteHub {
   constructor(private readonly options: RemoteHubOptions) {
     const file = options.logFile ? new RemoteLog(options.logFile) : null;
     this.log = (level, message) => {
-      options.log(level, message);
-      file?.write(level, message);
+      const line = peerLine(message, LOG_LINE_MAX);
+      options.log(level, line);
+      file?.write(level, line);
     };
     this.devices = new DeviceStore(options.db);
     this.origins = new SessionOrigins(options.db);

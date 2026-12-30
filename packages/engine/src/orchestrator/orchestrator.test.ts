@@ -620,6 +620,17 @@ describe('Orchestrator: a session that asks to start one on another computer', (
     expect(other.asks[0]!.ask.offerAlways).toBeUndefined();
   });
 
+  it('logs a start there without the characters nobody sees in its title', async () => {
+    const { computers, localProject } = remote();
+    const logged: string[] = [];
+    const { orchestrator, answer } = setup({ computers, localProject, startAllows: allowStore().startAllows, log: (_level, line) => void logged.push(line) });
+    answer('always');
+    const args = { title: 'Fix\u202ethe login', prompt: 'a', computer: 'mystic' };
+    await orchestrator.startChild('plain', args, OWN);
+    await orchestrator.startChild('plain', args, OWN);
+    expect(logged.filter((l) => l.includes('Fix the login'))).toEqual([expect.stringContaining(' started "'), expect.stringContaining(' without a card'), expect.stringContaining(' started "')]);
+  });
+
   it('keeps nothing on a plain Allow, and asks for another computer or project', async () => {
     const { computers, localProject } = remote();
     const { allows, startAllows } = allowStore();

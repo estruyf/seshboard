@@ -127,21 +127,15 @@ export function writeCompanionsThere(rows: readonly CompanionsThere[]): string[]
  * computer is away (it waits in the outbox then). In memory, refreshed by each listing and lookup.
  */
 export class CompanionsSeen {
-  private readonly byComputer = new Map<string, { computer: string; companions: CompanionThere[] }>();
+  private readonly byComputer = new Map<string, CompanionThere[]>();
 
   remember(rows: readonly CompanionsThere[]): void {
-    for (const row of rows) if ('companions' in row) this.byComputer.set(row.computerId, { computer: row.computer, companions: row.companions });
+    for (const row of rows) if ('companions' in row) this.byComputer.set(row.computerId, row.companions);
   }
 
-  /** The companion `name` on the computer called `computer` (by name or id), as last seen. */
-  find(computer: string, name: string): { computerId: string; computer: string; companion: CompanionThere } | null {
-    const lower = computer.toLowerCase();
-    for (const [computerId, entry] of this.byComputer) {
-      if (computerId !== computer && entry.computer.toLowerCase() !== lower) continue;
-      const companion = entry.companions.find((c) => c.name.toLowerCase() === name.toLowerCase());
-      return companion ? { computerId, computer: entry.computer, companion } : null;
-    }
-    return null;
+  /** The companion `name` on the computer with this id (a name can be another computer's too), as last seen. */
+  find(computerId: string, name: string): CompanionThere | null {
+    return this.byComputer.get(computerId)?.find((c) => c.name.toLowerCase() === name.toLowerCase()) ?? null;
   }
 }
 

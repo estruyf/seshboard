@@ -90,7 +90,7 @@ Opens the companion as a click on its face on the rail does: its own view for a 
 |---|---|
 | `name` | The companion's name, ignoring case. When a companion here and one on a paired computer share the name, the one here opens. |
 | `id` | The companion's ID, for a link that keeps working after a rename. A link needs `name` or `id`. With both, `id` wins and `name` is a fallback. |
-| `computer` | A paired computer, by its name (ignoring case) or ID: the companion on that computer. |
+| `computer` | A paired computer, by its ID or name (ignoring case): the companion on that computer. When two computers have the same name, use the ID or give one another name in Settings › Remote. |
 | `message` | Text for the companion's message box, URL-encoded, at most 5,000 characters. It is never sent: you read it and press Enter, as with a `new-session` link. |
 
 An unknown name or ID, an unknown computer, or a computer that is offline brings the window up with a message that says so. Nothing else changes.

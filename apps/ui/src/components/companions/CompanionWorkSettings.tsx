@@ -1,6 +1,6 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Lock } from 'lucide-react';
-import { briefDays, briefRule, briefStatusLine, doingLine, effectiveAct, MAX_TOKENS, MAX_WAKES, noLookLine, RULE_TOOL_LABELS, WAKE_EVENT_TEXT, WAKE_EVENTS, wakeRuleNeeds, WEEK_ORDER, WORK_MODE_TEXT, WORK_MODES, type CompanionWork, type NamedCompanion, type RuleTool, type WakeEvent, type WakeSetting, type WorkLimits } from '@seshboard/protocol/client';
+import { briefDays, briefRule, briefStatusLine, doingLine, effectiveAct, MAX_TOKENS, MAX_WAKES, namedApart, noLookLine, pickComputer, RULE_TOOL_LABELS, WAKE_EVENT_TEXT, WAKE_EVENTS, wakeRuleNeeds, WEEK_ORDER, WORK_MODE_TEXT, WORK_MODES, type CompanionWork, type NamedCompanion, type RuleTool, type WakeEvent, type WakeSetting, type WorkLimits } from '@seshboard/protocol/client';
 import { useComputers } from '../../state/computersStore.ts';
 import { useCompanionCards } from '../../state/companionCardsStore.ts';
 import { openRow } from '../../state/useRemoteRows.ts';
@@ -254,7 +254,8 @@ function WakesOnRow({ companion, work, onChange }: { companion: NamedCompanion; 
           const text = WAKE_EVENT_TEXT[event];
           const act = effectiveAct(work.mode, setting);
           const needs = wakeRuleNeeds(event, act, companion.rules);
-          const doing = act === 'do' ? doingLine(event, setting) : null;
+          const releaseOn = setting.computer ? pickComputer(computers, setting.computer) : null;
+          const doing = act === 'do' ? doingLine(event, setting.computer ? (releaseOn?.name ?? 'a computer') : null) : null;
           return (
             <div key={event} role="row" className="grid grid-cols-[auto_minmax(0,1fr)_9rem] items-start gap-x-3 rounded-lg px-1.5 py-1.5 hover:bg-border/45 @max-[560px]:grid-cols-[auto_minmax(0,1fr)]" data-companion-wake={event} data-companion-wake-act={act}>
               <span role="cell" className="pt-0.5">
@@ -274,8 +275,10 @@ function WakesOnRow({ companion, work, onChange }: { companion: NamedCompanion; 
                       <Select
                         className={SELECT_FIELD}
                         label="Release on"
-                        value={setting.computer ?? ''}
-                        options={[{ value: '', label: 'This computer' }, ...computers.map((c) => ({ value: c.name, label: c.name }))]}
+                        value={releaseOn?.id ?? setting.computer ?? ''}
+                        // The computer it was set to isn't paired any more, or more than one has its name.
+                        placeholder="Pick a computer"
+                        options={[{ value: '', label: 'This computer' }, ...namedApart(computers).map((c) => ({ value: c.id, label: c.name }))]}
                         onChange={(computer) => set(event, { computer: computer || null })}
                       />
                     )}

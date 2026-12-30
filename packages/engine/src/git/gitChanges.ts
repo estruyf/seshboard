@@ -43,6 +43,16 @@ export function gitBytes(cwd: string, args: string[], options: GitOptions = {}):
   return run(cwd, args, options, 'buffer');
 }
 
+/**
+ * The path in `git rev-parse`'s answer to one question. rev-parse has no `-z` and a folder's name can hold a line break,
+ * so ask for one path at a time. Throws when it can't be read as text: another path would stand in for it.
+ */
+export function onePath(answer: string): string {
+  const path = answer.replace(/\n$/, '');
+  if (!path || path.includes('\ufffd')) throw new Error('git gave a path that can’t be read');
+  return path;
+}
+
 interface GitOptions {
   env?: Record<string, string>;
   allowExitCodes?: number[];

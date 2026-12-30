@@ -308,6 +308,8 @@ export interface CompanionsDeps {
     find(sessionId: string, computer: string, query: string | null, limit: number, projectRoot: string): Promise<OrchestratorToolResult>;
     read(sessionId: string, computer: string, remoteId: string): Promise<OrchestratorToolResult>;
     computers(sessionId: string, projectRoot: string | undefined): Promise<OrchestratorToolResult>;
+    /** The id of the paired computer a setting names, by its id or (one saved before that) its name; null when it isn't one computer. */
+    computerId(saved: string): string | null;
   };
   /**
    * #419's paths for what a companion started and is linked with (`AgentLinks`): a started session becomes a link row
@@ -445,14 +447,14 @@ function fireActions(fire: WakeFire): CardAction[] {
   ];
 }
 
-/** What a Do it turn is asked: the event, what to do, and to report each action. */
-function eventPrompt(name: string, fire: WakeFire, setting: { computer?: string | null }): string {
+/** What a Do it turn is asked: the event, what to do (on which paired computer; null for this one), and to report each action. */
+function eventPrompt(name: string, fire: WakeFire, computerId: string | null): string {
   const doing = WAKE_EVENT_TEXT[fire.event].doing ?? 'tell the user';
   const what: Record<WakeEvent, string> = {
     'follow-up': `Message the session ${fire.sessionId ?? ''} with message_session to commit its work and push it to dev, as the user set this event to do.`,
     'ci-twice': 'Start one session with start_session in its project to find and fix the failing step.',
     'new-prs': 'Start one session with start_session in its project to review the pull request and report back.',
-    'beta-commits': `Start one session with start_session in its project to release a beta${setting.computer ? `, with computer "${setting.computer}"` : ''}, following the project's release steps.`,
+    'beta-commits': `Start one session with start_session in its project to release a beta${computerId ? `, with computer "${computerId}"` : ''}, following the project's release steps.`,
     'automation-failed': 'Run the failed trigger or schedule again once, with check_trigger_now or run_schedule_now.',
     'question-unanswered': 'Remind the user once.',
   };
@@ -1550,8 +1552,15 @@ export class Companions {
     if (!checked) throw new Error('That is no setting for how it works.');
     const agent = this.agent(companion.profileId);
     if (checked.mode !== 'on-demand' && !agent.look) throw new Error(noLookLine(agent.name));
-    this.deps.store.setWork(id, withEventSince(companion.work, checked, this.deps.store.clock()));
+    this.deps.store.setWork(id, withEventSince(companion.work, this.releaseById(checked), this.deps.store.clock()));
     this.deps.changed();
+  }
+
+  /** The same work, with the id of the computer a beta goes to where it was saved by a name one paired computer has. */
+  private releaseById(work: CompanionWork): CompanionWork {
+    const beta = work.events['beta-commits'];
+    const id = beta.computer ? this.deps.elsewhere?.computerId(beta.computer) : null;
+    return id && id !== beta.computer ? { ...work, events: { ...work.events, 'beta-commits': { ...beta, computer: id } } } : work;
   }
 
   /** A kept skip of its brief, or null. */
@@ -1616,6 +1625,11 @@ export class Companions {
     if (this.deps.store.wakeLater(now)) this.deps.changed();
     for (const companion of this.deps.store.list()) {
       try {
+        const work = this.releaseById(companion.work);
+        if (work !== companion.work) {
+          this.deps.store.setWork(companion.id, work);
+          this.deps.changed();
+        }
         this.tickDuties(companion, now);
         const step = briefStep(companion.work, { last: companion.lastLookAt, since: companion.lookSince ?? companion.createdAt, skip: this.skipOf(companion), held: this.workHoldOf(companion, 'brief', now), running: this.looking.has(companion.id) }, now);
         if (step.kind === 'run') void this.lookNow(companion.id);
@@ -2490,8 +2504,8 @@ export class Companions {
 
   /**
    * One event that happened: Tell me puts a card in its chat (no turn, no tokens); Do it (Proactive, with the rules it
-   * needs on Allow) runs a turn that acts and reports each action on a "did on its own" card. Do it without its rules
-   * tells instead, and says why.
+   * needs on Allow) runs a turn that acts and reports each action on a "did on its own" card. Do it without its rules,
+   * or on a computer that can't be told, tells instead, and says why.
    */
   async handleFire(companion: StoredCompanion, fire: WakeFire): Promise<void> {
     const setting = companion.work.events[fire.event];
@@ -2499,13 +2513,17 @@ export class Companions {
     const missing = wakeRuleNeeds(fire.event, act, this.deps.store.rulesOf(companion.id));
     this.deps.store.fire(companion.id, fire.key);
     const label = WAKE_EVENT_TEXT[fire.event].before;
-    if (act === 'do' && !missing.length && this.deps.runWork && companion.sessionId) {
+    // By its id, so never on another computer that took its name. A name from before ids were saved becomes one at the
+    // first `tick` it fits one computer: whether that one took the name over before then can't be told.
+    const computerId = setting.computer ? (this.deps.elsewhere?.computerId(setting.computer) ?? null) : null;
+    const lost = !!setting.computer && !computerId;
+    if (act === 'do' && !missing.length && !lost && this.deps.runWork && companion.sessionId) {
       const allowed = new Set<string>([...WAKE_EVENT_TEXT[fire.event].needs, 'report_action', 'notify_me', 'list_sessions', 'read_session', 'list_projects', 'read_notes', 'find_sessions']);
-      const ran = await this.runOwn(companion, { kind: 'event', ref: fire.event, source: `event:${fire.event}`, because: `“${label}” is on Do it.`, allowed, scope: await this.runScope(companion, []) }, eventPrompt(companion.name, fire, setting));
+      const ran = await this.runOwn(companion, { kind: 'event', ref: fire.event, source: `event:${fire.event}`, because: `“${label}” is on Do it.`, allowed, scope: await this.runScope(companion, []) }, eventPrompt(companion.name, fire, computerId));
       if (!ran.reported) this.addCard(companion, { kind: 'event', icon: 'event', title: fire.title, line: ran.error ? `${fire.line} It tried to act and failed: ${ran.error}` : `${fire.line} It looked and did nothing.`, actions: fireActions(fire), ref: fire.key, tokens: ran.tokens });
       return;
     }
-    const note = act === 'do' && missing.length ? ` It did not act: “${RULE_TOOL_LABELS[missing[0] as RuleTool]}” is not on Allow.` : '';
+    const note = act === 'do' && missing.length ? ` It did not act: “${RULE_TOOL_LABELS[missing[0] as RuleTool]}” is not on Allow.` : act === 'do' && lost ? ' It did not act: the computer to release on isn’t paired any more, or more than one has its name. Pick it again under Wakes on.' : '';
     this.addCard(companion, { kind: 'event', icon: EVENT_ICON[fire.event], title: fire.title, line: `${fire.line}${note}`, actions: fireActions(fire), ref: fire.key });
     this.deps.store.ran(companion.id, { kind: 'event', ref: fire.event, tokens: 0, error: null, cards: 1 });
     this.deps.changed();

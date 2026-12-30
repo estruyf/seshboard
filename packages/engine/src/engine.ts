@@ -101,6 +101,8 @@ import {
   type QueuedMessage,
   type StreamDelta,
   type ToolOutput,
+  namedApart,
+  pickComputer,
   nextStreamBlock,
   type StreamBlock,
   type PermissionDecision,
@@ -301,7 +303,7 @@ import { agentStarterId, deviceAssignee, deviceStarter } from './remote/sessionO
 import { AgentAccess } from './remote/agentAccess.ts';
 import { AgentOutbox } from './orchestrator/agentOutbox.ts';
 import { AgentLinks } from './orchestrator/agentLinks.ts';
-import { parseRemoteKey, remoteSessionKey } from './orchestrator/remoteStart.ts';
+import { findComputer, parseRemoteKey, remoteSessionKey } from './orchestrator/remoteStart.ts';
 import { MESSAGES_PER_HOUR, MESSAGES_WITHOUT_YOU } from './orchestrator/agentWaits.ts';
 import { jobFollowUps, NO_GLOBAL_MODEL, projectIdOf, providerModelLists, type GlobalModel } from './remote/remoteView.ts';
 import { readCiRuns, readPullRequests } from './companions/wakeEvents.ts';
@@ -2063,8 +2065,8 @@ function startEngine(options: EngineOptions, cache: CacheDatabase): Engine {
   const smokeOrchestratorLog = join(options.dataDir, 'smoke-orchestrator.jsonl');
   /** What agents here may do on each paired computer (#419); the remote hub keeps the other direction. */
   const agentAccess = new AgentAccess(cache.db);
-  /** The paired computers as the orchestrator sees them. */
-  const orchestratorComputers = () => (computers?.status().computers ?? []).map((c) => ({ id: c.id, name: c.name, connected: c.state === 'connected', features: c.features ?? [] }));
+  /** The paired computers as agents see them, each with a name of its own. */
+  const orchestratorComputers = () => namedApart((computers?.status().computers ?? []).map((c) => ({ id: c.id, name: c.name, connected: c.state === 'connected', features: c.features ?? [] })));
   /** How a session runs now, as the orchestrator and companions tell their agents. */
   const orchestratorStatus = (id: string): WorkerStatus | null => {
     const state = (hosts.list().hosts.find((h) => h.sessionId === id) ?? smokeHosts.get(id))?.state ?? liveList().find((l) => l.sessionId === id)?.status;
@@ -2658,6 +2660,7 @@ function startEngine(options: EngineOptions, cache: CacheDatabase): Engine {
       find: (sessionId, computer, query, limit, root) => withCompanionsThere(orchestrator.findOn(sessionId, computer, query, limit, root), sessionId, computer),
       read: (sessionId, computer, remoteId) => orchestrator.readOn(sessionId, computer, remoteId),
       computers: (sessionId, root) => withCompanionsThere(orchestrator.listComputers(sessionId, root), sessionId),
+      computerId: (saved) => pickComputer(orchestratorComputers(), saved)?.id ?? null,
     },
     changed: () => broadcast('companions.changed', { companions: companions.infos() }),
     adopted: (sessionId) => sessions.republish(sessionId),
@@ -2675,29 +2678,28 @@ function startEngine(options: EngineOptions, cache: CacheDatabase): Engine {
   };
   /** `companion:Nova@mystic`: that companion's chat there, as a `remote:` key, asking that computer when it isn't known yet. */
   const companionThere = async (sessionId: string, target: { name: string; computer: string }): Promise<{ key: string; title: string } | { error: string; blocked?: BlockedReason }> => {
-    let found = companionsSeen.find(target.computer, target.name);
-    const listed = (computers?.status().computers ?? []).map((c) => ({ id: c.id, name: c.name, connected: c.state === 'connected', features: c.features ?? [] }));
-    const computer = listed.find((c) => c.id === target.computer || c.name.toLowerCase() === target.computer.toLowerCase());
-    if (!computer) return { error: `No paired computer called "${target.computer}".` };
+    const paired = findComputer(orchestratorComputers(), target.computer);
+    if ('error' in paired) return paired;
+    const { computer } = paired;
     if (computer.connected) {
       const [row] = await askCompanionsThere([computer], { sessionId, title: (companions.ofSession(sessionId)?.name || sessions.get(sessionId)?.title || 'A session').slice(0, 200) });
       // Its settings (or this computer's) keep agents here from seeing its companions: that, and not that there is none.
       if (row && 'refused' in row && row.blocked) return { error: row.refused, blocked: { ...row.blocked, about: { ...row.blocked.about, companion: target.name } } };
-      found = companionsSeen.find(computer.id, target.name);
     }
-    if (!found) return { error: computer.connected ? `${computer.name} has no companion called ${target.name} that agents here may see.` : `${computer.name} is not connected, and Seshboard hasn't seen its companions yet. Try again when it is back.` };
+    const companion = companionsSeen.find(computer.id, target.name);
+    if (!companion) return { error: computer.connected ? `${computer.name} has no companion called ${target.name} that agents here may see.` : `${computer.name} is not connected, and Seshboard hasn't seen its companions yet. Try again when it is back.` };
     // A message into a companion's chat hands it work: only to a computer that checks its own Companions take work
     // setting for it, and where this computer lets its agents message (its last features, while it is away).
     const refused = handOffRefusal(computer, { enabled: remote?.status().settings.agents !== false, ...agentAccess.get('out', computer.id) }, computerName());
     if (refused) return { error: refused.text, ...(refused.blocked ? { blocked: refused.blocked } : {}) };
-    if (found.companion.takesWork === false) {
+    if (companion.takesWork === false) {
       return {
-        error: `${found.companion.name} on ${found.computer} takes no work from this computer. The user allows it in Settings › Remote on ${found.computer} (Companions take work, for this computer).`,
-        blocked: { code: 'refused-there', about: { computer: found.computer, here: computerName(), fix: 'companions', companion: found.companion.name } },
+        error: `${companion.name} on ${computer.name} takes no work from this computer. The user allows it in Settings › Remote on ${computer.name} (Companions take work, for this computer).`,
+        blocked: { code: 'refused-there', about: { computer: computer.name, here: computerName(), fix: 'companions', companion: companion.name } },
       };
     }
-    if (!found.companion.sessionId) return { error: `${found.companion.name} on ${found.computer} has no chat yet. The user opens it there first.` };
-    return { key: remoteSessionKey(found.computerId, found.companion.sessionId), title: `${found.companion.name} on ${found.computer}` };
+    if (!companion.sessionId) return { error: `${companion.name} on ${computer.name} has no chat yet. The user opens it there first.` };
+    return { key: remoteSessionKey(computer.id, companion.sessionId), title: `${companion.name} on ${computer.name}` };
   };
   /** Sessions you allowed to message a companion on another computer: `<session>\n<key>`, until a restart. */
   const allowedThere = new Set<string>();
@@ -2755,9 +2757,9 @@ function startEngine(options: EngineOptions, cache: CacheDatabase): Engine {
   const withCompanionsThere = async (result: Promise<OrchestratorToolResult>, sessionId: string, only?: string): Promise<OrchestratorToolResult> => {
     const answer = await result;
     if (answer.error) return answer;
-    const listed = (computers?.status().computers ?? []).map((c) => ({ id: c.id, name: c.name, connected: c.state === 'connected', features: c.features ?? [] }));
-    const lower = only?.toLowerCase();
-    const picked = lower ? listed.filter((c) => c.id === only || c.name.toLowerCase() === lower) : listed;
+    const listed = orchestratorComputers();
+    const one = only ? findComputer(listed, only) : null;
+    const picked = !one ? listed : 'computer' in one ? [one.computer] : [];
     if (!picked.length) return answer;
     const origin = { sessionId, title: (companions.ofSession(sessionId)?.name || sessions.get(sessionId)?.title || 'A session').slice(0, 200) };
     const rows = await askCompanionsThere(picked, origin);

@@ -38,7 +38,10 @@ export function resolveCompanion(query: CompanionQuery, local: ReadonlyArray<Pic
   const byId = <T extends { id: string }>(list: readonly T[]) => (query.id ? list.find((c) => c.id === query.id) : undefined);
   const byName = <T extends { name: string }>(list: readonly T[]) => (query.name ? list.find((c) => same(c.name, query.name!)) : undefined);
   if (query.computer) {
-    const computer = computers.find((c) => c.id === query.computer || same(c.name, query.computer!));
+    const byItsId = computers.find((c) => c.id === query.computer);
+    const called = byItsId ? [byItsId] : computers.filter((c) => same(c.name, query.computer!));
+    if (called.length > 1) return { kind: 'error', message: `More than one paired computer is called "${query.computer}". Give one another name in Settings › Remote.` };
+    const computer = called[0];
     if (!computer) return { kind: 'error', message: `No paired computer is called "${query.computer}". Pair it in Settings › Remote.` };
     const theirs = remote.filter((e) => e.computerId === computer.id);
     const entry = byId(theirs) ?? byName(theirs);

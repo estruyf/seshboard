@@ -54,6 +54,8 @@ describe('companion rules', () => {
     it('takes a plain name for the one other computer’s companion of that name, never a guess between two', () => {
       expect(parseCompanionAddress('@Innie hand this over', [here, innie])).toMatchObject({ companion: { key: 'innie' } });
       expect(parseCompanionAddress('@Innie hand this over', [here, innie, mac])).toBeNull();
+      // Nor between two computers of the same name.
+      expect(parseCompanionAddress("@Innie@Elio's-iMac go", [mac, { ...mac, key: 'twin' }])).toBeNull();
       expect(parseCompanionAddress("@Innie@Elio's-iMac go", [innie, mac])).toMatchObject({ companion: { key: 'mac' } });
     });
 

@@ -1,4 +1,4 @@
-import { avatarState, waitingCount, waitingList, type RemoteCompanion, isCompanionBody, isCompanionColor, remotePinKey, remotePinSlot, type CompanionAppearance, type CompanionBody, type CompanionAnimations, type AvatarState, type CompanionColor, type RemotePinComputer, type RemoteRailPin, type RemoteSessions } from '@seshboard/protocol/client';
+import { avatarState, computerSlug, namedApart, waitingCount, waitingList, type RemoteCompanion, isCompanionBody, isCompanionColor, remotePinKey, remotePinSlot, type CompanionAppearance, type CompanionBody, type CompanionAnimations, type AvatarState, type CompanionColor, type RemotePinComputer, type RemoteRailPin, type RemoteSessions } from '@seshboard/protocol/client';
 import { remoteRowId } from './remoteSelection.ts';
 import { remoteRowStatus, type RowComputer } from './remoteRows.ts';
 import type { RowStatus } from './sidebarRows.ts';
@@ -18,6 +18,8 @@ export interface RemoteCompanionEntry {
   name: string;
   computerId: string;
   computerName: string;
+  /** Its computer in a mention (`@Nova@mystic`): with its id behind the name when another paired computer's name makes the same mention. */
+  mentionComputer: string;
   /** The computer is not connected: the entry shows its last known state, dimmed. */
   offline: boolean;
   paused: boolean;
@@ -49,6 +51,9 @@ function waitsThere(c: RemoteCompanion, own: RowStatus | undefined): number {
  * companions stay, dimmed. A computer from before companions sends none.
  */
 export function remoteCompanionEntries(computers: readonly RowComputer[], lists: ReadonlyMap<string, Pick<RemoteSessions, 'sessions' | 'prompts' | 'companions'>>, hidden: ReadonlySet<string> = new Set()): RemoteCompanionEntry[] {
+  // Against every paired computer, also one with no companions here: its name mustn't lead to another's.
+  const slugs = computers.map((c) => ({ id: c.id, name: computerSlug(c.name) }));
+  const shared = new Set(namedApart(slugs).filter((c, i) => c !== slugs[i]).map((c) => c.id));
   return computers.flatMap((computer) => {
     if (hidden.has(computer.id)) return [];
     const list = lists.get(computer.id);
@@ -62,6 +67,7 @@ export function remoteCompanionEntries(computers: readonly RowComputer[], lists:
         name: c.name,
         computerId: computer.id,
         computerName: computer.name,
+        mentionComputer: shared.has(computer.id) ? `${computer.name} (${computer.id})` : computer.name,
         offline: computer.state !== 'connected',
         paused: c.paused,
         look: { name: c.name, appearance: c.appearance ?? 'initial', body: isCompanionBody(c.body) ? c.body : 'blob', color: isCompanionColor(c.color) ? c.color : 'violet' },

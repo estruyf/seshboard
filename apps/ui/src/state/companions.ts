@@ -93,7 +93,7 @@ export interface CompanionPick {
 }
 
 /** What the `@` list needs of a companion on another computer (`RemoteCompanionEntry`). */
-export type RemotePickSource = { key: string; id: string; name: string; computerId: string; computerName: string; offline: boolean; rowId: string | null; look: { name: string; appearance: CompanionAppearance; body: CompanionBody; color: CompanionColor } };
+export type RemotePickSource = { key: string; id: string; name: string; computerId: string; mentionComputer: string; offline: boolean; rowId: string | null; look: { name: string; appearance: CompanionAppearance; body: CompanionBody; color: CompanionColor } };
 type LocalPickSource = Pick<NamedCompanion, 'id' | 'name' | 'sessionId'> & Partial<Pick<NamedCompanion, 'appearance' | 'body' | 'color'>>;
 
 function localPick(c: LocalPickSource): CompanionPick {
@@ -102,8 +102,8 @@ function localPick(c: LocalPickSource): CompanionPick {
 }
 
 function remotePick(e: RemotePickSource): CompanionPick {
-  const unavailable = e.offline ? `${e.computerName} is offline. Send it when it’s back.` : e.rowId === null ? `No chat yet. Open it on ${e.computerName} first.` : null;
-  return { key: e.key, id: e.id, name: e.name, mention: companionMention(e.name, e.computerName), computer: { id: e.computerId, name: e.computerName }, look: e.look, offline: e.offline, unavailable, twin: false };
+  const unavailable = e.offline ? `${e.mentionComputer} is offline. Send it when it’s back.` : e.rowId === null ? `No chat yet. Open it on ${e.mentionComputer} first.` : null;
+  return { key: e.key, id: e.id, name: e.name, mention: companionMention(e.name, e.mentionComputer), computer: { id: e.computerId, name: e.mentionComputer }, look: e.look, offline: e.offline, unavailable, twin: false };
 }
 
 /** Marks the picks that share a name with another, so their rows say where each is. */
@@ -121,9 +121,10 @@ function markTwins(picks: CompanionPick[]): CompanionPick[] {
 export function companionOptions(companions: readonly LocalPickSource[], query: string, selfSessionId: string, remote: readonly RemotePickSource[] = [], order: CompanionOrder | null = null): CompanionPick[] {
   const q = query.toLowerCase();
   const local = companions.filter((c) => c.sessionId !== selfSessionId && c.name.toLowerCase().startsWith(q)).map(localPick);
-  const there = remote.filter((e) => e.name.toLowerCase().startsWith(q) || computerSlug(e.computerName).toLowerCase().startsWith(q)).map(remotePick);
+  const picks = remote.map(remotePick);
+  const there = picks.filter((p) => p.name.toLowerCase().startsWith(q) || computerSlug(p.computer!.name).toLowerCase().startsWith(q));
   // Twins are told apart against every companion, not only the ones that match what was typed so far.
-  const all = markTwins([...companions.filter((c) => c.sessionId !== selfSessionId).map(localPick), ...remote.map(remotePick)]);
+  const all = markTwins([...companions.filter((c) => c.sessionId !== selfSessionId).map(localPick), ...picks]);
   const twins = new Set(all.filter((p) => p.twin).map((p) => p.key));
   return inCompanionOrder([...local, ...there], order, (p) => (p.computer ? p.key : p.id)).map((p) => (twins.has(p.key) ? { ...p, twin: true } : p));
 }
@@ -141,6 +142,16 @@ export function companionAddressIn(text: string, companions: readonly LocalPickS
     picks.map((pick) => ({ name: pick.name, computer: pick.computer?.name ?? null, pick })),
   );
   return found && !own.has(found.companion.pick.key) ? { companion: found.companion.pick, text: found.text } : null;
+}
+
+/**
+ * The mention a message opens with (`@Nova@my-mac …`) when it names a companion you have but no computer it is on, or
+ * not one alone: a draft from before that computer got another name, or another one the same. Null for any other
+ * message. For one `companionAddressIn` finds nobody for: this session's own agent must not get it instead.
+ */
+export function lostMention(text: string, companions: readonly Pick<LocalPickSource, 'name'>[], remote: readonly Pick<RemotePickSource, 'name'>[]): string | null {
+  const match = /^(@([^\s,:@]+)@[^\s,:]+)[\s,:]+[^\s,:]/.exec(text.trimStart());
+  return match && [...companions, ...remote].some((c) => c.name.toLowerCase() === match[2]!.toLowerCase()) ? match[1]! : null;
 }
 
 /**

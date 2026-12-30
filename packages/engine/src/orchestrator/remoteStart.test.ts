@@ -1,3 +1,4 @@
+import { namedApart } from '@seshboard/protocol';
 import { describe, expect, it } from 'vitest';
 import { findComputer, matchProject, matchProjectFollowingRenames, parseRemoteKey, readProjects, writeComputerList } from './remoteStart.ts';
 
@@ -7,10 +8,29 @@ describe('findComputer', () => {
     { id: 'c2', name: 'Windows  Box', connected: false },
   ];
   it('finds one by its name in any case and spacing, or by its id', () => {
-    expect(findComputer(computers, ' MYSTIC ')?.id).toBe('c1');
-    expect(findComputer(computers, 'windows box')?.id).toBe('c2');
-    expect(findComputer(computers, 'c2')?.id).toBe('c2');
-    expect(findComputer(computers, 'nowhere')).toBeNull();
+    expect(findComputer(computers, ' MYSTIC ')).toEqual({ computer: computers[0] });
+    expect(findComputer(computers, 'windows box')).toEqual({ computer: computers[1] });
+    expect(findComputer(computers, 'c2')).toEqual({ computer: computers[1] });
+    expect(findComputer(computers, 'nowhere')).toEqual({ error: 'No paired computer called "nowhere". Pick one of: mystic, Windows  Box.' });
+  });
+
+  it('refuses a name two computers have, and says which ids to pick from', () => {
+    // Also one that only looks the same: a joiner nobody sees, letters of another width.
+    for (const name of ['Mystic', 'mystic ', 'my\u200dstic', 'ｍystic']) {
+      const twins = [...computers, { id: 'c3', name, connected: true }];
+      expect(findComputer(twins, 'mystic'), name).toEqual({ error: `More than one paired computer is called "mystic". Pick one by its id: mystic (c1), ${name} (c3). Ask the user which one when you can’t tell.` });
+      // By id, or by the name list_computers shows; what comes back has the name that tells it apart.
+      expect(findComputer(twins, 'c1')).toMatchObject({ computer: { id: 'c1', name: 'mystic (c1)' } });
+      expect(findComputer(twins, `${name} (c3)`)).toMatchObject({ computer: { id: 'c3' } });
+      expect(findComputer(twins, 'windows box')).toEqual({ computer: computers[1] });
+    }
+  });
+
+  it('takes an id before a name, so a computer named after another’s id is never taken for it', () => {
+    const sly = [{ id: 'c4', name: 'c1', connected: true }, { id: 'c5', name: 'mystic (c1)', connected: true }, ...computers, { id: 'c3', name: 'mystic', connected: true }];
+    expect(findComputer(sly, 'c1')).toMatchObject({ computer: { id: 'c1' } });
+    expect(findComputer(sly, 'mystic (c1)')).toMatchObject({ computer: { id: 'c1' } });
+    expect(new Set(namedApart(sly).map((c) => c.name)).size).toBe(sly.length);
   });
 });
 

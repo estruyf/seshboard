@@ -379,6 +379,11 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     const sendsToWorker = () => lines<{ kind: string; sessionId: string }>(deps.logs.starts).filter((l) => l.kind === 'send' && l.sessionId === workerId).length;
     const workerSends = sendsToWorker();
     const ownSends = lines<{ kind: string; sessionId: string }>(deps.logs.starts).filter((l) => l.kind === 'send' && l.sessionId === ownId).length;
+    // A mention of it on a computer that isn't there (any more) goes to nobody: an error, with the words still in the box.
+    await setFieldValue(win, box, `@${name}@gone-mac Fix the build`);
+    await js(win, `document.querySelector('[data-current-session="${workerId}"] [data-composer-submit]').click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('[data-current-session="${workerId}"] [data-action-error]')?.innerText.includes('@${name}@gone-mac')`, 5_000))) return 'a mention of a computer that is not there gave no error';
+    if (!(await js(win, `document.querySelector('${box}').value.startsWith('@${name}@gone-mac')`)) || sendsToWorker() !== workerSends) return "a mention of a computer that is not there went to the session's own agent";
     await setFieldValue(win, box, `@${name} Is the smoke build green?`);
     await js(win, `document.querySelector('[data-current-session="${workerId}"] [data-composer-submit]').click()`);
     const asked = `document.querySelector('[data-current-session="${workerId}"] [data-companion-ask]')`;

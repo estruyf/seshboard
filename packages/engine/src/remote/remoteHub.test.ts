@@ -52,6 +52,7 @@ import { grep } from '../system/grep.ts';
 import { openCacheDatabase } from '../db/database.ts';
 import { ComputerHub } from './computerHub.ts';
 import { dialWebSocket, type ComputerLink } from './computerLink.ts';
+import { peerLine } from './peerLine.ts';
 import { DeviceStore } from './devices.ts';
 import { TerminalManager } from '../terminals/terminalManager.ts';
 import type { SharedTerminals } from './terminalStream.ts';
@@ -128,7 +129,7 @@ function runOf(id: string, parent: string | null): PipelineRunState {
   };
 }
 
-async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string; companionStarted?: string[]; relayFails?: Error; followed?: Record<string, string>; folder?: string; changesRead?: () => void; takenIdleMs?: number; agentPage?: { open: boolean; still?: boolean; busy?: Promise<void> }; filesRead?: () => void; gitAsked?: (method: string) => unknown; agentPageAsked?: () => unknown; icons?: Record<string, ProjectIcon | null>; nextPage?: () => Promise<{ at: number; line: AgentPageLine }>; statuses?: RemoteStatus[]; listed?: string[]; terminals?: TerminalInfo[] | SharedTerminals; setFlags?: (sessionId: string, flags: { pinned?: boolean; archived?: boolean }) => void | Promise<void>; scratchpads?: string; canvases?: SharedCanvases } = {}) {
+async function setup(options: { pairedComputer?: boolean; copilotProfile?: boolean; codexProfile?: boolean; globalModel?: GlobalModel; identity?: Uint8Array | null; tunnel?: (port: number) => { file: string; args: string[] }; tools?: boolean; pushStatus?: number; hosts?: SessionHostInfo[]; archived?: Set<string>; previewApp?: boolean; runs?: PipelineRunState[]; updates?: boolean; transcript?: TranscriptMessage[]; imported?: boolean; extraTriggers?: { n: number }; dnd?: { on: boolean }; links?: LinkWithComputer[]; companionChat?: string; companionStarted?: string[]; relayFails?: Error; followed?: Record<string, string>; folder?: string; changesRead?: () => void; takenIdleMs?: number; agentPage?: { open: boolean; still?: boolean; busy?: Promise<void> }; filesRead?: () => void; gitAsked?: (method: string) => unknown; agentPageAsked?: () => unknown; icons?: Record<string, ProjectIcon | null>; nextPage?: () => Promise<{ at: number; line: AgentPageLine }>; statuses?: RemoteStatus[]; listed?: string[]; terminals?: TerminalInfo[] | SharedTerminals; setFlags?: (sessionId: string, flags: { pinned?: boolean; archived?: boolean }) => void | Promise<void>; scratchpads?: string; logged?: string[]; canvases?: SharedCanvases } = {}) {
   const pushes: Array<{ url: string; urgency: string }> = [];
   /** Each push's VAPID header and body, apart so the tests that only count pushes stay as they are. */
   const pushBodies: Array<{ authorization: string; body: Uint8Array }> = [];
@@ -423,7 +424,7 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
     },
     onStatus: (status) => void options.statuses?.push(status),
     onFromDevice: (event) => void fromDevice.push(event),
-    log: () => {},
+    log: (_level, message) => void options.logged?.push(message),
     findTool: () => (options.tools === false ? null : '/fake/cloudflared'),
     tunnelCommand: (_tool, port) => (options.tunnel ?? QUIET_TUNNEL)(port),
     retryMs: [20],
@@ -443,14 +444,14 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
 }
 
 /** Pairs a phone through the hub, as Settings › Remote and the phone would. */
-async function pair(hub: RemoteHub, port: number, origin = APP_ORIGIN, phone = generateKeyPair()) {
+async function pair(hub: RemoteHub, port: number, origin = APP_ORIGIN, phone = generateKeyPair(), name = 'Phone') {
   const { url } = hub.startPairing();
   expect(url.startsWith(`${APP_ORIGIN}/remote/#p.`)).toBe(true);
   const link = parseRemoteLink(new URL(url).hash);
   if (link?.kind !== 'pair') throw new Error('Not a pairing link');
   expect(link.address).toBe('https://quiet-river.trycloudflare.com');
   const pairing = await handshake(port, 'pair', phone, link.enginePublicKey, pskFromSecret(link.secret), origin);
-  const asked = client<RemotePairContract>(pairing.frames, pairing.session!).call('pair.request', { name: 'Phone' });
+  const asked = client<RemotePairContract>(pairing.frames, pairing.session!).call('pair.request', { name });
   await until(() => hub.status().pairing.request !== null);
   hub.decidePairing(hub.status().pairing.request!.id, true);
   await asked;
@@ -528,6 +529,36 @@ describe('Remote hub', () => {
     expect(log).toContain('warn Remote: 127.0.0.1 waits 1 s before it may try again, after 3 refused attempts in a row');
     expect(log).toContain('info Remote: unblocked every address (Settings › Remote)');
     expect(log).toMatch(/info Remote: turned off\n$/);
+  });
+
+  it('calls a device whose name has only characters nobody sees "A device"', async () => {
+    const { hub, port, on } = await setup();
+    await on();
+    await pair(hub, port, APP_ORIGIN, generateKeyPair(), '\u200b\u202e');
+    expect(hub.devices.list().map((d) => d.name)).toEqual(['A device']);
+  });
+
+  it('keeps a line of the log one short line, whatever a device or a session there is called', async () => {
+    const logged: string[] = [];
+    const { hub, port, on, db, dir } = await setup({ logged });
+    await on();
+    const { remote } = await pair(hub, port, APP_ORIGIN, generateKeyPair(), 'Mac\u202e\nStudio');
+    const device = hub.devices.list()[0]!;
+    expect(device.name).toBe('Mac  Studio');
+    // One paired before has its name as it came.
+    db.prepare('UPDATE remote_devices SET name = ?').run('Mac\u202e\nStudio');
+    hub.agentAccess.set('in', device.id, { level: 'off', projects: 'all', modeCap: 'default' });
+    const agent = { sessionId: 'a1', title: `Fix\n\u2028\u001b[2J\u200b${'x'.repeat(190)}` };
+    await expect(remote.call('session.create', { projectId: projectIdOf(ROOT), prompt: 'x', agent })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    await expect(remote.call('session.message', { sessionId: SESSION, text: 'x', agent } as never)).rejects.toBeDefined();
+    const line = logged.find((l) => l.includes('refused start for'))!;
+    expect(line).toContain('" on Mac  Studio: ');
+    for (const each of [...logged, ...readFileSync(join(dir, 'remote.log'), 'utf8').trimEnd().split('\n')]) expect(each).toBe(peerLine(each, 1_000));
+    // A socket from anywhere, at an address of its own choice.
+    const long = new WebSocket(`ws://127.0.0.1:${port}/${'y'.repeat(8_000)}`, { origin: APP_ORIGIN });
+    await new Promise((resolve) => long.once('error', resolve));
+    await until(() => logged.some((l) => l.includes('refused a socket')));
+    expect(logged.find((l) => l.includes('refused a socket'))!.length).toBe(1_000);
   });
 
   it('lets in the preview\'s remote app only when asked to (development and beta builds)', async () => {
