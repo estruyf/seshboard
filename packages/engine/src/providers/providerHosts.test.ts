@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Effort, PermissionDecision, PermissionMode, PermissionRequest, SessionHostInfo } from '@seshboard/protocol';
 import type { TurnOutcome } from '../host/sessionHost.ts';
 import type { StoredUpNext } from '../host/upNextStore.ts';
+import { RoutedHostManager } from './routedHosts.ts';
 import { UnreadError, type DriverEvents, type DriverSession, type ProviderAdapter, type ProviderDriver } from './provider.ts';
 import { openCacheDatabase, type CacheDatabase } from '../db/database.ts';
 import { LimitStore } from '../usageLimit/limitStore.ts';
@@ -859,7 +860,7 @@ describe('ProviderHosts Up next', () => {
         expect((await send(hosts, 'more')).queued).toBe(true);
       });
 
-      it('leaves Try again with the Send now message when that one fails', async () => {
+      it('puts the Send now message back at the head, with Try again, when that one fails', async () => {
         const { hosts, session, last, texts } = await taking();
         session.send = async () => {
           await tick();
@@ -867,11 +868,12 @@ describe('ProviderHosts Up next', () => {
         };
         await send(hosts, 'urgent', 'now');
         await vi.waitFor(() => expect(last()).toMatchObject({ state: 'error', unsent: 1 }));
-        expect(texts()).toEqual(['waits']);
+        expect(texts()).toEqual(['urgent', 'waits']);
         const again: string[] = [];
         session.send = async (text) => (again.push(text), 'id');
         await hosts.retry(ID);
         expect(again).toEqual(['urgent']);
+        expect(texts()).toEqual(['waits']);
       });
 
       it('goes back first and waits for you after a Stop', async () => {
@@ -912,10 +914,11 @@ describe('ProviderHosts Up next', () => {
     });
 
     it.each([
-      ['waits for you after a Send now', false, 'now', 'error'],
-      ['waits for the usage limit after a Send now', true, 'now', null],
-      ['still waits because of your Stop after a message', false, 'queue', 'stopped'],
-    ] as const)('%s that failed when nothing ran', async (_, atLimit, mode, queueHold) => {
+      ['a Send now', false, 'now'],
+      ['a Send now at a usage limit', true, 'now'],
+      ['a message', false, 'queue'],
+      ['a message at a usage limit', true, 'queue'],
+    ] as const)('still waits because of your Stop after %s that failed when nothing ran', async (_, atLimit, mode) => {
       let limited = false;
       const { hosts, session, last, turn, events } = setup([], { limits: { of: (profileId) => (limited ? { profileId, kind: null, resetsAt: null, since: 0, message: null, sessionIds: [] } : null), hit: () => {}, ok: () => {} } });
       await hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null, permissionMode: 'plan' });
@@ -928,7 +931,7 @@ describe('ProviderHosts Up next', () => {
         throw new Error('refused');
       };
       await expect(send(hosts, 'urgent', mode)).rejects.toThrow('refused');
-      expect(last()).toMatchObject({ state: 'error', unsent: 1, queueHold });
+      expect(last()).toMatchObject({ state: 'error', unsent: 1, queueHold: 'stopped' });
       expect(last().queue.map((q) => q.text)).toEqual(['waits']);
     });
 
@@ -1353,6 +1356,52 @@ describe('ProviderHosts Up next', () => {
       expect(last()).toMatchObject({ state: 'running', queueHold: 'stopped' });
     });
 
+    it.each([false, true])('stays on hold when a Send now from Up next fails, and that one is back at its head (usage limit: %s)', async (atLimit) => {
+      let limited = false;
+      const { hosts, session, last } = await held({ limits: { of: (profileId) => (limited ? { profileId, kind: null, resetsAt: null, since: 0, message: null, sessionIds: [] } : null), hit: () => {}, ok: () => {} } });
+      await send(hosts, 'mine');
+      await send(hosts, 'b');
+      await hosts.interrupt(ID);
+      expect(last().queue.map((q) => q.text)).toEqual(['waits', 'b']);
+      limited = atLimit;
+      session.send = async () => Promise.reject(new Error('offline'));
+      await hosts.sendQueuedNow(ID, last().queue[1]!.id);
+      expect(last()).toMatchObject({ state: 'error', unsent: 1, queueHold: 'stopped' });
+      expect(last().queue.map((q) => q.text)).toEqual(['b', 'waits']);
+      limited = false;
+      hosts.limitChanged('work-copilot');
+      expect(last().state).toBe('error');
+    });
+
+    it('sends a Send now after the turn it stops, also when Up next was on hold', async () => {
+      const { hosts, calls, last, turn, turns } = await held();
+      await hosts.sendQueuedNow(ID, 'gone');
+      expect(last().queueHold).toBe('stopped');
+      await hosts.send({ sessionId: ID, text: 'report', attachments: [], mode: 'steer', agent: true });
+      turn.start();
+      expect(last().queueHold).toBe('stopped');
+      await send(hosts, 'urgent', 'now');
+      expect(calls.at(-1)).toBe('send:urgent');
+      expect(last()).toMatchObject({ queueHold: null, queue: [{ text: 'waits' }] });
+      expect(turns.at(-1)).toMatchObject({ stopped: true, superseded: true });
+    });
+
+    it('has the message once when you stop its Try again', async () => {
+      const { hosts, session, last } = await held();
+      const { close } = session;
+      session.send = async () => Promise.reject(new Error('offline'));
+      await expect(send(hosts, 'mine')).rejects.toThrow('offline');
+      let closed = () => {};
+      session.close = () => new Promise((resolve) => (closed = resolve));
+      const again = hosts.retry(ID);
+      await hosts.interrupt(ID);
+      closed();
+      await again;
+      session.close = close;
+      expect(last()).toMatchObject({ state: 'idle', queueHold: 'stopped', queue: [{ text: 'mine' }, { text: 'waits' }] });
+      await expect(hosts.retry(ID)).rejects.toThrow('Nothing to send again');
+    });
+
     it('goes on after Try again', async () => {
       const { hosts, session, calls, last, turn } = await held();
       const { send: takes } = session;
@@ -1366,6 +1415,94 @@ describe('ProviderHosts Up next', () => {
       turn.end();
       await vi.waitFor(() => expect(calls.at(-1)).toBe('send:waits'));
     });
+  });
+
+  describe('with one of its messages that fails', () => {
+    const failing = async () => {
+      const all = setup();
+      await send(all.hosts, 'first');
+      all.turn.start();
+      await send(all.hosts, 'waits');
+      const { send: takes } = all.session;
+      all.session.send = async () => Promise.reject(new Error('offline'));
+      all.turn.end();
+      await vi.waitFor(() => expect(all.last()).toMatchObject({ state: 'error', unsent: 1, queueHold: 'error', queue: [{ text: 'waits' }] }));
+      all.session.send = takes;
+      return all;
+    };
+
+    it('still has it after you send something else', async () => {
+      const { hosts, calls, turn } = await failing();
+      await send(hosts, 'other');
+      expect(calls.at(-1)).toBe('send:other');
+      turn.end();
+      await vi.waitFor(() => expect(calls.at(-1)).toBe('send:waits'));
+    });
+
+    it('sends it once with Try again, unless you stop that', async () => {
+      const { hosts, session, calls, last } = await failing();
+      const { close } = session;
+      let closed = () => {};
+      session.close = () => new Promise((resolve) => (closed = resolve));
+      const stopped = hosts.retry(ID);
+      await hosts.interrupt(ID);
+      closed();
+      await stopped;
+      expect(last()).toMatchObject({ state: 'idle', queue: [{ text: 'waits' }] });
+      expect(calls).not.toContain('send:waits');
+      session.close = close;
+      await hosts.resumeQueue(ID);
+      expect(calls.at(-1)).toBe('send:waits');
+      expect(last().queue).toEqual([]);
+      await expect(hosts.retry(ID)).rejects.toThrow();
+    });
+
+    it('sends it with Try again on a session that starts anew', async () => {
+      const { hosts, calls, last } = await failing();
+      await hosts.retry(ID);
+      expect(calls.slice(-3)).toEqual(['close', `start:${ID}:default`, 'send:waits']);
+      expect(last().queue).toEqual([]);
+    });
+
+    it('has nothing to try again once you take it out', async () => {
+      const { hosts, last } = await failing();
+      expect(hosts.dequeue(ID, last().queue[0]!.id)?.text).toBe('waits');
+      expect(last().unsent).toBeUndefined();
+      await expect(hosts.retry(ID)).rejects.toThrow('Nothing to send again');
+    });
+  });
+
+  it('tries a message again whose start failed, until another one got through', async () => {
+    const { hosts, driver, calls, turn } = setup();
+    const { start } = driver;
+    driver.start = async () => Promise.reject(new Error('no start'));
+    await expect(send(hosts, 'mine')).rejects.toThrow('no start');
+    await expect(hosts.retry(ID)).rejects.toThrow('no start');
+    driver.start = start;
+    await hosts.retry(ID);
+    expect(calls.at(-1)).toBe('send:mine');
+    turn.end();
+    await hosts.close(ID);
+    driver.start = async () => Promise.reject(new Error('no start'));
+    await expect(send(hosts, 'lost')).rejects.toThrow('no start');
+    driver.start = start;
+    await send(hosts, 'other');
+    turn.end();
+    await expect(hosts.retry(ID)).rejects.toThrow('Nothing to send again');
+  });
+
+  it('has no Try again while the next message is on its way', async () => {
+    let ready = () => {};
+    const { hosts, session, calls } = setup([], { links: { warm: (text) => (text === 'slow' ? new Promise((resolve) => (ready = resolve)) : Promise.resolve()), expand: (_id, text) => text } });
+    const { send: takes } = session;
+    session.send = async () => Promise.reject(new Error('offline'));
+    await expect(send(hosts, 'mine')).rejects.toThrow('offline');
+    session.send = takes;
+    const slow = send(hosts, 'slow');
+    await expect(hosts.retry(ID)).rejects.toThrow('Nothing to send again');
+    ready();
+    await slow;
+    expect(calls.filter((c) => c.startsWith('send'))).toEqual(['send:slow']);
   });
 
   it('keeps what Try again sends when an older message of the closed session arrives late', async () => {
@@ -1549,7 +1686,6 @@ describe('ProviderHosts Stop and close while a session starts', () => {
     session.close = () => new Promise((resolve) => (closed = resolve));
     const moved = hosts.move(ID, '/elsewhere');
     const sent = send(hosts, 'hi');
-    expect(hosts.has(ID)).toBe(true);
     await hosts.interrupt(ID);
     closed();
     await moved;
@@ -1592,19 +1728,165 @@ describe('ProviderHosts Stop and close while a session starts', () => {
     expect(calls.at(-1)).toBe('send:first');
   });
 
-  it('takes back the first message of a new session that joined the turn of one you sent during its setup', async () => {
-    const { hosts, session, last, turn, events } = setup();
-    session.send = async (text) => `id-${text}`;
+  /** A new session whose worktree is still being set up. */
+  const settingUp = async () => {
+    const all = setup();
     let ready = () => {};
-    const created = hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null, beforeFirstMessage: () => new Promise((resolve) => (ready = resolve)) });
-    await vi.waitFor(() => expect(last()?.state).toBe('starting'));
+    const created = all.hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null, beforeFirstMessage: () => new Promise((resolve) => (ready = resolve)) });
+    await vi.waitFor(() => expect(all.last()?.state).toBe('starting'));
     await tick();
+    return { ...all, created, ready: () => ready() };
+  };
+
+  it('sends the first message of a new session after the turn of one you sent during its setup', async () => {
+    const { hosts, calls, last, turn, created, ready } = await settingUp();
     await send(hosts, 'mine');
     turn.start();
     ready();
     await created;
-    events().dropped!(['id-first']);
-    expect(last().queue.map((q) => q.text)).toEqual(['first']);
+    expect(last()).toMatchObject({ state: 'running', queueHold: null, queue: [{ text: 'first' }] });
+    turn.end();
+    await vi.waitFor(() => expect(calls.at(-1)).toBe('send:first'));
+  });
+
+  it('keeps the first message of a new session when you stop the turn of one you sent during its setup', async () => {
+    const { hosts, calls, last, turn, turns, created, ready } = await settingUp();
+    await send(hosts, 'mine');
+    turn.start();
+    await hosts.interrupt(ID);
+    ready();
+    await created;
+    expect(calls).toEqual(['start:new:default', 'send:mine', 'interrupt']);
+    expect(last()).toMatchObject({ state: 'idle', queueHold: 'stopped', queue: [{ text: 'first' }] });
+    expect(turns).toEqual([{ ok: true, error: null, stopped: true }]);
+  });
+
+  it('starts and keeps nothing of a new session stopped and closed during its setup', async () => {
+    const { hosts, calls, last, saved, created, ready } = await settingUp();
+    const failed = created.catch((error: Error) => error.message);
+    await hosts.interrupt(ID);
+    await hosts.close(ID);
+    ready();
+    expect(await failed).toBe('This session was closed');
+    expect(calls).toEqual(['start:new:default', 'close']);
+    expect(last().state).toBe('closed');
+    expect(saved.get(ID)).toEqual([]);
+  });
+
+  it('keeps a Send now first in Up next when you stop it while the session resumes', async () => {
+    const { hosts, calls, last, waiting, texts } = slowStart([kept]);
+    const a = send(hosts, 'a');
+    const urgent = send(hosts, 'urgent', 'now');
+    await vi.waitFor(() => expect(waiting).toHaveLength(1));
+    await hosts.interrupt(ID);
+    waiting[0]!.open();
+    expect((await urgent).queued).toBe(true);
+    await a;
+    expect(calls.filter((c) => c.startsWith('send'))).toEqual([]);
+    expect(last().queueHold).toBe('stopped');
+    expect(texts()).toEqual(['urgent', 'a', 'kept']);
+  });
+
+  it('keeps the message when Stop comes while the session closes for a changed system text', async () => {
+    let outdated = false;
+    const { hosts, session, calls, last, turn, turns } = setup([], { systemOutdated: () => outdated });
+    await send(hosts, 'first');
+    turn.end();
+    outdated = true;
+    let closed = () => {};
+    session.close = () => new Promise((resolve) => (closed = resolve));
+    const sent = send(hosts, 'mine');
+    expect(hosts.inTurn(ID)).toBe(true);
+    await hosts.interrupt(ID);
+    expect(hosts.inTurn(ID)).toBe(false);
+    closed();
+    expect((await sent).queued).toBe(true);
+    expect(calls).not.toContain('send:mine');
+    expect(last()).toMatchObject({ state: 'idle', queueHold: 'stopped', queue: [{ text: 'mine' }] });
+    expect(turns).toHaveLength(2);
+  });
+
+  it('keeps the message when Stop comes while its links are read, after the session resumed', async () => {
+    let ready = () => {};
+    const { hosts, calls, last } = setup([], { links: { warm: () => new Promise((resolve) => (ready = resolve)), expand: (_id, text) => text } });
+    const sent = send(hosts, 'mine');
+    await vi.waitFor(() => expect(last()?.state).toBe('idle'));
+    await hosts.interrupt(ID);
+    ready();
+    expect((await sent).queued).toBe(true);
+    expect(calls).toEqual([`start:${ID}:default`]);
+    expect(last()).toMatchObject({ state: 'idle', queueHold: 'stopped', queue: [{ text: 'mine' }] });
+  });
+
+  it('says there is nothing to stop when nothing runs or is on its way', async () => {
+    const { hosts } = setup();
+    await expect(hosts.interrupt(ID)).rejects.toMatchObject({ code: 'NOT_RUNNING' });
+  });
+
+  it('opens a session again only after a normal close is done, also for a message sent meanwhile', async () => {
+    const { hosts, session, calls, turn } = setup();
+    await send(hosts, 'hello');
+    turn.end();
+    let closed = () => {};
+    session.close = () => new Promise((resolve) => (closed = () => (calls.push('closed'), resolve())));
+    const closing = hosts.close(ID);
+    // A second close waits for the first.
+    void hosts.close(ID).then(() => calls.push('closed twice'));
+    const sent = send(hosts, 'again');
+    await tick();
+    expect(calls).toEqual([`start:${ID}:default`, 'send:hello']);
+    closed();
+    await closing;
+    await sent;
+    expect(calls.slice(2)).toEqual(['closed', 'closed twice', `start:${ID}:default`, 'send:again']);
+  });
+
+  it.each(['your next message', 'Try again'] as const)('does not wait for ever for a close that hangs, with %s', async (by) => {
+    const logs: string[] = [];
+    const { hosts, session, calls, last, turns, events } = setup([], { log: (_level, message) => logs.push(message) });
+    hosts.closeMs = 10;
+    const { send: takes } = session;
+    session.send = async () => Promise.reject(new Error('offline'));
+    await expect(send(hosts, 'mine')).rejects.toThrow('offline');
+    const old = events();
+    session.close = () => new Promise(() => {});
+    session.send = takes;
+    if (by === 'Try again') await hosts.retry(ID);
+    else {
+      void hosts.close(ID);
+      await send(hosts, 'mine');
+    }
+    expect(calls.at(-1)).toBe('send:mine');
+    expect(logs.filter((l) => l.includes('not done in'))).toHaveLength(1);
+    // What the one left behind still says is not about the session that runs now.
+    old.state('error', 'gone');
+    expect(last()).toMatchObject({ state: 'running', error: null });
+    expect(turns).toEqual([]);
+  });
+
+  it('does not wait for ever for a start that hangs after you closed the session', async () => {
+    const { hosts, calls, waiting } = slowStart();
+    hosts.openMs = 10;
+    void send(hosts, 'mine').catch(() => {});
+    await vi.waitFor(() => expect(waiting).toHaveLength(1));
+    void hosts.close(ID);
+    const again = send(hosts, 'again');
+    await vi.waitFor(() => expect(waiting).toHaveLength(2));
+    waiting[1]!.open();
+    await again;
+    expect(calls.at(-1)).toBe('send:again');
+  });
+
+  it('starts nothing any more when the app quits before a start is reported', async () => {
+    let free = (_: boolean) => {};
+    const { hosts, calls } = setup([], { openElsewhere: () => new Promise((resolve) => (free = resolve)) });
+    const sent = send(hosts, 'mine').catch((error: Error) => error.message);
+    await tick();
+    const all = hosts.closeAll();
+    free(false);
+    await all;
+    expect(await sent).toBe('This session was closed');
+    expect(calls).toEqual([]);
   });
 
   it('lets go of a session closed while it opens, and opens it again for the next message', async () => {
@@ -1694,6 +1976,38 @@ describe("ProviderHosts cards of Seshboard's own", () => {
     expect(await answer).toEqual({ allowed: false, message: 'Session closed.', reply: {} });
     expect(done).toEqual([asked[0]!.requestId]);
     expect(last().state).toBe('closed');
+  });
+
+  it('are denied by Stop when no turn runs, and when they come while the turn is being stopped', async () => {
+    const { hosts, session, turn, turns, answer, done, last } = await asking();
+    turn.end();
+    expect(turns).toHaveLength(1);
+    await hosts.interrupt(ID);
+    expect(await answer).toEqual({ allowed: false, message: 'Interrupted by the user.', reply: {} });
+    expect(last().state).toBe('idle');
+    // There was no turn, so none ended.
+    expect(turns).toHaveLength(1);
+
+    await send(hosts, 'more');
+    turn.start();
+    let stopped = () => {};
+    session.interrupt = () => new Promise((resolve) => (stopped = resolve));
+    const stop = hosts.interrupt(ID);
+    expect(await hosts.askApproval(ID, ask)).toMatchObject({ allowed: false, message: 'Interrupted by the user.' });
+    expect(done).toHaveLength(1);
+    stopped();
+    await stop;
+  });
+
+  it('say nothing about the session after it closed', async () => {
+    const infos: string[] = [];
+    const { hosts, turn } = setup([], { onInfo: (info) => infos.push(info.state) });
+    await send(hosts, 'hello');
+    turn.start();
+    void hosts.askApproval(ID, ask);
+    infos.length = 0;
+    await hosts.close(ID);
+    expect(infos).toEqual(['closed']);
   });
 
   it('are denied when the turn is stopped, and can no longer be allowed', async () => {
@@ -2144,5 +2458,67 @@ describe('ProviderHosts usage limits', () => {
     turn.start();
     await hosts.interrupt(ID);
     expect(limits.of('work-copilot')).not.toBeNull();
+  });
+});
+
+describe('RoutedHostManager with a provider session that does not run yet', () => {
+  const q = (id: string): StoredUpNext => ({ id, text: id, attachments: [], createdAt: 1 });
+  const routed = (stored: StoredUpNext[], extra: Partial<ProviderHostsDeps> = {}) => {
+    const all = setup(stored, extra);
+    const upNext = { list: (id: string) => [...(all.saved.get(id) ?? [])], all: () => [], save: (id: string, m: readonly StoredUpNext[]) => void all.saved.set(id, [...m]) };
+    // What Claude Code's side does with a provider's session.
+    const assertClaudeSession = () => {
+      throw new Error('READ_ONLY_SESSION');
+    };
+    const manager = new RoutedHostManager({ assertClaudeSession, upNext, sessionSettings: { get: (id: string) => all.settings.get(id) ?? null, set: (id: string, c: object) => void all.settings.set(id, { ...all.settings.get(id), ...c }) } } as never);
+    manager.providers = all.hosts;
+    const texts = () => all.saved.get(ID)!.map((m) => m.text);
+    return { ...all, manager, texts };
+  };
+
+  it('sends one of Up next now, and the rest after it', async () => {
+    const { manager, calls, turn } = routed([q('a'), q('b')]);
+    await manager.sendQueuedNow(ID, 'b');
+    expect(calls).toEqual([`start:${ID}:default`, 'send:b']);
+    turn.end();
+    await vi.waitFor(() => expect(calls.at(-1)).toBe('send:a'));
+  });
+
+  it('leaves Up next when Send now is stopped while the session opens', async () => {
+    let free = (_: boolean) => {};
+    const { manager, calls, last, texts } = routed([q('a'), q('b')], { openElsewhere: () => new Promise((resolve) => (free = resolve)) });
+    const sent = manager.sendQueuedNow(ID, 'b');
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    await manager.interrupt(ID);
+    free(false);
+    await sent;
+    expect(calls).toEqual([`start:${ID}:default`]);
+    expect(last().queueHold).toBe('saved');
+    expect(texts()).toEqual(['a', 'b']);
+  });
+
+  it.each(['before', 'after'] as const)('edits Up next, saves a model and closes %s the start is reported', async (when) => {
+    let free = (_: boolean) => {};
+    let open = () => {};
+    const { manager, driver, settings, texts } = routed([q('a'), q('b'), q('c')], { openElsewhere: () => new Promise((resolve) => (free = resolve)) });
+    driver.start = () => new Promise((_, reject) => (open = () => reject(new Error('no start'))));
+    const sent = manager.send({ sessionId: ID, text: 'mine', attachments: [], fork: false }).catch((error: Error) => error.message);
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    if (when === 'after') {
+      free(false);
+      await vi.waitFor(() => expect(manager.list().hosts).toHaveLength(1));
+    }
+    expect(manager.dequeue(ID, 'a')?.text).toBe('a');
+    manager.moveQueued(ID, 'c', 0);
+    expect(texts()).toEqual(['c', 'b']);
+    if (when === 'before') {
+      await manager.setModel(ID, 'm1');
+      expect(settings.get(ID)?.model).toBe('m1');
+    }
+    manager.close(ID);
+    free(false);
+    open();
+    expect(await sent).toBe('This session was closed');
+    expect(texts()).toEqual(['c', 'b']);
   });
 });
