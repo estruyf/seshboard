@@ -135,6 +135,13 @@ nsis:
   include: build/installer.nsh
 # Names the helper apps "Seshboard Helper" instead of "Electron Helper" in macOS prompts (runs before signing).
 afterPack: scripts/afterPack.mjs
+# Switches in Electron's binary, set before signing (docs/building-and-signing.md, Electron's fuses).
+electronFuses:
+  # No Node inspector: --inspect and SIGUSR1 open nothing.
+  enableNodeCliInspectArguments: false
+  # The switch changes a signed binary, which a Mac with Apple Silicon then refuses to start. A build without a
+  # certificate needs this; with one, the real signature comes after it.
+  resetAdHocDarwinSignature: true
 # seshboard:// links (docs/deep-links.md), and switchboard:// from before the rename (the VS Code companion and saved
 # links use it): declared in Info.plist so macOS opens them with the app. On Windows the app registers them for the
 # user when it starts (setAsDefaultProtocolClient), and the uninstaller removes them.

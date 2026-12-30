@@ -1,7 +1,7 @@
 // Packages Seshboard for the OS this runs on, with that platform's flags in one place; any other arguments
 // (--config, --publish, -c.publish.channel=beta) are passed on to electron-builder, on Windows through a config
 // file (windowsBuildConfig.mjs). Afterwards it checks that the app's archive holds only the app, and that the Windows
-// and Linux builds kept Chromium's English locale.
+// and Linux builds kept Chromium's English locale and no build opens Node's inspector.
 // Usage: node scripts/dist.mjs [electron-builder arguments]   (npm run dist runs electron-vite build first)
 import { spawnSync } from 'node:child_process';
 import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
@@ -83,6 +83,21 @@ function checkLocales() {
   return null;
 }
 
+/** Fails the build when a build still opens Node's inspector (electronFuses in electron-builder.yml): nothing else would show it. */
+async function checkInspector(require) {
+  // electron-builder's own copy, as it flipped them with.
+  const { FuseV1Options, getCurrentFuseWire } = createRequire(require.resolve('app-builder-lib/package.json'))('@electron/fuses');
+  for (const archive of ARCHIVES[process.platform]) {
+    const resources = dirname(join(appDir, 'dist', archive));
+    if (!existsSync(resources)) continue;
+    const app = process.platform === 'darwin' ? join(resources, '..', '..') : join(resources, '..', process.platform === 'win32' ? 'Seshboard.exe' : 'seshboard');
+    const fuses = await getCurrentFuseWire(app);
+    // Each is the character in the binary: 0 is off.
+    if (fuses[FuseV1Options.EnableNodeCliInspectArguments] !== '0'.charCodeAt(0)) return `${app} opens Node's inspector. Check electronFuses in electron-builder.yml.`;
+  }
+  return null;
+}
+
 /** On Windows the arguments go through a config file that extends the one asked for; elsewhere they pass as they are. */
 function builderArgs(passed) {
   if (process.platform !== 'win32') return { args: passed, cleanup: () => {} };
@@ -115,7 +130,7 @@ const env = process.platform === 'win32' ? { ...process.env, ELECTRON_BUILDER_7Z
 const result = spawnSync(process.execPath, [cli, ...platformArgs, ...args], { stdio: 'inherit', env });
 cleanup();
 if (result.status !== 0) process.exit(result.status ?? 1);
-const problem = checkArchives(builderRequire) ?? checkLocales();
+const problem = checkArchives(builderRequire) ?? checkLocales() ?? (await checkInspector(builderRequire));
 if (problem) {
   console.error(`✗ ${problem}`);
   process.exit(1);

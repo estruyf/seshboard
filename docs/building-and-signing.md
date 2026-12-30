@@ -77,6 +77,14 @@ The configuration is in [`apps/desktop/electron-builder.yml`](../apps/desktop/el
 - `app.asar` holds only `out`, `node_modules` and `package.json`: `npm run dist` fails if anything else got in through a `files` pattern.
 - Electron is pinned to an exact version, which electron-builder needs.
 
+### Electron's fuses
+
+[Fuses](https://www.electronjs.org/docs/latest/tutorial/fuses) are switches in Electron's binary. electron-builder sets them on every platform, before signing (`electronFuses` in `electron-builder.yml`).
+
+- **Node's inspector is off.** A released app has no use for a debugger port, so `--inspect` and `SIGUSR1` open none, in the app and in its engine. `SIGUSR1` has no other meaning there, so it now ends the process it is sent to. `npm run dist` fails when a build still has the inspector. Development builds and `npm run smoke` run Electron as it comes, with the inspector.
+- **Running as Node stays on** (`ELECTRON_RUN_AS_NODE`): Seshboard starts its MCP servers, canvases and the browser extension's host that way. A process started like that is Node, with Node's own `--inspect` and `SIGUSR1`.
+- **`NODE_OPTIONS` stays on.** The same fuse takes `NODE_EXTRA_CA_CERTS`, and Electron would remove both from the environment that sessions and terminals get, which people behind a company proxy need. A packaged app already ignores `--inspect` in `NODE_OPTIONS`.
+
 ## Windows
 
 ### Building the installer
