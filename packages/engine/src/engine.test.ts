@@ -3326,7 +3326,6 @@ describe('Always allow for starts on this computer, end to end', () => {
     const allowed = async () => (await client.call('projects.list', {})).projects.find((p) => p.root === repo)?.startsAllowed;
     expect(await allowed()).toEqual([]);
     const db = new DatabaseSync(join(dataDir, 'cache.sqlite'));
-    cleanups.push(() => db.close());
     const rows = () => db.prepare('SELECT project_root, profile_id FROM start_allows ORDER BY project_root, profile_id').all().map((r) => Object.values(r));
 
     const first = start('One');
@@ -3403,6 +3402,8 @@ describe('Always allow for starts on this computer, end to end', () => {
     add.run('/other', profileId);
     await client.call('profiles.remove', { id: profileId });
     expect(rows()).toEqual([['/other', 'default']]);
+    // Before the folder goes: Windows does not remove one with an open file in it.
+    db.close();
   }, 120_000);
 });
 
