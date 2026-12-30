@@ -1,10 +1,12 @@
+import { SITE } from './appSite.ts';
 import { computerId, type Paired } from './link.ts';
 
 /**
  * The phone's pairings, one per computer, and its own push key, in IndexedDB on this site only. The site serves
- * nothing but this app, under a strict CSP, so no other script can read them.
+ * nothing but this app, under a strict CSP, so no other script can read them. A companion's own app has a database of its
+ * own (`appSite.ts`), so the sessions app never lists its pairing.
  */
-const DB = 'switchboard-remote';
+const DB = SITE.store;
 const STORE = 'pairing';
 /** Where the one pairing was kept before the phone could pair with more than one computer. */
 const LEGACY = 'current';
@@ -69,6 +71,9 @@ export async function loadPushKey(): Promise<PushKey | null> {
 
 /** Keeps the key; `null` throws it away, so the next subscription is made with a new one. */
 export const savePushKey = (key: PushKey | null) => (key ? run('readwrite', (store) => store.put(key, PUSH_KEY)) : run('readwrite', (store) => store.delete(PUSH_KEY))).then(() => undefined);
+
+/** A companion app's icon, for its notifications: the service worker (apps-sw.js) reads it from here. */
+export const saveAppIcon = (dataUrl: string) => run('readwrite', (store) => store.put(dataUrl, 'icon')).then(() => undefined);
 
 /** The computer the phone showed last, so it opens there again. Not secret: localStorage. */
 const CURRENT = 'switchboard-remote:computer';

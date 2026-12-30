@@ -1,4 +1,4 @@
-import { DEFERRED_HINT, githubHint, readBriefRule, type BriefRule, type RunRepos } from './companionWork.ts';
+import { briefDays, briefRule as ruleOf, DEFERRED_HINT, githubHint, readBriefRule, type BriefRule, type RunRepos, type WorkMode } from './companionWork.ts';
 import { BUILTIN_TEXT, repoName, sentenceRepos } from './companionSources.ts';
 import { nextRuns } from './schedules.ts';
 import type { OrchestratorToolSpec } from './orchestrator.ts';
@@ -6,7 +6,8 @@ import type { OrchestratorToolSpec } from './orchestrator.ts';
 /*
  * A companion's duties (#424, boards 13, 14, 17, 18, 21, 23): standing orders in one sentence. The companion proposes
  * the rest (name, when, sources, outcome); you try one, then save it. A duty runs only with its own sources' tools, says
- * nothing when it finds nothing new, and pauses with one card when a source stops working. Pure, shared by the engine,
+ * nothing when it finds nothing new, and pauses with one card when a source stops working. It runs while its own switch
+ * is on, whatever the mode (On demand, Check in, Proactive); a paused companion runs none. Pure, shared by the engine,
  * the windows and the phone.
  */
 
@@ -113,16 +114,29 @@ export function whenLine(when: DutyWhen, briefRule?: BriefRule): string {
 
 export const OUTCOME_WORD: Record<DutyOutcome, string> = { tell: 'Tell me', draft: 'Draft for me', act: 'Do it' };
 
+/** Whether a duty that is on never comes up: it runs with the brief, and On demand has none. */
+export const waitsForBrief = (duty: Pick<CompanionDuty, 'when' | 'on'>, mode: WorkMode): boolean => mode === 'on-demand' && duty.on && duty.when.kind === 'brief';
+
+/** Its status line then. */
+export const WAITS_FOR_BRIEF = 'Waits for a brief: there is none On demand';
+
+/** A duty in the brief at a time of its own: the brief's time, on its days (the brief's days without any). Any other `when` as it is. */
+export function ownTime(when: DutyWhen, brief: BriefRule): DutyWhen {
+  if (when.kind !== 'brief') return when;
+  return { kind: 'at', rule: ruleOf(when.days?.length ? when.days : briefDays(brief), brief.time) };
+}
+
 /**
- * When a duty runs next on its own: at its rule's next time, or every few hours from its last run (or from when it was
- * saved). None for a duty in the brief (it runs with the brief), on an event, off or paused. After a skipped time, the
+ * When a duty runs next on its own: at its rule's next time, or every few hours, from its last run or from when it was
+ * saved or switched on, whichever is later (a time that passed while it was off never runs late). None for a duty in the brief (it runs with the brief), on an event, off or paused. After a skipped time, the
  * one after it.
  */
 export function nextDutyRun(duty: Pick<CompanionDuty, 'when' | 'on' | 'paused' | 'runs' | 'since' | 'skip'>, createdAt: number): number | null {
   if (!duty.on || duty.paused) return null;
   const last = duty.runs.find((r) => r.kind === 'run')?.at ?? null;
-  const from = Math.max(last ?? duty.since ?? createdAt, duty.skip?.at ?? -Infinity);
-  if (duty.when.kind === 'every') return (last ?? duty.since ?? createdAt) + duty.when.hours * 3_600_000;
+  const counts = Math.max(last ?? -Infinity, duty.since ?? createdAt);
+  const from = Math.max(counts, duty.skip?.at ?? -Infinity);
+  if (duty.when.kind === 'every') return counts + duty.when.hours * 3_600_000;
   if (duty.when.kind === 'at') return nextRuns(duty.when.rule, from + 1, 1)[0]?.getTime() ?? null;
   return null;
 }

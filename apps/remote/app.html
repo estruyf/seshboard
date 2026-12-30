@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <!-- A companion's own app (src/companionMain.tsx), served at /apps/ and /apps/<n>/. The page says nothing about any app: its name, icon and manifest are made in the browser. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content" />
+    <meta name="referrer" content="no-referrer" />
+    <meta name="robots" content="noindex" />
+    <meta name="theme-color" content="#15181f" media="(prefers-color-scheme: dark)" />
+    <meta name="theme-color" content="#ffffff" media="(prefers-color-scheme: light)" />
+    <!-- No status bar style on purpose, as in index.html. -->
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <title>App</title>
+  </head>
+  <body>
+    <!-- As in index.html. -->
+    <no-ios-top-blur></no-ios-top-blur>
+    <div id="root"></div>
+    <script type="module" src="/src/companionMain.tsx"></script>
+  </body>
+</html>

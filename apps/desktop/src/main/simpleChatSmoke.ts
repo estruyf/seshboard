@@ -290,7 +290,8 @@ export async function remoteSimpleChatCheck(win: BrowserWindow, computerId: stri
     if (lines.join('|') !== 'Looked at your notes and Strava') return `what Coach on Smoke Mac did reads ${JSON.stringify(lines)}`;
     const chrome = (await js(win, `['[data-remote-tools]', '[data-companion-inbox]', '[data-job-tray]', '[data-inbox-view]', '[data-composer-tray]'].filter((s) => [...document.querySelectorAll(s)].some((e) => e.offsetWidth))`)) as string[];
     if (chrome.length) return `Simple chat on Smoke Mac still shows ${chrome.join(', ')}`;
-    if (!(await js(win, `!!${chat}.querySelector('[data-canvas-change-card]') && !${chat}.querySelector('[data-canvas-change-show], [data-canvas-change-undo]')`))) return 'the canvas’s change on Smoke Mac shows no card, or one with Show or Undo';
+    // Its canvas is there: the card opens it here, and Undo stays on that computer.
+    if (!(await waitInPage(win, `${chat}?.querySelector('[data-canvas-change-card] [data-canvas-change-show]')?.innerText.trim() === 'Open This week' && !${chat}.querySelector('[data-canvas-change-undo]')`, 5_000))) return 'the canvas’s change on Smoke Mac shows no card with Open, or one with Undo';
     const jobs = (await js(win, `[...${chat}.querySelectorAll('[data-simple-job]')].map((j) => j.dataset.simpleJobState)`)) as string[];
     if (jobs.join() !== 'done,waiting') return `Coach’s jobs on Smoke Mac stand at ${JSON.stringify(jobs)}`;
     const waits = `${chat}?.querySelector('[data-simple-job-state="waiting"]')`;
