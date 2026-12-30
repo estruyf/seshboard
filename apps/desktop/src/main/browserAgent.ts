@@ -2,10 +2,10 @@ import { app, ipcMain, nativeImage, webContents, type BrowserWindow, type Native
 import { blockedResult, IpcChannel, isScriptTool, siteOf, type BrowserAgentTarget, type BrowserAgentTargetRequest, type BrowserToolRequest, type BrowserToolResult } from '@seshboard/protocol/bridge';
 import { isProfilePartition, browserProfilePartition, localFileInput, shortUrl, isLocalFilePage } from '@seshboard/protocol/client';
 import type { LocalFilePages } from './localFilePages.ts';
-import { isBrowserSession, sendKeysToWindow } from './webPreview.ts';
+import { isBrowserSession, keepKeyboard, letFocusGo } from './webPreview.ts';
 import { CONSOLE_KEEP, consoleLevel, consoleText, EVALUATE_MS, evaluateSource, evaluateText, focusScript, keyEvents, locateScript, nameScript, pagedText, READ_SCRIPT, readText, SNAPSHOT_SCRIPT, snapshotText, type ConsoleEntry, type EvaluateResult } from './browserAgentScripts.ts';
 import { bodyText, NetworkLog, networkText } from './browserNetwork.ts';
-import { AgentPages } from './agentPages.ts';
+import { AgentPages, AWAKE_MS } from './agentPages.ts';
 import { pageDebuggers as debuggers } from './pageDebugger.ts';
 import { keepFocus, PageActs } from './pageActs.ts';
 import { sendToPage } from './pageInput.ts';
@@ -57,7 +57,7 @@ const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
 export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: BrowserToolRequest): Promise<BrowserToolResult> } {
   // A page an agent works in runs at full speed while its panel is hidden.
-  const agentPages = new AgentPages();
+  const agentPages = new AgentPages(AWAKE_MS, (page) => letFocusGo(page.id));
   // On Windows and Linux a hidden or covered window draws none of its pages unless it runs at full speed itself.
   const drawnWindows = new AgentPages(DRAWN_MS);
   const turns = new PictureTurns();
@@ -273,7 +273,7 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
   const watches = new PageWatches({ enabled: deps.enabled, find: lookForWatcher, debuggers, addressOf: (page) => addressOf(page as WebContents) });
 
   /** What someone who took that page over does in it. */
-  const pageActs = new PageActs({ enabled: deps.enabled, stream: (sessionId) => watches.stream(sessionId), agents: (sessionId) => watches.agents(sessionId), keysToWindow: sendKeysToWindow });
+  const pageActs = new PageActs({ enabled: deps.enabled, stream: (sessionId) => watches.stream(sessionId), agents: (sessionId) => watches.agents(sessionId), keepKeyboard });
 
   const run = async (request: BrowserToolRequest): Promise<BrowserToolResult> => {
     if (typeof request.watch === 'object' && 'act' in request.watch) {
@@ -353,7 +353,7 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
         const zoom = page.getZoomFactor();
         const x = Math.round(spot.x * zoom);
         const y = Math.round(spot.y * zoom);
-        if (!(await keepFocus(page, true, sendKeysToWindow))) return fail(NO_ANSWER);
+        if (!(await keepFocus(page, true, keepKeyboard))) return fail(NO_ANSWER);
         if (page.isDestroyed()) return fail('The page closed.');
         sendToPage(page, { type: 'mouseMove', x, y });
         sendToPage(page, { type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
@@ -378,7 +378,7 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
         const events = keyEvents(String(args.key ?? ''));
         if (!events) return fail(`“${String(args.key)}” is not a key the browser tools know.`);
         // From the page's last field it goes on in the window.
-        if (events[0]!.keyCode === 'Tab' && !(await keepFocus(page, false, sendKeysToWindow))) return fail(NO_ANSWER);
+        if (events[0]!.keyCode === 'Tab' && !(await keepFocus(page, false, keepKeyboard))) return fail(NO_ANSWER);
         if (page.isDestroyed()) return fail('The page closed.');
         const before = page.getURL();
         for (const event of events) sendToPage(page, event);

@@ -1,4 +1,4 @@
-import type { BrowserWindow } from 'electron';
+import { webContents, type BrowserWindow } from 'electron';
 
 // Drives the renderer like a user would, for the smoke test and the README screenshots.
 
@@ -49,4 +49,26 @@ export function setFieldValue(win: BrowserWindow, selector: string, value: strin
     setter.call(el, ${JSON.stringify(value)});
     el.dispatchEvent(new Event(el.tagName === 'SELECT' ? 'change' : 'input', { bubbles: true }));
   })()`);
+}
+
+/**
+ * Types a character as a person at the keyboard does: to what has the keyboard in the window, its document or one of its
+ * pages. A page gets it as Electron's event, which main can take (`before-input-event`): DevTools' own passes that by.
+ */
+export async function typeInWindow(win: Pick<BrowserWindow, 'webContents'>, key: string): Promise<void> {
+  const page = webContents.getAllWebContents().find((c) => !c.isDestroyed() && c.hostWebContents === win.webContents && c.focusedFrame);
+  if (page) {
+    for (const type of ['keyDown', 'char', 'keyUp'] as const) page.sendInputEvent({ type, keyCode: key });
+    return;
+  }
+  const { debugger: devTools } = win.webContents;
+  if (!devTools.isAttached()) devTools.attach('1.3');
+  for (const type of ['keyDown', 'keyUp'] as const) await devTools.sendCommand('Input.dispatchKeyEvent', { type, key, windowsVirtualKeyCode: key.toUpperCase().charCodeAt(0), ...(type === 'keyDown' && { text: key }) });
+}
+
+/** Presses the window at this place as a hand on the mouse does: a page there gets it from Chromium, not from main. */
+export async function pressInWindow(win: Pick<BrowserWindow, 'webContents'>, x: number, y: number): Promise<void> {
+  const { debugger: devTools } = win.webContents;
+  if (!devTools.isAttached()) devTools.attach('1.3');
+  for (const type of ['mousePressed', 'mouseReleased'] as const) await devTools.sendCommand('Input.dispatchMouseEvent', { type, x, y, button: 'left', clickCount: 1 });
 }

@@ -1,6 +1,7 @@
 import type { WebContents } from 'electron';
 import { siteOf, type AgentPageAct } from '@seshboard/protocol/client';
 import { keepFocusScript, pageEvents, SELECT_ALL_SCRIPT, sendToPage, usedElsewhere } from './pageInput.ts';
+import type { KeysFor } from './heldKeys.ts';
 import type { PageStream } from './pageStream.ts';
 
 /** Text goes into a page by another path than keys and clicks, and overtakes one sent just before it. A millisecond was enough when measured. */
@@ -26,8 +27,8 @@ export interface PageActsDeps {
   stream(sessionId: string): PageStream | null;
   /** The page in them is still the agent's, not one that someone here went to in its tab. */
   agents(sessionId: string): Promise<boolean>;
-  /** The window took the focus back from this page: what is typed there goes to the window. */
-  keysToWindow(contentsId: number): void;
+  /** This page is pressed next, and the window gives the keyboard back to who had it. */
+  keepKeyboard(contentsId: number, to: KeysFor): Promise<void>;
 }
 
 const soon = async <T>(work: Promise<T>): Promise<T | undefined> => {
@@ -40,10 +41,10 @@ const soon = async <T>(work: Promise<T>): Promise<T | undefined> => {
  * Whoever types in the window keeps the keyboard, for a press (`press`) or a Tab main sends the page next. False without
  * the window's answer: then what follows would take it from them.
  */
-export async function keepFocus(page: Pick<WebContents, 'id' | 'hostWebContents'>, press: boolean, keysToWindow: PageActsDeps['keysToWindow']): Promise<boolean> {
+export async function keepFocus(page: Pick<WebContents, 'id' | 'hostWebContents'>, press: boolean, keepKeyboard: PageActsDeps['keepKeyboard']): Promise<boolean> {
   const kept = await soon(Promise.resolve(page.hostWebContents?.executeJavaScript(keepFocusScript(page.id, press))));
-  if (kept === true) keysToWindow(page.id);
-  return typeof kept === 'boolean';
+  if (kept) await keepKeyboard(page.id, kept === true ? null : (kept as number));
+  return kept !== undefined;
 }
 
 /** What people on other computers do in the pages they took over, by session, until they no longer have them. */
@@ -94,7 +95,7 @@ export class PageActs {
       const place = placeOf(input, stream);
       const caught = soon(stream.drag.press(pagePlace(place, page)));
       const press = stream.drag.presses;
-      const [kept] = await Promise.all([keepFocus(page, true, this.deps.keysToWindow), caught]);
+      const [kept] = await Promise.all([keepFocus(page, true, this.deps.keepKeyboard), caught]);
       if (!may() || !kept) {
         if (stream.drag.presses === press && !page.isDestroyed()) void stream.drag.release(pagePlace(place, page), false);
         return false;
@@ -102,7 +103,7 @@ export class PageActs {
       use.pressed = { stream, ...place };
     }
     // From the page's last field it goes on in the window.
-    if ('key' in input && input.key === 'Tab' && (!(await keepFocus(page, false, this.deps.keysToWindow)) || !may())) return false;
+    if ('key' in input && input.key === 'Tab' && (!(await keepFocus(page, false, this.deps.keepKeyboard)) || !may())) return false;
     for (const event of pageEvents(input, stream.view)) sendToPage(page, event);
     if ('key' in input && input.key === 'Tab') await new Promise((resolve) => setTimeout(resolve, TAB_MS));
     if ('text' in input) {

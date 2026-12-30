@@ -1,25 +1,48 @@
-/** The window gives the focus back within some 10 ms (up to 35 measured, under a flood of keys). Nobody notices this on a letter. */
-const HOLD_MS = 60;
+/** How long the window looks to give the keyboard back (`keepFocusScript`). Some 10 ms is enough, up to 35 measured under a flood of keys. */
+export const LOOK_MS = 500;
+/** How often a waiting key looks whether it can go. */
+const AGAIN_MS = 2;
 
-/** Keys on their way to the window from a page main just pressed (`keepFocusScript`), by the page's contents id. */
+/** Whose keyboard it is: another page of the window (its contents id), or null for the window's own document. */
+export type KeysFor = number | null;
+
+/**
+ * Keys typed right after main pressed a page, by its contents id. Chromium gives that page the keyboard until the
+ * window has given it back (`keepFocusScript`). What comes in there meanwhile waits for that and goes to who had it.
+ */
 export class HeldKeys {
-  private readonly held = new Map<number, Array<() => void>>();
+  private readonly pages = new Map<number, { to: KeysFor; until: number; waiting: Array<(to: KeysFor) => void> }>();
 
-  /** What is sent from now on waits a moment. A press meanwhile doesn't make it longer, or keys could wait for good. */
-  hold(contentsId: number): void {
-    if (this.held.has(contentsId)) return;
-    this.held.set(contentsId, []);
-    setTimeout(() => {
-      const keys = this.held.get(contentsId)!;
-      this.held.delete(contentsId);
-      for (const send of keys) send();
-    }, HOLD_MS);
+  /** `holds`: the page still has the keyboard. */
+  constructor(private readonly holds: (contentsId: number) => boolean) {}
+
+  /** The page is pressed next. */
+  hold(contentsId: number, to: KeysFor): void {
+    this.pages.set(contentsId, { to, until: Date.now() + LOOK_MS, waiting: this.pages.get(contentsId)?.waiting ?? [] });
   }
 
-  /** Sends a key, now or after the ones that wait, in the order they were typed. */
-  send(contentsId: number, send: () => void): void {
-    const keys = this.held.get(contentsId);
-    if (keys) keys.push(send);
-    else send();
+  /** Sends a key to who had the keyboard once they have it again, in the order typed. False when it is the page's own. */
+  send(contentsId: number, send: (to: KeysFor) => void): boolean {
+    const it = this.pages.get(contentsId);
+    if (!it || Date.now() > it.until) return false;
+    if (it.waiting.push(send) > 1) return true;
+    const timer = setInterval(() => {
+      const now = this.pages.get(contentsId);
+      if (now && this.holds(contentsId) && Date.now() <= now.until) return;
+      clearInterval(timer);
+      this.flush(contentsId);
+    }, AGAIN_MS);
+    return true;
+  }
+
+  /** Someone here went into the page, or it closed. */
+  drop(contentsId: number): void {
+    this.flush(contentsId);
+    this.pages.delete(contentsId);
+  }
+
+  private flush(contentsId: number): void {
+    const it = this.pages.get(contentsId);
+    for (const send of it?.waiting.splice(0) ?? []) send(it!.to);
   }
 }

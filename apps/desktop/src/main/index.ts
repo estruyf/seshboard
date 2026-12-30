@@ -23247,7 +23247,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   );
   await step('browser typing: what you type while the agent clicks and types in its page stays in the message box', () =>
     runBrowserTypingStep(win, { run: (request) => browserAgent.run(request), setPrefs: updatePreferences, prefs: () => preferences.get(), shot: bothSchemes, browserWindowOf: (id) => { const open = browserPopouts.get(id); return open && !open.isDestroyed() ? open : undefined; } }),
-    { timeoutMs: 60_000 },
+    { timeoutMs: 90_000 },
   );
   await step('browser full screen: only a page on screen keeps it, and a tool that reads never gives it', () =>
     runBrowserFullScreenStep(win, { run: (request) => browserAgent.run(request), setPrefs: updatePreferences, prefs: () => preferences.get(), shot: bothSchemes }),
