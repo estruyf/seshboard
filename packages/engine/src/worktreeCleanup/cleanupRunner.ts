@@ -50,6 +50,8 @@ export interface CleanupDeps {
   size(path: string): Promise<number | null>;
   /** Worktrees went: what was read about them no longer holds. */
   removed(root: string, results: readonly WorktreeRemoveResult[]): void;
+  /** Nothing may go by itself now: what keeps a worktree may be lost with a damaged cache (`holdsDeletion`). */
+  held?(): boolean;
   /** The settings, the next run or whether one runs changed. */
   changed(): void;
   /** A run is done (also one that removed nothing). */
@@ -125,7 +127,7 @@ export class WorktreeCleanup {
   /** When the timer should look next; null while it is off. */
   nextDue(): number | null {
     const settings = this.deps.store.settings();
-    if (this.closed || this.current || !settings.enabled) return null;
+    if (this.closed || this.current || !settings.enabled || this.deps.held?.()) return null;
     const next = nextRuns(cleanupRule(settings), Math.min(this.deps.store.checkedAt() ?? this.now(), this.now()), 1)[0]?.getTime() ?? null;
     // A late one is due already, and waits for its moment.
     if (this.late) return this.late.at;
@@ -136,7 +138,7 @@ export class WorktreeCleanup {
   check(): void {
     const { store, log } = this.deps;
     const settings = store.settings();
-    if (this.closed || this.current || !settings.enabled) return;
+    if (this.closed || this.current || !settings.enabled || this.deps.held?.()) return;
     const now = this.now();
     const checked = store.checkedAt();
     if (checked === null || checked > now + BACK_MS) store.setCheckedAt(now);
@@ -194,7 +196,7 @@ export class WorktreeCleanup {
     const run = store.start(how);
     log('info', `Worktree clean-up: started (${how})`);
     /** Turned off while it runs: a run by itself stops before the next worktree. */
-    const stopped = () => this.closed || (how !== 'hand' && !store.settings().enabled);
+    const stopped = () => this.closed || (how !== 'hand' && (!store.settings().enabled || this.deps.held?.() === true));
     for await (const { scan, skip } of this.scans()) {
       if (skip) run.projects.push(skip);
       if (scan) {

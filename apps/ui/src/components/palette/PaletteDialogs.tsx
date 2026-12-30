@@ -47,8 +47,8 @@ export function PaletteDialogs() {
   const bookmarking = useWebPreview((s) => (dialog?.kind === 'bookmark' ? (s.tabs.find((t) => t.id === dialog.tabId) ?? null) : null));
   const bookmarks = useBrowserBookmarks((s) => s.bookmarks);
   const bookmarkHere = bookmarking ? bookmarkOf(bookmarks, bookmarking.url, projectOfTab(bookmarking)) : undefined;
-  const close = () => usePaletteBus.getState().showDialog(null);
   if (!dialog) return null;
+  const close = () => usePaletteBus.getState().closeDialog(dialog);
 
   switch (dialog.kind) {
     case 'rename-tab':

@@ -10,6 +10,11 @@ const SETTINGS_KEY = 'clone.settings';
 const OFF: CloneSettings = { enabled: false, folder: null };
 /** The cloned repositories whose trust question isn't answered yet (see `CloneService.trustNeeded`). */
 const UNTRUSTED_KEY = 'clone.untrusted';
+/**
+ * Set when that list may be lost with a damaged cache: every folder that brings something is asked about, clone or not,
+ * except the ones in this list, which were since.
+ */
+export const ASK_TRUST_KEY = 'clone.askTrust';
 
 /** A cloned repository Claude Code may not start in yet, and what it brings (for the question). */
 export interface TrustNeeded {
@@ -79,32 +84,45 @@ export class CloneService {
   }
 
   private untrusted(): string[] {
-    const saved = z.array(z.string()).safeParse(this.options.appState.get(UNTRUSTED_KEY));
-    return saved.success ? saved.data : [];
+    return this.list(UNTRUSTED_KEY) ?? [];
+  }
+
+  private list(key: string): string[] | null {
+    const saved = z.array(z.string()).safeParse(this.options.appState.get(key));
+    return saved.success ? saved.data : null;
   }
 
   /**
    * Whether Claude Code may not start in `cwd` yet: it is in a cloned repository (or `main`, its main checkout, is)
    * that brings hooks, MCP servers or settings that run something, and the trust question isn't answered. Claude Code
    * loads a project's settings without the question its CLI asks, so every start goes through this, not only Start
-   * in the clone form: closing the form and starting from the palette would otherwise skip it. A repository that no
-   * longer brings anything is let go.
+   * in the clone form: closing the form and starting from the palette would otherwise skip it. A repository in the list
+   * that no longer brings anything is let go.
    */
   trustNeeded(cwd: string, main: string = cwd): TrustNeeded | null {
     const roots = this.untrusted();
-    const root = roots.find((r) => isSameOrInside(cwd, r) || isSameOrInside(main, r));
+    const inside = (r: string) => isSameOrInside(cwd, r) || isSameOrInside(main, r);
+    const answered = this.list(ASK_TRUST_KEY);
+    // The folder itself: an answer for the folder your projects are in says nothing about a clone in it.
+    const root = roots.find(inside) ?? (answered && !answered.includes(main) ? main : undefined);
     if (!root) return null;
     const brings = readRepoBrings(root);
     if (bringsAnything(brings)) return { root, brings };
-    this.trust(root);
+    this.letGo(root);
     return null;
+  }
+
+  private letGo(root: string): void {
+    const roots = this.untrusted();
+    const rest = roots.filter((r) => !(isSameOrInside(r, root) && isSameOrInside(root, r)));
+    if (rest.length !== roots.length) this.options.appState.set(UNTRUSTED_KEY, rest);
   }
 
   /** The trust question for a cloned repository was answered with Start anyway. */
   trust(root: string): void {
-    const roots = this.untrusted();
-    const rest = roots.filter((r) => !(isSameOrInside(r, root) && isSameOrInside(root, r)));
-    if (rest.length !== roots.length) this.options.appState.set(UNTRUSTED_KEY, rest);
+    this.letGo(root);
+    const answered = this.list(ASK_TRUST_KEY);
+    if (answered && !answered.includes(root)) this.options.appState.set(ASK_TRUST_KEY, [...answered, root]);
   }
 
   /** The repository a URL names, or INVALID with why. */

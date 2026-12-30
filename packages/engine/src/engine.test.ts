@@ -5,10 +5,11 @@ import { homedir, tmpdir } from 'node:os';
 import { basename, dirname, join, parse, resolve, sep } from 'node:path';
 import { MessageChannel, type MessagePort } from 'node:worker_threads';
 import { DatabaseSync } from 'node:sqlite';
+import { openCacheDatabase } from './db/database.ts';
 import { once } from 'node:events';
 import { connect as connectSocket, createServer } from 'node:net';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { type AgentPageInput, type RemoteStatus, createRpcClient, generateKeyPair, mergeFacts, messagePortTransport, ProfileDefaults, ProjectDefaults, type BrowserToolResult, type WorktreeFacts, type Contract, type DomLikePort, type ComputerMethod, type LogEntry, type PermissionRequest, type AskEvent, type TranscriptUpdate, type RpcClient, type TerminalInfo } from '@seshboard/protocol';
+import { type AgentPageInput, CACHE_RESET_KEY, type RemoteStatus, createRpcClient, generateKeyPair, mergeFacts, messagePortTransport, ProfileDefaults, ProjectDefaults, type BrowserToolResult, type WorktreeFacts, type Contract, type DomLikePort, type ComputerMethod, type LogEntry, type PermissionRequest, type AskEvent, type TranscriptUpdate, type RpcClient, type TerminalInfo } from '@seshboard/protocol';
 import type { SessionSource } from './claude/sessionSource.ts';
 import { createEngine, type EngineOptions, type TrashScope } from './engine.ts';
 import { fakeAppServer, thread } from './providers/codex/codexFakes.ts';
@@ -562,6 +563,7 @@ describe('engine over a MessagePort', () => {
           previewRewind: async () => ({ available: true, files: [{ path: join(PARSER, 'a.ts'), linesAdded: 3, linesRemoved: 1 }] }),
           rewind: async ({ eventId, mode }) => (calls.push(`rewind:${eventId}:${mode}`), { outcome: 'success', restoredFiles: [join(PARSER, 'a.ts')] }),
         },
+        queue: { withdrawMessage: async () => ({ removed: false }) },
         tasks: {
           list: async () => ({ tasks: [{ type: 'shell', id: 't1', description: 'Dev server', status: 'running', startedAt: '2026-10-30T10:00:00.000Z', attachmentMode: 'detached' }] }),
           cancel: async ({ id }) => (calls.push(`cancel:${id}`), { cancelled: true }),
@@ -689,6 +691,7 @@ describe('engine over a MessagePort', () => {
         agent: { list: async () => ({ agents: [] }) },
         name: { set: async ({ name }) => void calls.push(`name:${sessionId.slice(-1)}:${name}`) },
         history: { listRewindPoints: async () => ({ fileChangeTrackingEnabled: true, points: [] }), previewRewind: async () => ({ available: false, files: [] }), rewind: async () => ({ outcome: 'success', restoredFiles: [] }) },
+        queue: { withdrawMessage: async () => ({ removed: false }) },
         tasks: { list: async () => ({ tasks: [] }), cancel: async () => ({ cancelled: false }) },
       },
     });
@@ -771,6 +774,7 @@ describe('engine over a MessagePort', () => {
             agent: { list: async () => ({ agents: [] }) },
             name: { set: async () => {} },
             history: { listRewindPoints: async () => ({ fileChangeTrackingEnabled: true, points: [] }), previewRewind: async () => ({ available: false, files: [] }), rewind: async () => ({ outcome: 'success', restoredFiles: [] }) },
+            queue: { withdrawMessage: async () => ({ removed: false }) },
             tasks: { list: async () => ({ tasks: [] }), cancel: async () => ({ cancelled: false }) },
           },
         };
@@ -888,6 +892,7 @@ describe('engine over a MessagePort', () => {
             agent: { list: async () => ({ agents: [] }) },
             name: { set: async () => {} },
             history: { listRewindPoints: async () => ({ fileChangeTrackingEnabled: true, points: [] }), previewRewind: async () => ({ available: false, files: [] }), rewind: async () => ({ outcome: 'success', restoredFiles: [] }) },
+            queue: { withdrawMessage: async () => ({ removed: false }) },
             tasks: { list: async () => ({ tasks: [] }), cancel: async () => ({ cancelled: false }) },
           },
         };
@@ -939,6 +944,7 @@ describe('engine over a MessagePort', () => {
           agent: { list: async () => ({ agents: [] }) },
           name: { set: async () => {} },
           history: { listRewindPoints: async () => ({ fileChangeTrackingEnabled: true, points: [] }), previewRewind: async () => ({ available: false, files: [] }), rewind: async () => ({ outcome: 'success', result: null }) } as never,
+          queue: { withdrawMessage: async () => ({ removed: false }) },
           tasks: { list: async () => ({ tasks: [] }), cancel: async () => ({ cancelled: false }) },
         },
       }),
@@ -987,6 +993,7 @@ describe('engine over a MessagePort', () => {
           agent: { list: async () => ({ agents: [] }) },
           name: { set: async () => {} },
           history: { listRewindPoints: async () => ({ fileChangeTrackingEnabled: true, points: [] }), previewRewind: async () => ({ available: false, files: [] }), rewind: async () => ({ outcome: 'success', restoredFiles: [] }) },
+          queue: { withdrawMessage: async () => ({ removed: false }) },
           tasks: { list: async () => ({ tasks: [] }), cancel: async () => ({ cancelled: false }) },
         },
       }),
@@ -2251,6 +2258,70 @@ describe('engine over a MessagePort', () => {
       expect((await client.call('sessions.list', {})).sessions).toHaveLength(ids.length);
     });
 
+    it('deletes no archived sessions by itself while pins may be lost with a damaged cache, until you dismiss the notice', async () => {
+      const trashed: string[][] = [];
+      const { engine, client } = connect({ trashed, source });
+      await ready(client);
+      await client.call('appState.set', { key: CACHE_RESET_KEY, value: { file: '/x', kept: true, lost: ['pins and session details'], off: [] } });
+      engine.setRetention({ archiveAfterDays: 3, deleteArchived: { enabled: true, afterDays: 30 }, doneOnMerge: true });
+      await expect(engine.deleteArchivedNow()).resolves.toBeNull();
+      expect(trashed).toEqual([]);
+      await client.call('appState.set', { key: CACHE_RESET_KEY, value: null });
+      await expect(engine.deleteArchivedNow()).resolves.toMatchObject({ deleted: 2 });
+    });
+
+    it('cleans up no worktrees by itself while pins may be lost with a damaged cache, until you dismiss the notice', async () => {
+      const { client } = connect({ source });
+      await ready(client);
+      await client.call('appState.set', { key: CACHE_RESET_KEY, value: { file: '/x', kept: true, lost: ['pins and session details'], off: [] } });
+      const { next } = await client.call('worktreeCleanup.save', { enabled: true, repeat: 'daily', time: '00:00' });
+      const clock = vi.spyOn(Date, 'now');
+      cleanups.push(() => clock.mockRestore());
+      // Any change makes the scheduler look.
+      const lookAt = (at: number) => (clock.mockReturnValue(at), client.call('worktreeCleanup.save', { deleteBranches: false }));
+      await lookAt(next!.at + 1_000);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      await client.call('appState.set', { key: CACHE_RESET_KEY, value: null });
+      await lookAt(next!.at + 2_000);
+      for (let i = 0; i < 100 && (await client.call('worktreeCleanup.history', {})).runs.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+      expect((await client.call('worktreeCleanup.history', {})).runs).toMatchObject([{ how: 'schedule', startedAt: next!.at + 2_000 }]);
+    });
+
+    it.each<[string, (path: string) => void]>([
+      ['it works on a side file, which has no pins', (path) => {
+        const db = new DatabaseSync(path);
+        db.exec('PRAGMA user_version = 9999');
+        db.close();
+      }],
+      ['the cache turns out damaged while it runs, and asks for a restart', (path) => {
+        const db = new DatabaseSync(path);
+        const { rootpage } = db.prepare("SELECT rootpage FROM sqlite_master WHERE name = 'sessions_project_updated'").get() as { rootpage: number };
+        db.close();
+        const file = readFileSync(path);
+        file.fill(0x5a, (rootpage - 1) * 4096, rootpage * 4096);
+        writeFileSync(path, file);
+      }],
+    ])('deletes no archived sessions by itself when %s', async (name, change) => {
+      const trashed: string[][] = [];
+      const { engine, client, dataDir } = connect({
+        trashed,
+        source: (dir) => {
+          openCacheDatabase(join(dir, 'cache.sqlite')).close();
+          change(join(dir, 'cache.sqlite'));
+          return typeof source === 'function' ? source(dir) : source;
+        },
+      });
+      if (name.includes('damaged')) {
+        await until(async () => ((await client.call('appState.get', { key: CACHE_RESET_KEY })).value as { state?: string } | null)?.state === 'restart');
+        expect(existsSync(join(dataDir, 'cache.sqlite.damaged'))).toBe(true);
+        // Dismissed or not: only the restart ends it.
+        await client.call('appState.set', { key: CACHE_RESET_KEY, value: null });
+      } else await ready(client);
+      engine.setRetention({ archiveAfterDays: 3, deleteArchived: { enabled: true, afterDays: 30 }, doneOnMerge: true });
+      await expect(engine.deleteArchivedNow()).resolves.toBeNull();
+      expect(trashed).toEqual([]);
+    });
+
     it('deletes archived sessions as soon as it is on, with the same sessions kept, and logs it', async () => {
       const trashed: string[][] = [];
       const logs: string[] = [];
@@ -3374,6 +3445,7 @@ function copilotSessions(ids = 'aaaaaaaa') {
         agent: { list: async () => ({ agents: [] }) },
         name: { set: async () => {} },
         history: { listRewindPoints: async () => ({ fileChangeTrackingEnabled: false, points: [] }), previewRewind: async () => ({ available: false, files: [] }), rewind: async () => ({ outcome: 'success', restoredFiles: [] }) },
+        queue: { withdrawMessage: async () => ({ removed: false }) },
         tasks: { list: async () => ({ tasks: [] }), cancel: async () => ({ cancelled: false }) },
       },
     } as CopilotSdkSession;

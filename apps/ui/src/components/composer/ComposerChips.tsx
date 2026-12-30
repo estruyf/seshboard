@@ -5,7 +5,7 @@ import { PROVIDER_NAMES, type ClaudeProfile, type Effort, type PermissionMode, t
 import { PROVIDER_ICONS } from '../providers/ProviderMark.tsx';
 import type { FastModeFace } from '../../lib/fastMode.ts';
 import { formatKeys, keysFor } from '../../lib/shortcuts.ts';
-import { MODE_CHOICES, MODE_DOT, MODE_LABEL } from '../../lib/modes.ts';
+import { MODE_DOT, MODE_LABEL, offeredModes } from '../../lib/modes.ts';
 import { useProviders, useStartableProfiles } from '../../state/providersStore.ts';
 import { providerCanStart, startLabel } from '../providers/startable.ts';
 import type { BoxChoiceUse } from '../../state/pipelines.ts';
@@ -106,7 +106,7 @@ export function ComposerChipRow({ profile, model, effort, fast, mode, disabled, 
   const current = profile ? profiles.find((p) => p.id === profile.value) : undefined;
   const fixed = !profile?.onChange;
   // A mode set elsewhere (bypass, say) is listed too, so the checked one is always there.
-  const modes = mode ? [...new Set([...(mode.choices ? mode.choices.map((c) => c.value) : MODE_CHOICES), mode.value])] : [];
+  const modes = mode ? offeredModes(mode.choices, mode.value) : [];
   const modeChoice = (m: PermissionMode) => mode?.choices?.find((c) => c.value === m);
   const modeShort = mode ? (modeChoice(mode.value)?.label ?? MODE_SHORT[mode.value]) : '';
   const [level, setLevel] = useState<FooterLevel>(0);

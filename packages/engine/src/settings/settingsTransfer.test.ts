@@ -135,14 +135,25 @@ describe('settings export and import', () => {
     expect([review.text, review.uses]).toEqual(['Review {{what}}', 0]);
   });
 
+  it('reads a file that names the trust of your own canvases, and leaves that out', () => {
+    const web = tempDir();
+    const parsed = parseSettingsFile({ kind: 'switchboard-settings', format: 2, appVersion: '1.6.0', exportedAt: '2026-01-01T00:00:00Z', actions: { trusted: [{ path: '~mine', hashes: ['a'] }, { path: web, hashes: ['b'] }] } });
+    expect('file' in parsed ? parsed.file.actions!.trusted : parsed.error).toEqual([{ path: web, hashes: ['b'] }]);
+  });
+
   it('carries the order of actions and approved commands, and never takes an approval back', () => {
     const before = mac();
     const web = tempDir();
     before.stores.actions.setOrder(web, ['b', 'a']);
     before.stores.actions.trustHash(web, 'hash-1');
+    // One of your own canvases, trusted: under no folder.
+    before.stores.actions.trustHash('~mine', 'canvas-hash');
     const file = roundTrip(before.stores);
     expect(file.actions!.order).toEqual([{ path: web, ids: ['b', 'a'] }]);
     expect(file.actions!.trusted).toEqual([{ path: web, hashes: ['hash-1'] }]);
+    // Not written at all: reading a file leaves it out too, but older versions refuse the whole file over it.
+    const written = exportSettings(before.stores, { sections: ['actions'], preferences: DEFAULT_PREFERENCES, appVersion: '1.2.3' });
+    expect(written.actions!.trusted).toEqual([{ path: web, hashes: ['hash-1'] }]);
 
     const after = mac();
     after.stores.actions.setOrder(web, ['a', 'b']);

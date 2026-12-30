@@ -1,5 +1,5 @@
 import type { RawSessionMessage } from '../../claude/transcript.ts';
-import { acpToolCard } from '../acp/acpCards.ts';
+import { acpPath, acpToolCard } from '../acp/acpCards.ts';
 import type { AcpContentBlock, AcpToolCall } from '../acp/acpTypes.ts';
 
 /*
@@ -159,7 +159,7 @@ export function agyToolCard(call: AcpToolCall, ownServers?: ReadonlySet<string>)
   if (mcp?.exact) return { toolName: `mcp__${mcp.server}__${mcp.tool}`, input: mcp.input };
   if (mcp) return { toolName: 'call_mcp_tool', input: inputOf(call) };
   const input = inputOf(call);
-  const path = str(input.Path) ?? str(input.AbsolutePath) ?? str(input.TargetFile) ?? call.locations?.find((l) => typeof l.path === 'string')?.path ?? null;
+  const path = str(input.Path) ?? str(input.AbsolutePath) ?? str(input.TargetFile) ?? acpPath(call);
   switch (name) {
     case 'run_command': {
       const summary = str(input.toolSummary);

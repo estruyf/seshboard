@@ -2710,6 +2710,8 @@ export const contract = {
   },
   events: {
     'engine.log': LogEntry,
+    /** The cache turned out damaged while Seshboard runs: the notice (`CacheReset`) asks for a restart. */
+    'cache.damaged': z.object({}),
     /** You checked in (Settings › Attention): the title bar's chip says when you last looked. */
     'attention.checkedIn': z.object({ at: z.number() }),
     'sessions.changed': SessionsChanged,

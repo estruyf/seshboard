@@ -5,9 +5,9 @@ import { CompanionAvatar } from '../companions/CompanionAvatar.tsx';
 import { ensureCompanionSession, useCompanions } from '../../state/companionsStore.ts';
 import { paneCompanion, paneCompanionId } from './canvasCompanions.ts';
 import { useEngineConnection } from '../../engine/useEngine.ts';
-import { AUTO_MODEL } from '@seshboard/protocol/client';
 import { effectiveModel, modelChoices, modelLabel } from '../../lib/autoModel.ts';
 import { nextMode } from '../../lib/modes.ts';
+import { NO_PICKS, useProviderStart } from '../newSession/useProviderStart.ts';
 import { newDraftKey } from '../../state/drafts.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
 import { passFocusGate } from '../../state/focusGate.ts';
@@ -19,6 +19,7 @@ import { useProjects } from '../../state/projectsStore.ts';
 import { trustRepository } from '../../state/repoTrust.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { useCanvasView } from '../../state/canvasViewStore.ts';
+import { BlockedError } from '../blocked/BlockedFix.tsx';
 import { Composer } from '../composer/Composer.tsx';
 import { ProjectIcon } from '../ProjectIcon.tsx';
 import { AutoWand, ComposerChipRow } from '../composer/ComposerChips.tsx';
@@ -55,8 +56,9 @@ function CanvasStartBox({ canvas, project, waiting, onStarted }: { canvas: MyCan
     void client.call('appState.get', { key: LAST_MODE_KEY }).then(({ value }) => setLastMode(readLastMode(value)), () => {});
   }, [client]);
   // The canvas's settings over the project's and the profile's defaults, over Settings'.
+  const defaults = useMemo(() => layeredDefaults(info?.added ? info.defaults : null, profile?.defaults), [info, profile]);
   const base = useMemo((): Choices => {
-    const choices = newSessionChoices(layeredDefaults(info?.added ? info.defaults : null, profile?.defaults), prefs.newSessionMode, lastMode, globalChoices(prefs));
+    const choices = newSessionChoices(defaults, prefs.newSessionMode, lastMode, globalChoices(prefs));
     return {
       ...choices,
       ...(session.model ? { model: session.model } : {}),
@@ -64,10 +66,14 @@ function CanvasStartBox({ canvas, project, waiting, onStarted }: { canvas: MyCan
       ...(session.permissionMode ? { permissionMode: session.permissionMode } : {}),
       ...(session.workspace ? { workspace: session.workspace } : {}),
     };
-  }, [info, profile, prefs, lastMode, session]);
+  }, [defaults, prefs, lastMode, session]);
   const [changes, setChanges] = useState<Partial<Choices>>({});
   const d = { ...base, ...changes };
   const update = (patch: Partial<Choices>) => setChanges((c) => ({ ...c, ...patch }));
+  // Another provider's profile has its own models, efforts and modes, picked apart from Claude Code's.
+  const provider = useProviderStart({ profileId, defaults: { model: session.model ?? defaults?.model ?? null, effort: session.effort ?? defaults?.effort ?? null }, mode: d.permissionMode });
+  // What was picked belongs to one profile, however it changes (the chip, Configure, the project's default).
+  useEffect(() => provider.setPicks(NO_PICKS), [profileId]);
   const [git, setGit] = useState<{ current: string | null; checkedOutElsewhere?: string[] } | null>(null);
   useEffect(() => {
     if (!client) return;
@@ -134,7 +140,7 @@ function CanvasStartBox({ canvas, project, waiting, onStarted }: { canvas: MyCan
           profileId,
           autoEnabled: prefs.autoModel.enabled,
           ...(github ? { github } : {}),
-          provider: profile && profile.provider !== 'claude' ? { model: d.model && d.model !== AUTO_MODEL ? d.model : null, permissionMode: d.permissionMode } : null,
+          provider: provider.start,
         },
         {
           createSession: (params) => client.call('session.create', params),
@@ -175,6 +181,8 @@ function CanvasStartBox({ canvas, project, waiting, onStarted }: { canvas: MyCan
           </p>
         </div>
       )}
+      {/* Only its login is missing: Sign in, as in New session. The box opens once it is done. */}
+      {provider.signInTo && <BlockedError reason={provider.signInTo} />}
       {/* Kept mounted while it starts, so the box still empties (or keeps the text after a failure) as it would. */}
       <div className={pending ? 'hidden' : 'contents'}>
         <Composer
@@ -183,8 +191,8 @@ function CanvasStartBox({ canvas, project, waiting, onStarted }: { canvas: MyCan
           commands={[]}
           placeholder={changing ? `What should change in ${canvas.name}?` : `What should the session do with ${canvas.name}?`}
           submitLabel="Start"
-          disabledReason={!client ? 'Connecting to the engine…' : null}
-          onCycleMode={() => update({ permissionMode: nextMode(d.permissionMode) })}
+          disabledReason={!client ? 'Connecting to the engine…' : provider.blocked}
+          onCycleMode={() => (provider.runWith ? provider.cycleMode() : update({ permissionMode: nextMode(d.permissionMode) }))}
           controls={
             <ComposerChipRow
               names={{ profile: 'canvas-profile', model: 'canvas-model', effort: 'canvas-effort', mode: 'canvas-mode' }}
@@ -192,6 +200,7 @@ function CanvasStartBox({ canvas, project, waiting, onStarted }: { canvas: MyCan
               model={{ value: effectiveModel(d.model, prefs.autoModel.enabled), label: modelLabel(models, effectiveModel(d.model, prefs.autoModel.enabled)), onChange: (model) => update({ model }), choices: modelChoices(models, prefs.autoModel, <AutoWand />) }}
               effort={{ value: d.effort, onChange: (effort) => update({ effort }) }}
               mode={{ value: d.permissionMode, onChange: (permissionMode) => update({ permissionMode }) }}
+              {...provider.chips()}
             />
           }
           above={

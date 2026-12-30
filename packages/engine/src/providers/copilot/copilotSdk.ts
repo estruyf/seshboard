@@ -33,7 +33,7 @@ export function sdkSessionOptions(o: CopilotSessionOptions): CreateSessionOption
  * The parts of a `CopilotSession` the driver uses. Each call is typed against the SDK, so a renamed method or parameter
  * fails the typecheck. Results keep Seshboard's narrower types: their fields are read defensively.
  */
-function wrapSession(s: CopilotSession): CopilotSdkSession {
+export function wrapSession(s: CopilotSession): CopilotSdkSession {
   return {
     sessionId: s.sessionId,
     permissionMode: () => s.permissionModeResult,
@@ -70,6 +70,7 @@ function wrapSession(s: CopilotSession): CopilotSdkSession {
       },
       plugins: { list: () => s.rpc.plugins.list() },
       options: { update: (params) => s.rpc.options.update(params) },
+      queue: { withdrawMessage: (params) => s.rpc.queue.withdrawMessage(params) },
       tasks: {
         list: () => s.rpc.tasks.list() as Promise<Awaited<ReturnType<CopilotSdkSession['rpc']['tasks']['list']>>>,
         cancel: (params) => s.rpc.tasks.cancel(params),

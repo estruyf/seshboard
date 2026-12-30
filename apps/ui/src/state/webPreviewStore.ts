@@ -34,10 +34,12 @@ import {
 } from '../components/webPreview/browserTabs.ts';
 import { adoptTabs, takeTabs, type BrowserHandoff } from '../components/webPreview/browserHandoff.ts';
 
-/** One session's web preview as another window takes it over: the page in front and whether it is at phone width. */
+/** One session's web preview as another window takes it over: the page in front, whether it is at phone width and its browser profile. */
 export interface SessionWeb {
   url: string | null;
   phone: boolean;
+  /** Its tab's browser profile (null: Default): the page opens in the same one in the other window, never with another login. */
+  profileId: string | null;
   /** Goes up when something asks the page to load `url` (an offer, the address bar), so the same address loads again. */
   seq: number;
 }
@@ -301,8 +303,8 @@ export const useWebPreview = create<WebPreviewState>()((set, get) => {
         return;
       }
       const front = frontTab(get(), sessionId);
-      // The tab in front stays when it is on that address, also the agent's.
-      const id = front && (!web.url || sameAddress(front.url, web.url)) ? front.id : get().openTab(sessionId, web.url);
+      // The tab in front stays when it is on that address in that browser profile, also the agent's.
+      const id = front && front.profileId === web.profileId && (!web.url || sameAddress(front.url, web.url)) ? front.id : get().openTab(sessionId, web.url, { profileId: web.profileId });
       get().setPhone(id, web.phone);
       set((s) => ({ panels: withValue(s.panels, sessionId) }));
     },
@@ -348,7 +350,7 @@ export function sessionWebs(state: Pick<WebPreviewState, 'panels' | 'tabs' | 'ac
   const out = new Map<string, SessionWeb>();
   for (const sessionId of state.panels) {
     const front = frontTab(state, sessionId);
-    out.set(sessionId, { url: front?.url ?? null, phone: front?.phone ?? false, seq: front?.seq ?? 0 });
+    out.set(sessionId, { url: front?.url ?? null, phone: front?.phone ?? false, profileId: front?.profileId ?? null, seq: front?.seq ?? 0 });
   }
   return out;
 }

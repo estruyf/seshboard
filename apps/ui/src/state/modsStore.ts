@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { usePanelDrafts } from './panelDraftsStore.ts';
 import type { HookableComponent, ModInstance, ModPaneRoster, ModsSnapshot, ModsSurfaceState, ModStatus } from '@seshboard/protocol/client';
 
 /**
@@ -97,9 +98,12 @@ export const useMods = create<ModsState>()((set) => {
           ]),
         ),
       })),
-    setState: (state) =>
+    setState: (state) => {
+      const again = state.attached && !useMods.getState().sessions.get(state.sessionId)?.state.attached;
+      if (again) usePanelDrafts.getState().modsAttached(state.sessionId);
       // Attaching again draws everything again.
-      patch(state.sessionId, (current) => ({ state, versions: state.attached && !current.state.attached ? bumpVersions(current.versions, null) : current.versions })),
+      patch(state.sessionId, (current) => ({ state, versions: again ? bumpVersions(current.versions, null) : current.versions }));
+    },
     setStatuses: (sessionId, statuses) => patch(sessionId, () => ({ statuses })),
     setPanes: (sessionId, panes) => patch(sessionId, () => ({ panes })),
     invalidate: (sessionId, instances) => patch(sessionId, (current) => ({ versions: bumpVersions(current.versions, instances) })),

@@ -172,7 +172,7 @@ import { ActionStore, expandCommand, suggestActions } from './actions/actionStor
 import { CanvasCalls } from './canvas/canvasCalls.ts';
 import { CanvasError, CanvasHost, canvasNameFromId, defaultMyFolder, findCanvases, myFolderProblem, type CanvasRunner } from './canvas/canvasHost.ts';
 import { githubRemotes, originRemote } from './canvas/originRemote.ts';
-import { blockedDetails, canvasIdleMs, isPaused, type BlockedReason, REMOTE_FEATURE_PAIR_BACK, type CanvasIdleMinutes, type CanvasPref } from '@seshboard/protocol';
+import { blockedDetails, CACHE_RESET_KEY, holdsDeletion, type CacheReset, canvasIdleMs, isPaused, type BlockedReason, REMOTE_FEATURE_PAIR_BACK, type CanvasIdleMinutes, type CanvasPref } from '@seshboard/protocol';
 import { SharedFileWatcher } from './actions/sharedFileWatcher.ts';
 import { PersonaStore } from './personas/personaStore.ts';
 import { SavedPromptStore } from './prompts/savedPromptStore.ts';
@@ -280,7 +280,7 @@ import { parseLiveAccess, readFolderAccess } from './access/sessionAccess.ts';
 import { BrowserBridge } from './browser/browserBridge.ts';
 import { RoutedHostManager } from './providers/routedHosts.ts';
 import { ProviderSources } from './providers/providerSources.ts';
-import { openCacheDatabase } from './db/database.ts';
+import { openCacheDatabase, type CacheDatabase } from './db/database.ts';
 import { findClaude } from './system/claudeBinary.ts';
 import { ClaudeUpdater, type ClaudeUpdaterOptions } from './system/claudeUpdater.ts';
 import { ProviderUpdates } from './providers/providerUpdates.ts';
@@ -740,10 +740,22 @@ const statSafe = (path: string) => {
 const FIT_MODELS_WAIT_MS = 5_000;
 
 export function createEngine(options: EngineOptions): Engine {
+  const cache = openCacheDatabase(join(options.dataDir, 'cache.sqlite'));
+  try {
+    const engine = startEngine(options, cache);
+    cache.started();
+    return engine;
+  } catch (error) {
+    // The process ends here and main starts it again. If the cache was the reason, that start makes a new one.
+    cache.close();
+    throw error;
+  }
+}
+
+function startEngine(options: EngineOptions, cache: CacheDatabase): Engine {
   const startedAt = Date.now();
   const claudeConfigDir = options.claudeConfigDir ?? process.env.CLAUDE_CONFIG_DIR ?? join(homedir(), '.claude');
   const configDirFromEnv = Boolean(options.claudeConfigDir ?? process.env.CLAUDE_CONFIG_DIR);
-  const cache = openCacheDatabase(join(options.dataDir, 'cache.sqlite'));
   const appState = createAppStateStore(cache.db);
   const servers = new Set<RpcServer<Contract>>();
 
@@ -1341,7 +1353,34 @@ export function createEngine(options: EngineOptions): Engine {
     return map;
   };
 
-  if (cache.recovered) log('warn', 'Cache database was corrupt; it was moved aside and rebuilt');
+  if (cache.recovered) {
+    const { file, lost } = appState.get(CACHE_RESET_KEY) as unknown as CacheReset;
+    log('warn', `Cache database was corrupt; a new one was made with what could be read from ${file}${lost.length ? ` (not all of: ${lost.join(', ')})` : ''}`);
+  }
+  /** The cache turned out damaged while this engine runs. */
+  let damaged = false;
+  cache.onDamaged(() => {
+    damaged = true;
+    log('error', 'Cache database is damaged; the next start makes a new one with what can be read from it');
+    broadcast('cache.damaged', {});
+    // For windows that open later. Not now: the query that failed may be in a transaction, which takes this back with it.
+    setImmediate(() => {
+      try {
+        const before = appState.get(CACHE_RESET_KEY) as unknown as CacheReset | null;
+        appState.set(CACHE_RESET_KEY, { file: cache.path, kept: true, lost: [], off: [], ...before, state: 'restart' });
+      } catch {
+        // It can't be stored: open windows heard it.
+      }
+    });
+  });
+  /** Nothing is removed by itself while pins and other reasons to keep it may be missing. */
+  const holdsRemoval = (): boolean => {
+    try {
+      return damaged || cache.fallback !== null || holdsDeletion(appState.get(CACHE_RESET_KEY) as unknown as CacheReset | null);
+    } catch {
+      return true;
+    }
+  };
   if (cache.fallback) log('warn', `Cache database left untouched (${cache.fallback.reason}); this run uses ${cache.path}`);
 
   // Found again by the Claude Code updater (after an update, and on each check), so new sessions use the version installed now.
@@ -4641,6 +4680,7 @@ export function createEngine(options: EngineOptions): Engine {
       worktreeFacts.invalidate(results.map((r) => r.path));
       filesChanged(root);
     },
+    held: holdsRemoval,
     changed: () => broadcast('worktreeCleanup.changed', cleanup.state()),
     finished: (run) => broadcast('worktreeCleanup.finished', { run }),
     log,
@@ -5901,6 +5941,10 @@ export function createEngine(options: EngineOptions): Engine {
     if (!setting.enabled) return null;
     if (!options.trash) {
       log('warn', 'Not deleting archived sessions: nothing here can move them to the Trash');
+      return null;
+    }
+    if (holdsRemoval()) {
+      log('info', 'Not deleting archived sessions: pins may be missing after a damaged cache');
       return null;
     }
     const { due, kept } = dueForDeletion(retentionCandidatesNow(), { now: Date.now(), archiveAfterDays, afterDays: setting.afterDays });

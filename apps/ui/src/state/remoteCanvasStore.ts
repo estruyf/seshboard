@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { canvasProblem, type CanvasProblem, type Contract, type RemoteCanvas, type RpcClient } from '@seshboard/protocol/client';
-import { CANVAS_PAGES_KEPT, canvasPageElement, canvasPageKey, dropCanvasPage } from '../components/canvas/canvasPages.ts';
+import { CANVAS_PAGES_KEPT, canvasPageKey, dropCanvasPage, reloadCanvasPage } from '../components/canvas/canvasPages.ts';
 
 /*
  * The canvases of other computers this window shows (docs/canvases.md, On another device). Which ones a session has
@@ -91,7 +91,7 @@ export async function openRemoteCanvas(client: Client, key: string, ask: RemoteC
     if (asks.get(key) !== mine) return void closeThere(client, opened.id);
     const same = before?.url === opened.url;
     put(key, { computerId: ask.computerId, id: opened.id, url: opened.url, partition: opened.partition, opening: false, problem: null, stale: false, usedAt: Date.now() });
-    if (again && same) canvasPageElement(key)?.reload();
+    if (again && same) reloadCanvasPage(key);
     const open = [...getState().views].map(([k, v]) => ({ key: k, usedAt: v.usedAt, shown: showing.has(k) || k === key }));
     for (const old of viewsToClose(open)) closeRemoteCanvas(client, old);
   } catch (e) {

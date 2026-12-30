@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { writeAgentMessage } from './agentMessage.ts';
-import { askedWith, chatDay, chatDays, chatTime, readThreads, replyingIn, followsThread, freshReplies, mainStream, namedJobs, type ChatItem, type ThreadJob } from './companionAsks.ts';
+import { askedWith, chatDay, chatDays, chatTime, readThreads, replyingIn, followsThread, freshReplies, mainStream, namedJobs, threadOfRequest, type ChatItem, type ThreadJob } from './companionAsks.ts';
 import { questionAnswerMessage } from './companionQuestion.ts';
 import { writeCompanionReply } from './companionReply.ts';
 import { writeSessionUpdate } from './orchestrator.ts';
@@ -246,5 +246,47 @@ describe('readThreads', () => {
     expect(asks.get('words')).toMatchObject([{ id: 'q1', recommended: 1, open: null, answer: 'Yes', editable: 'done-1' }]);
     expect(asks.get('plan')).toMatchObject([{ id: 'q2', open: { id: 'open-2', later: true }, editable: null }, { id: 'open-9', open: { id: 'open-9' } }]);
     expect(asks.get('gone')![0]).not.toHaveProperty('answer');
+  });
+});
+
+describe('threadOfRequest', () => {
+  const work = (key: string, name = 'Bash', result: string | null = 'ok'): ChatItem => ({ key, at: ++at, as: 'work', tool: { id: key, name, input: {}, result: result === null ? null : { text: result, isError: false } } });
+  const place = (items: ChatItem[], request: { toolUseId?: string; subagent?: boolean; createdAt?: number } = {}) => threadOfRequest(items, readThreads(items, [LOGIN, DOCS]), { createdAt: at + 1, ...request });
+  const twoThreads = () => {
+    at = 0;
+    return [you('ask'), starts('a', LOGIN), says('on it'), you('two'), starts('b', DOCS), says('that too')];
+  };
+
+  it('is the thread whose message the turn answers, by the call and else by the time', () => {
+    const items = [...twoThreads(), inThread('reply', 'ask', 'Push it'), work('push', 'Bash', null)];
+    expect(place(items, { toolUseId: 'push' })).toBe('ask');
+    expect(place(items)).toBe('ask');
+    // The call is not in the conversation yet.
+    expect(place(items.slice(0, -1), { toolUseId: 'push' })).toBe('ask');
+    // One that asked in an earlier turn stays there.
+    expect(place(items, { toolUseId: 'b' })).toBe('two');
+    expect(place([...twoThreads(), report('r', DOCS), work('push', 'Bash', null)])).toBe('two');
+  });
+
+  it('is the chat for a turn that belongs to no thread, and before anything is said', () => {
+    const items = [...twoThreads(), you('hello'), work('look', 'Bash', null)];
+    expect(place(items)).toBeNull();
+    expect(place([], { createdAt: 5 })).toBeNull();
+  });
+
+  it('is the chat when one turn took in messages from several threads, and the thread when all are from the same', () => {
+    const both = [...twoThreads(), inThread('one', 'ask', 'Push it'), work('w'), inThread('other', 'two', 'And this'), work('push', 'Bash', null)];
+    expect(place(both, { toolUseId: 'push' })).toBeNull();
+    // What it asked before the second message came was for the first.
+    expect(place(both, { toolUseId: 'w' })).toBe('ask');
+    const same = [...twoThreads(), inThread('one', 'ask', 'Push it'), work('w'), inThread('other', 'ask', 'Now'), work('push', 'Bash', null)];
+    expect(place(same, { toolUseId: 'push' })).toBe('ask');
+  });
+
+  it('is where a subagent was started from, also one that works on after its turn', () => {
+    const running = [...twoThreads(), inThread('one', 'ask', 'Look into it'), work('agent', 'Agent', 'Async agent launched successfully.'), says('started'), you('hello'), says('hi')];
+    expect(place(running, { subagent: true, toolUseId: 'its-own' })).toBe('ask');
+    const second = [...running, inThread('more', 'two', 'This too'), work('agent2', 'Agent', null)];
+    expect(place(second, { subagent: true, toolUseId: 'its-own' })).toBeNull();
   });
 });

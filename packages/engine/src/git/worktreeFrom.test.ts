@@ -210,7 +210,7 @@ describe('worktrees from a branch and from a pull request', () => {
       expect((await git(made[i]!.path, ['rev-parse', '--abbrev-ref', '@{upstream}'])).trim()).toBe(`origin/feat/pr-${n}`);
     }
     // Five fetches and worktrees one after another take a while on a busy machine.
-  }, 30_000);
+  });
 
   it('tries a change again once when another git holds a lock file', async () => {
     // Another git is updating the branch the pull request is fetched into, and lets go a moment later.

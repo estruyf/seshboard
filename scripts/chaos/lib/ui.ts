@@ -17,6 +17,8 @@ export async function setUp(c: Chaos): Promise<void> {
   await p.locator('[data-open-settings]').first().click();
   await p.locator('[data-settings-section="profiles"]').first().click();
   await p.locator('[data-add-profile]').first().click();
+  // The first screen picks the agent; Claude Code is picked already.
+  await p.locator('[data-add-profile-next]').first().click();
   await p.locator('[data-new-profile-name]').first().fill('Work');
   await p.locator('[data-new-profile-folder]').first().fill(join(c.world.home, '.claude-work'));
   await p.locator('[data-add-profile-submit]').first().click();
