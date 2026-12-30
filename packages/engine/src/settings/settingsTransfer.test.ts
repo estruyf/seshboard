@@ -151,6 +151,9 @@ describe('settings export and import', () => {
     const file = roundTrip(before.stores);
     expect(file.actions!.order).toEqual([{ path: web, ids: ['b', 'a'] }]);
     expect(file.actions!.trusted).toEqual([{ path: web, hashes: ['hash-1'] }]);
+    // Not written at all: reading a file leaves it out too, but older versions refuse the whole file over it.
+    const written = exportSettings(before.stores, { sections: ['actions'], preferences: DEFAULT_PREFERENCES, appVersion: '1.2.3' });
+    expect(written.actions!.trusted).toEqual([{ path: web, hashes: ['hash-1'] }]);
 
     const after = mac();
     after.stores.actions.setOrder(web, ['a', 'b']);
