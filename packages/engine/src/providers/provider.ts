@@ -136,8 +136,9 @@ export interface DriverEvents {
   /**
    * Messages `send` handed to the turn under way that the provider never read, as the turn was stopped first: they go
    * back to Up next. By the ids `send` returned (a driver that says this gives each message its own), in the order they were sent; said before the turn's end.
+   * `own`: messages the driver sent by itself, by their text (Codex's answer to a plan).
    */
-  dropped?(ids: string[]): void;
+  dropped?(ids: string[], own?: string[]): void;
   /** The provider asks before a tool runs; `respond` on the session answers it. */
   permission(request: Omit<PermissionRequest, 'sessionId'>): void;
   /** A request was answered or dropped (the turn was stopped). */

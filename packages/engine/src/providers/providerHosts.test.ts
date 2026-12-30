@@ -2149,6 +2149,77 @@ describe('ProviderHosts Stop and close while a session starts', () => {
     expect(calls).toEqual([]);
   });
 
+  it.each([['from Up next', false], ['of yours', false], ['of yours', true]] as const)('has a message %s in Up next when the app quits while it is handed over (just closed: %s)', async (from, justClosed) => {
+    const { hosts, session, calls, saved, turn } = setup();
+    await send(hosts, 'first');
+    turn.start();
+    if (from === 'from Up next') await send(hosts, 'mine');
+    await send(hosts, 'waits');
+    if (from === 'of yours') await hosts.interrupt(ID);
+    const texts = () => saved.get(ID)!.map((m) => m.text);
+    let refuse = () => {};
+    session.send = (text) => (calls.push(`send:${text}`), new Promise((_resolve, reject) => (refuse = () => reject(new Error('closed')))));
+    const sent = from === 'from Up next' ? turn.end() : send(hosts, 'mine').catch(() => {});
+    await vi.waitFor(() => expect(calls.at(-1)).toBe('send:mine'));
+    expect(texts()).toEqual(['waits']);
+    if (justClosed) void hosts.close(ID);
+    void hosts.closeAll();
+    // At once: nothing is saved any more after this.
+    expect(texts()).toEqual(['mine', 'waits']);
+    refuse();
+    await sent;
+    await tick();
+    expect(texts()).toEqual(['mine', 'waits']);
+  });
+
+  it.each(['its links are read', 'the session opens'] as const)('has a message in Up next when the app quits while %s', async (what) => {
+    const { hosts, calls, saved, waiting } = slowStart([], { links: { warm: () => (what === 'its links are read' ? new Promise(() => {}) : Promise.resolve()), expand: (_id, text) => text } });
+    void send(hosts, 'mine', 'steer').catch(() => {});
+    await vi.waitFor(() => expect(waiting).toHaveLength(1));
+    if (what === 'its links are read') waiting[0]!.open();
+    await tick();
+    void hosts.closeAll();
+    expect(saved.get(ID)!.map((m) => m.text)).toEqual(['mine']);
+    waiting[0]!.open();
+    await tick();
+    expect(saved.get(ID)!.map((m) => m.text)).toEqual(['mine']);
+    expect(calls).not.toContain('send:mine');
+  });
+
+  it('keeps the order of several messages that are handed over when the app quits, and has one that waits once', async () => {
+    const { hosts, session, saved, turn } = setup();
+    await send(hosts, 'first');
+    turn.start();
+    session.send = () => new Promise(() => {});
+    session.interrupt = () => new Promise(() => {});
+    void send(hosts, 'a', 'steer');
+    void send(hosts, 'b', 'steer');
+    void send(hosts, 'urgent', 'now');
+    await tick();
+    void hosts.closeAll();
+    expect(saved.get(ID)!.map((m) => m.text)).toEqual(['a', 'b', 'urgent']);
+  });
+
+  it('has nothing in Up next of a message the provider took before the app quits', async () => {
+    const { hosts, saved } = setup();
+    await send(hosts, 'first');
+    await hosts.closeAll();
+    expect(saved.get(ID)).toEqual([]);
+  });
+
+  it('leaves Up next alone when the first message of a new session is refused as unread after you closed it', async () => {
+    const { hosts, session, saved } = setup();
+    let refuse = () => {};
+    session.send = () => new Promise((_resolve, reject) => (refuse = () => reject(new UnreadError('stopped'))));
+    const created = hosts.create({ profileId: 'work-copilot', cwd: '/w', prompt: 'first', attachments: [], model: null }).catch((error: Error) => error.message);
+    await tick();
+    await hosts.close(ID);
+    saved.set(ID, [kept]);
+    refuse();
+    expect(await created).toBe('stopped');
+    expect(saved.get(ID)).toEqual([kept]);
+  });
+
   it('lets go of a session closed while it opens, and opens it again for the next message', async () => {
     const { hosts, calls, last, waiting } = slowStart();
     const sent = send(hosts, 'mine').catch((error: Error) => error.message);
