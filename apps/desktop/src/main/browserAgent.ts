@@ -7,7 +7,7 @@ import { CONSOLE_KEEP, consoleLevel, consoleText, EVALUATE_MS, evaluateSource, e
 import { bodyText, NetworkLog, networkText } from './browserNetwork.ts';
 import { AgentPages } from './agentPages.ts';
 import { pageDebuggers as debuggers } from './pageDebugger.ts';
-import { PageActs } from './pageActs.ts';
+import { keepFocus, PageActs } from './pageActs.ts';
 import { sendToPage } from './pageInput.ts';
 import { NOT_DRAWN, OFF, PageWatches } from './pageWatches.ts';
 import { PictureTurns, type Turn } from './pictureTurns.ts';
@@ -48,6 +48,9 @@ const REPAINT_MS = 250;
 
 /** What the protocol may buffer of a page's responses for `network`, so a body can still be read after it arrived. */
 const NETWORK_BUFFER = { maxTotalBufferSize: 50 * 1024 * 1024, maxResourceBufferSize: 10 * 1024 * 1024 };
+
+/** A window that hangs: a click or Tab would take the keyboard from whoever types in it. */
+const NO_ANSWER = 'Seshboard’s window did not answer, so nothing was done in the page. Try again in a moment.';
 
 const fail = (text: string): BrowserToolResult => ({ text, error: true });
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -350,9 +353,11 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
         const zoom = page.getZoomFactor();
         const x = Math.round(spot.x * zoom);
         const y = Math.round(spot.y * zoom);
-        page.sendInputEvent({ type: 'mouseMove', x, y });
-        page.sendInputEvent({ type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
-        page.sendInputEvent({ type: 'mouseUp', x, y, button: 'left', clickCount: 1 });
+        if (!(await keepFocus(page, true, sendKeysToWindow))) return fail(NO_ANSWER);
+        if (page.isDestroyed()) return fail('The page closed.');
+        sendToPage(page, { type: 'mouseMove', x, y });
+        sendToPage(page, { type: 'mouseDown', x, y, button: 'left', clickCount: 1 });
+        sendToPage(page, { type: 'mouseUp', x, y, button: 'left', clickCount: 1 });
         await wait(150);
         await settled(page, before);
         return { text: `Clicked “${spot.name}”${spot.covered ? ' (something else was on top of it, and took the click)' : ''}. Now at ${describe(page)}.`, url: page.getURL() };
@@ -372,6 +377,9 @@ export function installBrowserAgent(deps: BrowserAgentDeps): { run(request: Brow
       case 'press': {
         const events = keyEvents(String(args.key ?? ''));
         if (!events) return fail(`“${String(args.key)}” is not a key the browser tools know.`);
+        // From the page's last field it goes on in the window.
+        if (events[0]!.keyCode === 'Tab' && !(await keepFocus(page, false, sendKeysToWindow))) return fail(NO_ANSWER);
+        if (page.isDestroyed()) return fail('The page closed.');
         const before = page.getURL();
         for (const event of events) sendToPage(page, event);
         await wait(100);

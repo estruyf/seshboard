@@ -135,7 +135,8 @@ export function WebPreviewHost() {
       window.seshboard?.keysToWindow(from);
       from = null;
     };
-    document.addEventListener('focusin', onFocus, true);
+    // Not `focusin`: a page that gets the focus has none.
+    document.addEventListener('focus', onFocus, true);
     const off = window.seshboard?.onWebPreviewKeys(({ contentsId, keys }) => {
       const tabId = contentsId ? tabOfContents(contentsId) : undefined;
       const page = tabId ? previewPage(tabId)?.element : undefined;
@@ -147,7 +148,7 @@ export function WebPreviewHost() {
       target?.dispatchEvent(new KeyboardEvent('keydown', { ...keys, bubbles: true, cancelable: true }));
     });
     return () => {
-      document.removeEventListener('focusin', onFocus, true);
+      document.removeEventListener('focus', onFocus, true);
       off?.();
     };
   }, []);

@@ -5,6 +5,7 @@ import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net,
 import { IpcChannel, PAGE_TAB_PREFERENCE, type WebPreviewEvent, type WebPreviewKeys } from '@seshboard/protocol/bridge';
 import { isBrowserPartition, isCanvasPartition, isLocalAbsolutePath, LOCAL_FILE_SCHEME, localPreviewUrl, opensInBrowser, siteActionsFor, webPageUrl, WEB_PREVIEW_PARTITION, type SiteAction, type StartFromPageRequest } from '@seshboard/protocol/client';
 import { KeptPages, pageHolds, type GivenPage, type KeptPage } from './keptPages.ts';
+import { HeldKeys } from './heldKeys.ts';
 import type { LocalFilePages } from './localFilePages.ts';
 import { pageDebuggers } from './pageDebugger.ts';
 import { sentByMain, usedElsewhere } from './pageInput.ts';
@@ -17,8 +18,14 @@ import { acceptsLocalCertificate, audibleHold, cookieOfSite, downloadFileName, f
  */
 const keysToWindow = new Set<number>();
 
+/** What is typed right after such a click waits until the window has its focus back: before that it would go nowhere. */
+const heldKeys = new HeldKeys();
+
 /** The window took the focus back from a page main clicked in (`keepFocusScript`): what is typed goes there, until someone here uses the page. */
-export const sendKeysToWindow = (contentsId: number): void => void keysToWindow.add(contentsId);
+export const sendKeysToWindow = (contentsId: number): void => {
+  keysToWindow.add(contentsId);
+  heldKeys.hold(contentsId);
+};
 
 /** Pages over their panel (`setPageOnScreen`), not parked out of sight. */
 const pagesOnScreen = new WeakSet<WebContents>();
@@ -651,9 +658,12 @@ function guardPage(host: WebContents, guest: WebContents, deps: WebPreviewGuardD
     if (keysToWindow.has(guest.id)) {
       event.preventDefault();
       const key = keyForWindow(input);
-      if (!key || host.isDestroyed()) return;
-      host.sendInputEvent({ type: key.type, keyCode: key.keyCode, modifiers: key.modifiers });
-      if (key.char) host.sendInputEvent({ type: 'char', keyCode: key.char, modifiers: key.modifiers });
+      if (!key) return;
+      heldKeys.send(guest.id, () => {
+        if (host.isDestroyed()) return;
+        host.sendInputEvent({ type: key.type, keyCode: key.keyCode, modifiers: key.modifiers });
+        if (key.char) host.sendInputEvent({ type: 'char', keyCode: key.char, modifiers: key.modifiers });
+      });
       return;
     }
     const action = previewKeyAction(input, process.platform, deps.browser());

@@ -20,9 +20,9 @@ export function sendToPage(page: Pick<WebContents, 'sendInputEvent'>, event: Mou
 }
 
 /**
- * Runs in the window before a page of its is pressed, or gets Tab, for someone on another computer. Chromium gives a
- * pressed page the focus, and Tab from the page's last field goes on to a button of the window beside it: what someone
- * types here would go there. So what had the focus gets it back at once, and the window hears none of it: no menu
+ * Runs in the window before a page of its is pressed, or gets Tab, for an agent or someone on another computer. Chromium
+ * gives a pressed page the focus, and Tab from the page's last field goes on to a button of the window beside it: what
+ * someone types here would go there. So what had the focus gets it back at once, and the window hears none of it: no menu
  * closes and no field thinks you left it. The page keeps its own field.
  *
  * It looks for half a second, and one that comes meanwhile makes it look longer: a press and Tabs can follow each other

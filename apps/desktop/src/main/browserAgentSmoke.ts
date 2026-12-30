@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { nativeImage, webContents, type BrowserWindow } from 'electron';
 import { BLOCKED, BROWSER_TOOLS, blockedResult, toCallToolResult, type BrowserToolRequest, type BrowserToolResult } from '@seshboard/protocol/bridge';
 import { isLocalFilePage, type AgentPageAct } from '@seshboard/protocol/client';
-import { waitInPage } from './pageDriver.ts';
+import { setFieldValue, until, waitInPage } from './pageDriver.ts';
 
 // The smoke step for the browser tools: main's side of them, called as the engine would, on a small page served on this
 // computer. No agent runs: the tools are driven directly, so the step checks what an agent would get back.
@@ -119,6 +119,135 @@ export async function runBrowserAgentStep(win: BrowserWindow, deps: BrowserAgent
     return `ok: opened ${url} in the session's tab, listed in the session's History as the agent's, a snapshot with refs, typed and clicked (the page said Hello Ada), clicked a button in a hidden layer, a ${Math.round((shot.image.data.length * 3) / 4 / 1024)} KB picture, the console's error, a gone ref refused`;
   } finally {
     server.close();
+    deps.setPrefs(before);
+  }
+}
+
+/** A field, and a button that counts its clicks, from which Tab leaves the page; it keeps the keys it got. */
+const TYPING_PAGE = `<!doctype html><title>Smoke typing</title><input aria-label="Name"><button onclick="window.clicks++">Go</button>
+<script>window.clicks = 0; window.keys = ''; addEventListener('keydown', (e) => { window.keys += e.key; }, true);</script>`;
+
+/**
+ * "browser typing": you type in the message box while the agent clicks, presses Tab and types in its page. Every key of
+ * yours lands in the box, which never loses the focus, and the agent's in the page. The same with the page out of sight
+ * and in a window of its own, and with you in the page itself, which keeps your keys.
+ */
+export async function runBrowserTypingStep(win: BrowserWindow, deps: BrowserAgentSmokeDeps & { browserWindowOf(sessionId: string): BrowserWindow | undefined }): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const before = deps.prefs();
+  const { server, url } = await serve(TYPING_PAGE);
+  let sessionId: string | null = null;
+  const session = () => js(`document.querySelector('[data-session-list] [data-session-id="${sessionId}"]')?.click()`).then(() => waitInPage(win, `!!document.querySelector('[data-current-session="${sessionId}"] textarea[data-composer]')`, 5_000));
+  try {
+    deps.setPrefs({ browserEnabled: true, browserControl: true });
+    if (!(await js("!!document.querySelector('[data-current-session]')"))) {
+      await js("document.querySelector('[data-go-home]')?.click()");
+      await waitInPage(win, "!!document.querySelector('[data-session-list] [data-session-id]')", 3_000);
+      await js("document.querySelector('[data-session-list] [data-session-id]')?.click()");
+      await waitInPage(win, "!!document.querySelector('[data-current-session]')", 5_000);
+    }
+    sessionId = (await js("document.querySelector('[data-current-session]')?.dataset.currentSession ?? null")) as string | null;
+    if (!sessionId) return 'no session on screen';
+    const run = (tool: BrowserToolRequest['tool'], args: Record<string, unknown> = {}) => deps.run({ sessionId: sessionId!, tool, args });
+    const opened = await run('open', { url });
+    if (opened.error || !opened.text.includes('Smoke typing')) return `open: ${opened.text}`;
+    const pageIn = (host: BrowserWindow) => webContents.getAllWebContents().find((c) => c.getType() === 'webview' && !c.isDestroyed() && c.getTitle() === 'Smoke typing' && c.hostWebContents === host.webContents);
+
+    /** What went wrong while someone types in `box` of the window the page is in, or null. */
+    const typing = async (host: BrowserWindow, box: string): Promise<string | null> => {
+      const page = pageIn(host)!;
+      const inHost = (code: string) => host.webContents.executeJavaScript(code);
+      await page.executeJavaScript("window.clicks = 0; window.keys = ''; document.querySelector('input').value = ''; 0");
+      const lines = (await run('snapshot')).text;
+      const [field, go] = ['textbox "Name"', 'button "Go"'].map((name) => lines.match(new RegExp(`${name} \\[ref=(e\\d+)\\]`))?.[1]);
+      if (!field || !go) return `snapshot: ${lines}`;
+      await inHost(`{ const box = document.querySelector('${box}'); box.focus(); window.smokeLeft = 0; box.onblur = () => window.smokeLeft++; } 0`);
+      // A key of yours goes where Chromium has the keyboard: from the first press in the page on, that is the page.
+      let to = host.webContents;
+      const pressed = (_event: unknown, mouse: Electron.MouseInputEvent) => mouse.type === 'mouseDown' && (to = page);
+      page.on('before-mouse-event', pressed);
+      const type = (key: string) => {
+        for (const type of ['keyDown', 'char', 'keyUp'] as const) to.sendInputEvent({ type, keyCode: key });
+      };
+      let yours = '';
+      let done = false;
+      const acting = (async () => {
+        const said: BrowserToolResult[] = [];
+        for (const [tool, args] of [['click', { ref: go }], ['press', { key: 'Tab' }], ['click', { ref: field }], ['press', { key: 'q' }], ['type', { ref: field, text: 'Ada' }], ['press', { key: 'z' }]] as const) said.push(await run(tool, args));
+        return said;
+      })().finally(() => (done = true));
+      for (let i = 0; !done; i++) {
+        const key = 'abcdefghij'[i % 10]!;
+        yours += key;
+        type(key);
+        await new Promise((resolve) => setTimeout(resolve, 30));
+      }
+      page.off('before-mouse-event', pressed);
+      const wrong = (await acting).find((result) => result.error);
+      if (wrong) return wrong.text;
+      // In the order typed. One in flight at the very moment of a press can get lost (a gap of some 2 ms, two presses).
+      const missing = (text: string) => {
+        let at = 0;
+        for (const key of yours) if (text[at] === key) at++;
+        return at === text.length ? yours.length - text.length : Infinity;
+      };
+      const read = async () => ({
+        here: (await inHost(`(() => { const box = document.querySelector('${box}'); return [document.activeElement === box, window.smokeLeft, box.value]; })()`)) as [boolean, number, string],
+        there: JSON.stringify(await page.executeJavaScript("[window.clicks, document.querySelector('input').value, window.keys]")),
+      });
+      const right = ({ here, there }: Awaited<ReturnType<typeof read>>) => here[0] && here[1] === 0 && missing(here[2]) <= 2 && there === '[1,"Adaz","Tabqz"]';
+      let now = await read();
+      for (const end = performance.now() + 2_000; !right(now) && performance.now() < end; now = await read()) await new Promise((resolve) => setTimeout(resolve, 50));
+      return right(now) ? null : `the box has the focus: ${now.here[0]}, it lost it ${now.here[1]} times and has ${now.here[2].length} of the ${yours.length} letters (${now.here[2].slice(0, 60)}…); clicks, field and keys of the page: ${now.there}`;
+    };
+    const own = 'textarea[data-smoke-typing]';
+    const addBox = (host: BrowserWindow) => host.webContents.executeJavaScript("{ const box = document.createElement('textarea'); box.dataset.smokeTyping = ''; document.body.append(box); } 0");
+
+    const composer = `[data-current-session="${sessionId}"] textarea[data-composer]`;
+    const shown = await typing(win, composer);
+    await js(`{ const box = document.querySelector('${composer}'); if (box) box.onblur = null; } 0`);
+    await setFieldValue(win, composer, '');
+    if (shown) return `the page beside the message box: ${shown}`;
+
+    // You go into the page with Tab: your keys are the page's, also after a click of the agent's.
+    const page = pageIn(win)!;
+    const webview = `[...document.querySelectorAll('webview')].find((w) => w.getWebContentsId() === ${page.id})`;
+    await js(`{ const beside = document.createElement('button'); beside.dataset.smokeBeside = ''; ${webview}.before(beside); beside.focus(); } 0`);
+    for (const type of ['keyDown', 'keyUp'] as const) win.webContents.sendInputEvent({ type, keyCode: 'Tab' });
+    const inPage = await waitInPage(win, `document.activeElement === ${webview}`, 2_000);
+    await js("document.querySelector('[data-smoke-beside]').remove(); 0");
+    if (!inPage) return `Tab did not go into the page (the focus is on ${await js('document.activeElement?.outerHTML.slice(0, 120)')})`;
+    await page.executeJavaScript("window.keys = ''; 0");
+    const go = (await run('snapshot')).text.match(/button "Go" \[ref=(e\d+)\]/)?.[1];
+    const clicked = await run('click', { ref: go });
+    for (const type of ['keyDown', 'char', 'keyUp'] as const) page.sendInputEvent({ type, keyCode: 'm' });
+    if (!(await waitInPage({ webContents: page }, "window.keys === 'm'", 2_000)) || !(await js(`document.activeElement === ${webview}`))) return `you in the page, after a click of the agent's (${clicked.text}): the page got "${await page.executeJavaScript('window.keys')}", the focus is on ${await js('document.activeElement?.tagName')}`;
+
+    await js("document.querySelector('[data-go-home]').click()");
+    if (!(await waitInPage(win, "!document.querySelector('[data-current-session]')", 3_000))) return 'the session stayed on screen';
+    await addBox(win);
+    const hidden = await typing(win, own);
+    await js(`document.querySelector('${own}').remove(); 0`);
+    if (hidden) return `the page out of sight: ${hidden}`;
+
+    if (!(await session())) return 'the session did not open again';
+    await js(`document.querySelector('[data-current-session="${sessionId}"] [data-browser-pop-out]').click()`);
+    if (!(await until(() => { const popped = deps.browserWindowOf(sessionId!); return popped !== undefined && pageIn(popped)?.isLoading() === false; }, 20_000))) return 'the page did not load in a window of its own';
+    const popped = deps.browserWindowOf(sessionId!)!;
+    await addBox(popped);
+    const away = await typing(popped, own);
+    if (away) return `the page in a window of its own: ${away}`;
+    return 'ok: what was typed in the message box while the agent clicked, pressed Tab and typed stayed in the box, with the page beside it, out of sight and in its own window, and someone in the page kept their keys there';
+  } finally {
+    server.close();
+    const popped = sessionId ? deps.browserWindowOf(sessionId) : undefined;
+    if (popped && !popped.isDestroyed()) {
+      popped.close();
+      await until(() => deps.browserWindowOf(sessionId!) === undefined, 5_000);
+    }
+    await js("window.seshboard.keysToWindow(null); document.querySelector('textarea[data-smoke-typing]')?.remove(); 0");
+    // The steps after this one start from the session.
+    if (sessionId) await session();
     deps.setPrefs(before);
   }
 }
