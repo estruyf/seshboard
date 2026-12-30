@@ -5,7 +5,7 @@ import { ASK_TIMEOUT_MS, isReadOnlyTool, READ_ONLY_REASON, type AskText, type As
 import { readsInScope } from '../../companions/lookGuard.ts';
 import { vibeItemId, vibeToolCard } from './vibeEvents.ts';
 import { vibeEntryIdOf } from './vibeFork.ts';
-import type { VibeAppServer, VibeServerRequest } from './vibeAppServer.ts';
+import { VibeServerError, type VibeAppServer, type VibeServerRequest } from './vibeAppServer.ts';
 import { VibeLive } from './vibeLive.ts';
 import { VIBE_MODES, vibeModeOf, vibePolicy } from './vibeModes.ts';
 import { unaskedMessage, vibeRanUnasked, vibeReadsOnly } from './vibeUnasked.ts';
@@ -62,6 +62,9 @@ const vibeReason = (error: unknown): string | null => {
   const data = obj((error as { data?: unknown } | null)?.data);
   return str(data.reason) ?? str(data.harnessCode) ?? str(obj(data.details).reason);
 };
+
+/** Vibe answered that it didn't take a message. Not after a timeout, a crash or an error inside Vibe: it can have taken it then. */
+const refused = (error: unknown): boolean => error instanceof VibeServerError && error.code === 'rpc' && error.rpcCode !== 'internal_error';
 
 /** What a rewind says when background processes run: Seshboard doesn't stop them (Claude Code's rewind doesn't either). */
 const BACKGROUND_RUNNING = 'Vibe is running background processes. Stop them first, then rewind.';
@@ -710,7 +713,6 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
       /** Waits for the checks of the turn before: they must not stop what comes next. The session can close or crash meanwhile. */
       const turnBeforeEnded = async () => {
         await checked;
-        if (closed) throw new Error(CLOSED);
         await ensureLoaded();
       };
 
@@ -744,6 +746,7 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
       /** The resume under way, shared by all that need it: in Vibe a second one shuts the first one's session down. */
       let resuming: Promise<void> | null = null;
       const ensureLoaded = async () => {
+        if (closed) throw new Error(CLOSED);
         // `loaded` is set before the resume is done.
         if (!loaded || resuming) await (resuming ??= resume().finally(() => (resuming = null)));
       };
@@ -785,14 +788,19 @@ export function vibeDriver(options: VibeDriverOptions): VibeDriver {
           const input = vibeInput(text, attachments);
           const clientId = randomUUID();
           const stopsBefore = stops;
-          // Vibe refuses a second turn while one starts: the message joins that one, or fails with it.
-          if (steer && starting) {
+          // Vibe refuses a second turn while one starts: the message joins that one, or fails with it. One that isn't a steer
+          // comes here too: after a crash, while the message before it still waits for its turn.
+          const joins = steer || starting;
+          if (starting) {
             await started;
             if (closed) throw new Error(CLOSED);
           }
-          if (steer && turnId) {
-            // The turn ended meanwhile: the message starts the next one.
-            const steered = await conn.request('turn/steer', { sessionId, expectedTurnId: turnId, message: input, clientUserMessageId: clientId }).then(() => true, () => false);
+          if (joins && turnId) {
+            // The turn ended meanwhile: the message starts the next one. Only when Vibe says it didn't take it, or it could run twice.
+            const steered = await conn.request('turn/steer', { sessionId, expectedTurnId: turnId, message: input, clientUserMessageId: clientId }).then(() => true, (error: unknown) => {
+              if (!refused(error)) throw error;
+              return false;
+            });
             // The steered message's entry is named by a notification later; a session with no fork has no use for it.
             if (steered) return `${turnId}~steer`;
           }

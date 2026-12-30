@@ -13,6 +13,8 @@ import { COMPACTING } from './vibeTools.ts';
 const S = 's-1';
 const OTHER = 's-2';
 const CWD = '/work/app';
+/** How Vibe refuses a steer for a turn that is over. */
+const notActive = () => new VibeServerError('Vibe turn/steer: No active turn', 'rpc', 'conflict');
 const tick = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 /** A command (a git status) Vibe ran on its own config, without asking. */
@@ -360,6 +362,21 @@ describe('vibeDriver', () => {
       expect(rec.states).not.toContain(failed);
       await session.close();
     });
+
+    it('joins a message sent after a crash to the one that still waited for its turn', async () => {
+      const { server, session, calls } = await pending();
+      const waited = session.send('go on', []);
+      await promisesSettled();
+      server.exit();
+      // Not a steer: the crash ended the turn for the host.
+      const next = session.send('and this', []);
+      expect(await Promise.all([waited, next])).toEqual(['t-1~e-1', 't-1~steer']);
+      expect(calls('session/resume')).toHaveLength(1);
+      // The turn before the crash, and one for both.
+      expect(calls('turn/start')).toHaveLength(2);
+      expect(calls('turn/steer')).toMatchObject([{ message: [{ text: 'and this' }] }]);
+      await session.close();
+    });
   });
 
   it('reads how a call was approved from the patch that ends it, as Vibe sends it (fixtures/liveTurn.json)', async () => {
@@ -457,11 +474,23 @@ describe('vibeDriver', () => {
     const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
     await session.send('first', []);
     server.notify({ method: 'turn/started', params: { sessionId: S, turn: { id: 't-1' } } });
-    server.setHandler('turn/steer', () => Promise.reject(new Error('turn_not_active')));
+    server.setHandler('turn/steer', () => Promise.reject(notActive()));
     const id = await session.send('quick one', [], true);
     expect(server.calls.at(-1)?.method).toBe('turn/start');
     expect(id).toBe('t-1~e-1');
     await session.close();
+  });
+
+  it('starts no turn for a steer that Vibe may have taken: it timed out, or Vibe went or failed inside', async () => {
+    for (const error of [new VibeServerError('late', 'timeout'), new VibeServerError('gone', 'exited'), new VibeServerError('broke', 'rpc', 'internal_error')]) {
+      const { server, driver, calls } = setup();
+      const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+      await session.send('first', []);
+      server.setHandler('turn/steer', () => Promise.reject(error));
+      await expect(session.send('quick one', [], true)).rejects.toThrow(error.message);
+      expect(calls('turn/start')).toHaveLength(1);
+      await session.close();
+    }
   });
 
   it('acknowledges a callback at once, shows the card, and answers it with callback/result', async () => {
@@ -930,7 +959,7 @@ describe('vibeDriver', () => {
       });
     });
     server.setHandler('turn/interrupt', () => ((active = null), { accepted: true }) as never);
-    server.setHandler('turn/steer', ({ expectedTurnId }) => (expectedTurnId === active ? ({ accepted: true } as never) : Promise.reject(new Error('turn_not_active'))));
+    server.setHandler('turn/steer', ({ expectedTurnId }) => (expectedTurnId === active ? ({ accepted: true } as never) : Promise.reject(notActive())));
     return { server, session, calls, starts };
   };
 
@@ -1015,6 +1044,15 @@ describe('vibeDriver', () => {
     expect(await sent).toBe('This Vibe session was closed');
     expect(calls('turn/start')).toHaveLength(0);
     expect([...driver.sessions()]).toEqual([]);
+    expect(server.holds()).toBe(0);
+  });
+
+  it('does not open a closed session again for a rewind', async () => {
+    const { server, driver, calls } = setup();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+    await session.close();
+    await expect(session.rewind!('t-1~e-1', true)).rejects.toThrow('This Vibe session was closed');
+    expect(calls('session/resume')).toHaveLength(0);
     expect(server.holds()).toBe(0);
   });
 
