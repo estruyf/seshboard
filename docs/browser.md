@@ -161,3 +161,19 @@ A browser profile is a separate store for pages: cookies, local storage, Indexed
 - **Tabs.** A tab keeps its profile for life (`BrowserTab.profileId`); its `<webview>` gets the partition when it is made. A tab in a profile shows its colour (`ProfileMark`). The ⌄ next to the new tab button (and a right click on it) opens a tab in a profile; a tab's menu has **Open in other profile** (the same address in a new tab) and **Reset profile…**. The toolbar's switcher (`ProfileSwitch`, right after the address bar, `data-browser-profile-switch`) shows the tab's profile as its dot and name (a person icon for Default; the dot only in a narrow toolbar), and its menu moves the tab to another profile: as a tab keeps its profile, `switchTabProfile` puts a new tab with the same address, name, place, pin and zoom in its place and drops the old one. Its menu also has Reset profile…, and Browser profiles… (New browser profile… while there are none). A session offers its project's profiles and the ones for everywhere; the Browser view offers all of them.
 - **Reset and Delete.** Reset asks what to forget (logins and cookies, site data, cache, history), all ticked. The window first holds the profile's pages off (`useWebPreview.suspend`, so none writes back), main clears the partition (`resetBrowserPartition`, `partitionClearing`) and forgets pages on their way to another window, the engine forgets the history, and the pages load again. Delete closes the profile's tabs, clears everything and removes its row, pinned tabs and history. The empty partition folder stays on disk: deleting is only ever to the Trash, for session files (`trashGuard.ts`).
 - **Clear data.** Clear data for this site… works in the tab's profile; Clear all browsing data… clears every profile.
+
+## Passkeys
+
+There are none on macOS and Linux, and pages are told so (#322). Electron 44.5.1 has no window for passkeys, PINs or phones, so Chromium leaves a request that nothing can answer waiting until the page's timeout. What Electron can do there:
+
+| Asked for | macOS and Linux |
+|---|---|
+| Touch ID, iCloud Keychain | No. Touch ID needs `app.configureWebAuthn` and a keychain entitlement, and gives passkeys for this Mac only. iCloud Keychain needs an entitlement Apple gives to browsers. |
+| A phone (hybrid), Bluetooth, NFC | No. |
+| Signing in with a passkey on a USB security key (no `allowCredentials`) | No. The key wants its PIN, which Electron can't ask for. A key with a fingerprint reader gets further, but then needs a `select-webauthn-account` listener, and the app has none. |
+| A USB security key as second factor (`allowCredentials` with `usb`, or without transports) | Yes, by a touch of the key. |
+
+`noPasskeys` (`apps/desktop/src/preload/noPasskeys.ts`) refuses at once, with the `NotAllowedError` of a cancelled request, what can't work, and answers that there is no conditional passkey sign-in. It leaves the rest to Chromium, so a second factor that no key answers still waits, and so does making a passkey that could go on a key. It decides only on what the page asks, never on whether a key is plugged in, or a page could find that out. On Windows the system shows its own passkey window, so nothing changes there.
+
+- **It is a preload** (`page.ts`) of each partition, the only way to run before a page's scripts in every frame and sign-in window. Chromium's own switch (`disableBlinkFeatures: 'WebAuth'`) takes security keys away too. The preload gives the page nothing.
+- **Frames need `nodeIntegrationInSubFrames`.** It gives no Node to a sandboxed page, but Electron then connects each frame's process to main's IPC, as it always does for a page's main frame. A page can't reach that unless it breaks out of its renderer. `refusePages` (`ipcSenders.ts`) makes main refuse everything that comes from a page of the browser. So don't give a page's preload anything to ask main.

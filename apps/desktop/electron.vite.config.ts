@@ -79,8 +79,12 @@ export default defineConfig({
     build: {
       externalizeDeps: { exclude: workspacePackages },
       rollupOptions: {
-        input: { index: resolve(here, 'src/preload/index.ts') },
-        // Sandboxed preloads must be CommonJS.
+        input: {
+          index: resolve(here, 'src/preload/index.ts'),
+          // The browser's pages (`guardPartition`), not the app's windows.
+          page: resolve(here, 'src/preload/page.ts'),
+        },
+        // Sandboxed preloads must be CommonJS, and can't load a chunk of their own: the two share no code.
         output: { format: 'cjs', entryFileNames: '[name].cjs' },
       },
     },

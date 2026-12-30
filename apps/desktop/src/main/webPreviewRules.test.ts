@@ -381,9 +381,9 @@ describe('needsCanvas', () => {
 
 describe('guardPreferences', () => {
   it('gives a page no way to this app, and the browser’s an opaque canvas, unlike a canvas’s page', () => {
-    const page: Electron.WebPreferences = { preload: '/x.js', nodeIntegration: true, nodeIntegrationInSubFrames: true, sandbox: false, webSecurity: false, transparent: true };
+    const page: Electron.WebPreferences = { preload: '/x.js', nodeIntegration: true, contextIsolation: false, sandbox: false, webSecurity: false, transparent: true };
     guardPreferences(page, WEB_PREVIEW_PARTITION);
-    expect(page).toMatchObject({ sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: false, webSecurity: true, disableHtmlFullscreenWindowResize: true, partition: WEB_PREVIEW_PARTITION, transparent: false });
+    expect(page).toMatchObject({ sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: true, webSecurity: true, disableHtmlFullscreenWindowResize: true, partition: WEB_PREVIEW_PARTITION, transparent: false });
     expect(page.preload).toBeUndefined();
     const canvas: Electron.WebPreferences = {};
     guardPreferences(canvas, canvasPartition('a'.repeat(32)));

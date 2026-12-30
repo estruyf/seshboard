@@ -103,7 +103,8 @@ export function guardPreferences(preferences: Electron.WebPreferences, partition
   preferences.sandbox = true;
   preferences.contextIsolation = true;
   preferences.nodeIntegration = false;
-  preferences.nodeIntegrationInSubFrames = false;
+  // Not Node, which `sandbox` keeps out: the partition's preload runs in frames too (`guardPartition`).
+  preferences.nodeIntegrationInSubFrames = true;
   preferences.webSecurity = true;
   preferences.partition = partition;
   // The browser's pages have a canvas of their own, as in a browser: white, or dark for a page that says it is dark.

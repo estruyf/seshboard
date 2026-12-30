@@ -113,6 +113,8 @@ export interface WebPreviewGuardDeps {
   startFromPage(request: StartFromPageRequest): void;
   /** Files on this computer in the browser (`localFilePages.ts`): served on `seshboard-file:` in every browser profile's partition. */
   localFiles: LocalFilePages;
+  /** The preload of the browser's pages (`src/preload/page.ts`). */
+  pagePreload: string;
 }
 
 /** Files pages downloaded this run: the only paths Show in Finder will reveal. */
@@ -161,6 +163,8 @@ function guardPartition(partition: string, deps: WebPreviewGuardDeps): Session {
   if (known) return known;
   const pageSession = session.fromPartition(partition);
   guardedSessions.set(partition, pageSession);
+  // In every page of the partition, sign-in windows and frames too: it gives a page nothing (docs/browser.md, Passkeys).
+  pageSession.registerPreloadScript({ type: 'frame', filePath: deps.pagePreload });
   // A few harmless ones are allowed (`pagePermissionAllowed`); the check answers as the request does.
   // A canvas's page and a sign-in window have no place the window reports (`setPageOnScreen`).
   const onScreen = (contents: WebContents | null) => isCanvasPartition(partition) || contents?.getType() !== 'webview' || pagesOnScreen.has(contents);
@@ -195,7 +199,7 @@ async function localFileResponse(request: Request, deps: WebPreviewGuardDeps): P
 /**
  * The web preview's `<webview>` (a session's dev server beside the conversation, or with the browser on any web
  * page, in tabs), checked here: one attaches only in a partition of its own (the Default profile's, or a browser
- * profile's: docs/browser.md, Browser profiles), on an allowed address, sandboxed and without a preload or Node; its
+ * profile's: docs/browser.md, Browser profiles), on an allowed address, sandboxed, without Node and with no preload but the partition's; its
  * page stays on allowed addresses (`previewNavigation`); a new window it asks for becomes a tab or goes to the browser
  * (`popupTarget`), never a window; its permission requests are refused, its downloads go to the Downloads folder; and the app's shortcuts typed in
  * it reach the app. Call once, before the first window.
@@ -551,7 +555,7 @@ function guardPage(host: WebContents, guest: WebContents, deps: WebPreviewGuardD
     switch (popupTarget(url, deps.browser(), disposition)) {
       case 'window':
         // A real window, sandboxed, in the page's own session, so a sign-in reaches back to the page that opened it.
-        return { action: 'allow', overrideBrowserWindowOptions: { width: 520, height: 680, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false } } };
+        return { action: 'allow', overrideBrowserWindowOptions: { width: 520, height: 680, webPreferences: { sandbox: true, contextIsolation: true, nodeIntegration: false, nodeIntegrationInSubFrames: true } } };
       case 'tab':
         send(host, { kind: 'popup', contentsId: guest.id, url: webPageUrl(url)! });
         break;
