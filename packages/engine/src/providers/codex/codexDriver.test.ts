@@ -7,6 +7,7 @@ import { ProviderHosts } from '../providerHosts.ts';
 import { AppServerError } from './appServer.ts';
 import { codexDriver, codexModelOption, OWN_TOOL_TIMEOUT_SEC, type CodexDriverOptions } from './codexDriver.ts';
 import { fakeAppServer, thread } from './codexFakes.ts';
+import { REVIEW_NOT_SET } from './codexTools.ts';
 import { codexAnswer, codexPermissionRequest } from './codexPermissions.ts';
 import type { Model, ServerNotification, ServerRequest, Turn } from './protocol.ts';
 
@@ -48,11 +49,11 @@ function recorder() {
 }
 
 /** A driver over a fake app-server, with a live handler and permission cards that only record what they get. `reads`: Codex says it read the message that starts a turn. */
-function setup(extra: { reads?: boolean; turnStart?: (params: Record<string, unknown>) => unknown; steer?: () => unknown; interrupt?: (turnId: string) => unknown; compact?: () => unknown; resume?: () => unknown; models?: () => unknown; mcp?: () => unknown; terminals?: () => unknown[]; options?: Partial<CodexDriverOptions> } = {}) {
+function setup(extra: { reads?: boolean; turnStart?: (params: Record<string, unknown>) => unknown; settings?: (params: Record<string, unknown>) => unknown; review?: () => unknown; steer?: () => unknown; interrupt?: (turnId: string) => unknown; compact?: () => unknown; resume?: () => unknown; models?: () => unknown; mcp?: () => unknown; terminals?: () => unknown[]; options?: Partial<CodexDriverOptions> } = {}) {
   let turns = 0;
   let started = '';
   const server: ReturnType<typeof fakeAppServer> = fakeAppServer({
-    'thread/start': () => ({ thread: thread(T, { source: 'appServer' }), model: 'gpt-5.5', reasoningEffort: 'medium', approvalPolicy: 'on-request', sandbox: {} }),
+    'thread/start': ({ approvalPolicy, sandbox }) => ({ thread: thread(T, { source: 'appServer' }), model: 'gpt-5.5', reasoningEffort: 'medium', approvalPolicy, sandbox: { type: sandbox === 'read-only' ? 'readOnly' : 'workspaceWrite' } }),
     'thread/resume': ({ threadId }) => (extra.resume?.() as never) ?? ({ thread: thread(threadId), model: 'gpt-5.5', reasoningEffort: null, approvalPolicy: 'on-request', sandbox: {} }),
     'turn/start': async (params) => {
       const answer = ((await extra.turnStart?.(params as never)) as { turn: Turn } | undefined) ?? { turn: turn(`turn-${++turns}`) };
@@ -62,7 +63,8 @@ function setup(extra: { reads?: boolean; turnStart?: (params: Record<string, unk
     },
     'turn/steer': () => (extra.steer?.() as never) ?? { turnId: 'turn-1' },
     'turn/interrupt': ({ turnId }) => (extra.interrupt?.(turnId) as never) ?? {},
-    'review/start': () => ({ turn: turn('turn-c'), reviewThreadId: T }),
+    'thread/settings/update': (params) => (extra.settings?.(params as never) as never) ?? {},
+    'review/start': () => (extra.review?.() as never) ?? { turn: turn('turn-c'), reviewThreadId: T },
     'thread/compact/start': () => (extra.compact?.() as never) ?? {},
     'thread/unsubscribe': () => ({}),
     'thread/backgroundTerminals/list': () => ({ data: (extra.terminals?.() ?? []) as never, nextCursor: null }),
@@ -218,6 +220,52 @@ describe('codexDriver', () => {
     const { server, driver } = setup();
     const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default', appendSystem: 'Skim marks.', instructions: 'Project rules.' }, recorder().events);
     expect(server.calls.find((c) => c.method !== 'config/read')!).toMatchObject({ method: 'thread/start', params: { developerInstructions: 'Skim marks.\n\nProject rules.' } });
+    await session.close();
+  });
+
+  it('keeps a mode and a model you pick between two messages Codex still has to answer, whatever the first one’s echo says', async () => {
+    const answers: Array<() => void> = [];
+    const { server, driver, turnStarts } = setup({ turnStart: () => new Promise((resolve) => answers.push(() => resolve({ turn: turn('turn-1') }))) });
+    const { events, log } = recorder();
+    const session = await driver.start({ cwd: CWD, model: 'gpt-5-mini', permissionMode: 'auto' }, events);
+    const echo = (approvalPolicy: string, type: string, model: string) => server.notify('thread/settings/updated', { threadId: T, threadSettings: { model, approvalPolicy, sandboxPolicy: { type }, collaborationMode: { mode: 'default', settings: {} } } });
+    const first = session.send('one', []);
+    await vi.waitFor(() => expect(answers).toHaveLength(1));
+    await session.setMode('default');
+    await session.setModel('gpt-5.5');
+    const second = session.send('two', [], true);
+    await vi.waitFor(() => expect(answers).toHaveLength(2));
+    answers[0]!();
+    echo('never', 'workspaceWrite', 'gpt-5-mini');
+    echo('on-request', 'readOnly', 'gpt-5.5');
+    answers[1]!();
+    await Promise.all([first, second]);
+    expect(log).toEqual([]);
+    server.notify('turn/completed', { threadId: T, turn: { ...turn('turn-1'), status: 'completed' } });
+    // Both are answered: from here on it is a change of Codex's own.
+    echo('never', 'workspaceWrite', 'gpt-5.5');
+    expect(log).toEqual(['mode auto']);
+    await session.setMode('default');
+    const third = session.send('three', []);
+    await vi.waitFor(() => expect(answers).toHaveLength(3));
+    expect(turnStarts()[2]).toMatchObject({ model: 'gpt-5.5', approvalPolicy: 'on-request', sandboxPolicy: { type: 'readOnly' } });
+    answers[2]!();
+    await third;
+    await session.close();
+  });
+
+  it('starts the turn in a mode you pick while it still asks for the default model', async () => {
+    let listed = () => {};
+    const models = () => new Promise((resolve) => (listed = () => resolve({ data: [model('gpt-5.5', { isDefault: true })], nextCursor: null })));
+    const { server, driver, turnStarts } = setup({ models });
+    const session = await driver.start({ cwd: CWD, model: 'gpt-5-mini', permissionMode: 'auto' }, recorder().events);
+    await session.setModel(null);
+    const sent = session.send('go', []);
+    await vi.waitFor(() => expect(server.calls.at(-1)!.method).toBe('model/list'));
+    await session.setMode('default');
+    listed();
+    await sent;
+    expect(turnStarts()[0]).toMatchObject({ approvalPolicy: 'on-request', sandboxPolicy: { type: 'readOnly' } });
     await session.close();
   });
 
@@ -1733,6 +1781,165 @@ describe('codexDriver messages and settings that come at the wrong moment', () =
     h.liveEvents[0]!.state('idle');
     await tick();
     expect(h.last()).toMatchObject({ state: 'idle', error: null, queueHold: 'stopped', queue: [{ text }] });
+  });
+
+  describe('/review runs in the mode you picked', () => {
+    const readOnly = { approvalPolicy: 'on-request', sandboxPolicy: { type: 'readOnly', networkAccess: false } };
+    /** A session whose last turn ran in Auto, with Plan mode picked since. */
+    const picked = async (settings?: (params: Record<string, unknown>) => unknown) => {
+      const s = setup({ settings });
+      const session = await s.driver.start({ cwd: CWD, model: null, permissionMode: 'auto' }, recorder().events);
+      await session.send('work', []);
+      s.server.notify('turn/completed', { threadId: T, turn: { id: 'turn-1', status: 'completed' } });
+      await session.setMode('plan');
+      const from = s.server.calls.length;
+      return { ...s, session, after: () => s.server.calls.slice(from) };
+    };
+
+    it('Codex has it before the review starts, and leaves Plan mode again after it', async () => {
+      let take = () => {};
+      const { session, after, turnStarts } = await picked(() => new Promise((resolve) => (take = () => resolve({}))));
+      const sent = session.send('/review', []);
+      await vi.waitFor(() => expect(after()).toHaveLength(1));
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(after()).toEqual([{ method: 'thread/settings/update', params: expect.objectContaining({ threadId: T, ...readOnly, collaborationMode: expect.objectContaining({ mode: 'plan' }) }) }]);
+      take();
+      await sent;
+      expect(after().map((c) => c.method)).toEqual(['thread/settings/update', 'review/start']);
+      await session.setMode('auto');
+      await session.send('go on', []);
+      expect(turnStarts().at(-1)).toMatchObject({ approvalPolicy: 'never', collaborationMode: { mode: 'default' } });
+    });
+
+    it('no review starts when Codex refuses it', async () => {
+      const { session, after } = await picked(() => {
+        throw new AppServerError('unknown variant `thread/settings/update`', 'rpc', -32600);
+      });
+      await expect(session.send('/review', [])).rejects.toThrow(REVIEW_NOT_SET);
+      expect(after().map((c) => c.method)).toEqual(['thread/settings/update']);
+      expect(await session.send('hello', [])).toBeTruthy();
+    });
+
+    it('says what went wrong when Codex does not answer, or crashes before the review', async () => {
+      const slow = await picked(() => {
+        throw new AppServerError("Codex didn't answer thread/settings/update within 30s.", 'timeout');
+      });
+      await expect(slow.session.send('/review', [])).rejects.toThrow("didn't answer");
+      let take = () => {};
+      const { session, server, after } = await picked(() => new Promise((resolve) => (take = () => resolve({}))));
+      const sent = expect(session.send('/review', [])).rejects.toThrow('Codex stopped');
+      await vi.waitFor(() => expect(after()).toHaveLength(1));
+      server.exit();
+      take();
+      await sent;
+      expect(after().map((c) => c.method)).not.toContain('review/start');
+    });
+
+    describe('with an older Codex, which has no request for it', () => {
+      const old = async (permissionMode: 'default' | 'auto', turnStart?: () => unknown) => {
+        const s = setup({ turnStart, settings: () => { throw new AppServerError('unknown variant `thread/settings/update`', 'rpc', -32600); } });
+        const rec = recorder();
+        const session = await s.driver.start({ cwd: CWD, model: 'gpt-5.5', permissionMode }, rec.events);
+        const notice = (approvalPolicy: string, type: string) => s.server.notify('thread/settings/updated', { threadId: T, threadSettings: { model: 'gpt-5.5', approvalPolicy, sandboxPolicy: { type }, collaborationMode: { mode: 'default', settings: {} } } });
+        const reviews = () => s.server.calls.filter((c) => c.method === 'review/start').length;
+        return { ...s, ...rec, session, notice, reviews };
+      };
+
+      it('a review runs while the thread has the policy you want, from its start and after a turn', async () => {
+        const { session, reviews, notice, server } = await old('auto');
+        await session.send('/review', []);
+        expect(reviews()).toBe(1);
+        server.notify('turn/completed', { threadId: T, turn: { id: 'turn-c', status: 'completed' } });
+        await session.setMode('default');
+        await expect(session.send('/review', [])).rejects.toThrow(REVIEW_NOT_SET);
+        await session.send('work', []);
+        notice('on-request', 'readOnly');
+        await session.send('/review', []);
+        expect(reviews()).toBe(2);
+      });
+
+      it('no review runs once Codex said another policy, also one Seshboard has no name for', async () => {
+        const { session, reviews, notice } = await old('default');
+        notice('never', 'dangerFullAccess');
+        await expect(session.send('/review', [])).rejects.toThrow(REVIEW_NOT_SET);
+        expect(reviews()).toBe(0);
+      });
+
+      it.each(['takes', 'refuses'])('no review runs when Codex says another policy before it %s the turn', async (how) => {
+        let says = () => {};
+        const { session, reviews, notice } = await old('default', () => says());
+        says = () => {
+          notice('never', 'dangerFullAccess');
+          if (how === 'refuses') throw new AppServerError('failed to submit turn input', 'rpc', -32600);
+        };
+        await session.send('work', []).catch(() => {});
+        await expect(session.send('/review', [])).rejects.toThrow(REVIEW_NOT_SET);
+        expect(reviews()).toBe(0);
+      });
+
+      it('no review runs after a turn Codex did not answer for: it can have taken its policy', async () => {
+        const { session, reviews } = await old('default', () => {
+          throw new AppServerError("Codex didn't answer turn/start within 30s.", 'timeout');
+        });
+        await session.setMode('auto');
+        await expect(session.send('work', [])).rejects.toThrow("didn't answer");
+        await session.setMode('default');
+        await expect(session.send('/review', [])).rejects.toThrow(REVIEW_NOT_SET);
+        expect(reviews()).toBe(0);
+      });
+
+      it('keeps showing Plan mode after a review in the same sandbox', async () => {
+        const { session, reviews, notice, log } = await old('default');
+        await session.send('work', []);
+        await session.setMode('plan');
+        await session.send('/review', []);
+        expect(reviews()).toBe(1);
+        notice('on-request', 'readOnly');
+        expect(log.filter((line) => line.startsWith('mode'))).toEqual([]);
+      });
+    });
+
+    it('follows a change of Codex to the mode of a message from before the review', async () => {
+      const answers: Array<() => void> = [];
+      let reviewed = () => {};
+      const { server, driver } = setup({
+        turnStart: () => new Promise((resolve) => answers.push(() => resolve({ turn: turn('turn-1') }))),
+        review: () => new Promise((resolve) => (reviewed = () => resolve({ turn: turn('turn-c'), reviewThreadId: T }))),
+      });
+      const { events, log } = recorder();
+      const session = await driver.start({ cwd: CWD, model: 'gpt-5.5', permissionMode: 'auto' }, events);
+      const first = session.send('one', []);
+      await vi.waitFor(() => expect(answers).toHaveLength(1));
+      await session.setMode('default');
+      const review = session.send('/review', []);
+      await vi.waitFor(() => expect(server.calls.at(-1)!.method).toBe('review/start'));
+      answers[0]!();
+      await first;
+      reviewed();
+      await review;
+      server.notify('thread/settings/updated', { threadId: T, threadSettings: { model: 'gpt-5.5', approvalPolicy: 'never', sandboxPolicy: { type: 'workspaceWrite' }, collaborationMode: { mode: 'default', settings: {} } } });
+      expect(log).toContain('mode auto');
+    });
+
+    it('it runs in the read-only sandbox alone when Codex has no Plan mode', async () => {
+      const { session, after } = await picked((params) => {
+        if (params.collaborationMode) throw new AppServerError('unknown variant `plan`', 'rpc', -32600);
+      });
+      await session.send('/review', []);
+      expect(after().map((c) => c.method)).toEqual(['thread/settings/update', 'thread/settings/update', 'review/start']);
+      expect(after()[1]!.params).toMatchObject(readOnly);
+    });
+
+    it('no review starts when the session closes meanwhile', async () => {
+      let take = () => {};
+      const { session, after } = await picked(() => new Promise((resolve) => (take = () => resolve({}))));
+      const sent = expect(session.send('/review', [])).rejects.toThrow('This Codex session was closed');
+      await vi.waitFor(() => expect(after()).toHaveLength(1));
+      const closed = session.close();
+      take();
+      await Promise.all([sent, closed]);
+      expect(after().map((c) => c.method)).not.toContain('review/start');
+    });
   });
 
   it.each(['/compact', '/review', 'hello'])('sends nothing for %s when the session closes at the same moment', async (text) => {
