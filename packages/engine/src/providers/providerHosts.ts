@@ -218,6 +218,8 @@ export class ProviderHosts {
   private readonly sending = new Map<StoredUpNext, string>();
   /** Put in Up next by a quit while they were handed over: what their refusal would keep is there already. */
   private readonly savedAtQuit = new WeakSet<StoredUpNext>();
+  /** The app quits: the database is closed by the time a session is, so nothing is read from it then. */
+  private quitting = false;
   /** How many models and efforts you picked, by session: one whose session closed meanwhile only counts while it is the last. */
   private readonly modelPicks = new Map<string, number>();
   /** The folder the last move asked for while the session was starting. */
@@ -1105,7 +1107,8 @@ export class ProviderHosts {
     await closed;
     if (this.closing.get(sessionId) === closed) this.closing.delete(sessionId);
     // The saved mode: one you picked that the provider hadn't answered for yet is what it starts in next.
-    if (host && !opening) this.update(host, { state: 'closed', permissionMode: this.modeFor(host.adapter, this.deps.settings?.get(sessionId)?.permissionMode ?? host.info.permissionMode) });
+    const saved = this.quitting ? undefined : this.deps.settings?.get(sessionId)?.permissionMode;
+    if (host && !opening) this.update(host, { state: 'closed', permissionMode: this.modeFor(host.adapter, saved ?? host.info.permissionMode) });
   }
 
   private letGo(sessionId: string, session: DriverSession): Promise<void> {
@@ -1121,6 +1124,7 @@ export class ProviderHosts {
   }
 
   async closeAll(): Promise<void> {
+    this.quitting = true;
     // The app quits, and nothing can be saved a moment later, when these are refused. One the provider still took is there twice.
     for (const [message, sessionId] of [...this.sending].reverse()) {
       this.savedAtQuit.add(message);
