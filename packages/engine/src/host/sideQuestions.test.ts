@@ -547,7 +547,8 @@ describe('read-only tools', () => {
         const dir = set(made, `touch '${ran}'`) ?? made;
         const run = () => {
           try {
-            execFileSync('sh', ['-c', command], { cwd: dir, stdio: 'ignore' });
+            // Git's textconv cache is a commit, which needs a name; a runner may have none.
+            execFileSync('sh', ['-c', command], { cwd: dir, stdio: 'ignore', env: { ...process.env, GIT_AUTHOR_NAME: 't', GIT_AUTHOR_EMAIL: 't@t', GIT_COMMITTER_NAME: 't', GIT_COMMITTER_EMAIL: 't@t' } });
           } catch {
             // Only whether the program ran counts.
           }
