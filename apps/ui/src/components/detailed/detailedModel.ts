@@ -1,4 +1,4 @@
-import { answeredQuestion, askedWith, chatDays, mainStream, parseAgentMessage, parseCompanionReply, parseSessionUpdate, readThreads, replyPreviews, requestLines, stepsUnderWords, writeCompanionReply, type AskedHere, type AskedQuestionState, type ChatThread, type ChatThreads, type CompanionQuestion, type HandledQuestion, type ReplyPreview, type ThreadJob, type ThreadLink } from '@seshboard/protocol/client';
+import { answeredQuestion, askedWith, chatDays, mainStream, parseAgentMessage, parseCompanionReply, parseSessionUpdate, readThreads, replyPreviews, requestLines, stepsUnderWords, threadOfRequest, writeCompanionReply, type AskedHere, type AskedQuestionState, type ChatThread, type ChatThreads, type CompanionQuestion, type HandledQuestion, type ChatRequest, type ReplyPreview, type ThreadJob, type ThreadLink } from '@seshboard/protocol/client';
 import { chatItems, threadKey } from '../companions/chatItems.ts';
 import { chatSide } from '../companions/companionChatLayout.ts';
 import type { RenderItem } from '../transcript/displayItems.ts';
@@ -17,6 +17,8 @@ export interface DetailedModel {
   inThread(root: string): readonly RenderItem[];
   /** The row a thread hangs off, or would; null when this conversation no longer has it. */
   rootRow(root: string): RenderItem | null;
+  /** The thread a request of its own chat belongs to; null: the chat. */
+  placeRequest(request: ChatRequest): string | null;
   /** The thread the last turn is in, where what it writes now goes; null: the chat. */
   live: string | null;
   /** Its questions, by the key of the row they show at the end of. `''`: none here holds it. */
@@ -80,6 +82,7 @@ export function detailedModel(input: {
     asked.set(row, [...(asked.get(row) ?? []), ...list]);
   }
 
+  const placeRequest = (request: ChatRequest) => threadOfRequest(items, asks, request);
   const place = (row: RenderItem) => asks.threadOf.get(threadKey(row)) ?? null;
   // Your answer to a question is on the question's own line already, unless a thread hangs off it; the call that asked
   // it is its card.
@@ -103,7 +106,8 @@ export function detailedModel(input: {
   const threads = new Map<string, RenderItem[]>();
   const roots = new Map<string, RenderItem>();
   for (const { key, row } of keyed) {
-    const root = place(row);
+    // What you answered for a thread is a line there too, as in the chat.
+    const root = row.kind === 'companion-question' ? (row.answered?.call ? placeRequest(row.answered.call) : null) : place(row);
     if (root !== null) threads.set(root, [...(threads.get(root) ?? []), row]);
     if (asks.threads.has(key)) roots.set(key, row);
   }
@@ -142,7 +146,7 @@ export function detailedModel(input: {
   const previews = replyPreviews(items, asks.threads.values(), (key) => !hidden.has(key));
   const lines = requestLines(main, (row) => threadUnder(asks.threads, row));
 
-  return { asks, main, inThread: (root) => threads.get(root) ?? [], rootRow: (root) => roots.get(root) ?? rows.find((row) => row.key === rowOf.get(root)) ?? null, live: asks.live, asked, under, days: chatDays(main, (row) => ({ key: row.key, at: at(row) })), work, rowOf, lastAt, replies, previews, lines };
+  return { asks, main, inThread: (root) => threads.get(root) ?? [], rootRow: (root) => roots.get(root) ?? rows.find((row) => row.key === rowOf.get(root)) ?? null, live: asks.live, placeRequest, asked, under, days: chatDays(main, (row) => ({ key: row.key, at: at(row) })), work, rowOf, lastAt, replies, previews, lines };
 }
 
 /** The thread under a row. It can hang off a step of a folded run: a start with no words around it. */

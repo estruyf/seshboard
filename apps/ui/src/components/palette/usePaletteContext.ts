@@ -1,4 +1,6 @@
 import { isAbsolutePath, soundsOn } from '@seshboard/protocol/client';
+import { providerSessionEfforts } from './providerPicks.ts';
+import { useProvider, useProviderReadiness } from '../../state/providersStore.ts';
 import { dndState } from '../notifications/doNotDisturb.ts';
 import { useEffect, useMemo, useState } from 'react';
 import { useEngineConnection } from '../../engine/useEngine.ts';
@@ -165,6 +167,10 @@ export function usePaletteContext(): PaletteContext {
   const view: PaletteView = mainView === 'new' ? 'new-session' : mainView === 'settings' ? 'settings' : mainView === 'projects' ? 'projects' : mainView === 'project' ? 'project' : mainView === 'usage' ? 'usage' : mainView === 'upcoming' ? 'upcoming' : mainView === 'triggers' ? 'triggers' : mainView === 'activity' ? 'activity' : mainView === 'browser' ? 'browser' : mainView === 'remote' ? 'home' : selectedId ? 'session' : 'home';
   // A session on another computer in the active pane has none of a local one's commands; the panes' commands stay.
   const id = view === 'session' ? localSessionId(selectedId) : null;
+  // Another provider's session: whether it takes an effort follows from its own models.
+  const activeHost = useHosts((s) => (id ? s.hosts.get(id) : undefined));
+  const providerInfo = useProvider(activeHost?.provider ?? null);
+  const providerReadiness = useProviderReadiness(activeHost?.provider ? (activeHost.profileId ?? null) : null);
   const webOpen = useWebPreview((s) => (id ? s.panels.has(id) : false));
   const pageTab = useWebPreview((s) => {
     const owner = pageOwner(view, id, s.panels);
@@ -200,7 +206,7 @@ export function usePaletteContext(): PaletteContext {
       projectRoot: summary?.projectRoot ?? live.get(id)?.projectRoot ?? null,
       isWorktree: Boolean(summary?.worktree || (cwd && inWorktree(cwd))),
       host: active
-        ? { state: active.state, contextTokens: active.contextTokens, supportsEffort: findModelOption(models, active.model)?.supportsEffort ?? true, keepAwake: active.keepAwake === true, supportsFastMode: findModelOption(models, active.model)?.supportsFastMode === true, fastMode: active.fastMode ?? 'off', canBackground: canBackground(active) }
+        ? { state: active.state, contextTokens: active.contextTokens, supportsEffort: active.provider ? providerSessionEfforts(providerInfo, providerReadiness?.models ?? [], active.model) !== null : (findModelOption(models, active.model)?.supportsEffort ?? true), keepAwake: active.keepAwake === true, supportsFastMode: findModelOption(models, active.model)?.supportsFastMode === true, fastMode: active.fastMode ?? 'off', canBackground: canBackground(active) }
         : null,
       running: active?.state === 'running' || active?.state === 'needs-you',
       waiting: waitingOn.length === 0 ? null : waitingOn.some((p) => p.toolName === 'AskUserQuestion') ? 'question' : 'permission',
@@ -210,7 +216,7 @@ export function usePaletteContext(): PaletteContext {
       unsent: host?.state === 'error' ? (host.unsent ?? 0) : 0,
       web: webOpen,
     };
-  }, [id, baseRows, sessions, live, hosts, permissions, models, digest, catchUps, collapsedCatchUps, prefs.catchUpSummaries, prefs.catchUpFolded, webOpen]);
+  }, [id, baseRows, sessions, live, hosts, permissions, models, digest, catchUps, collapsedCatchUps, prefs.catchUpSummaries, prefs.catchUpFolded, webOpen, providerInfo, providerReadiness]);
 
   // A quick question has no project (no actions, no "New session in …") and no git.
   const question = isQuestionsFolder(session?.projectRoot ?? session?.cwd, questionsDirs);

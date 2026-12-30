@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useId, useRef, useState, type ReactNode } from 'react';
-import { Check, ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, MessagesSquare } from 'lucide-react';
 import { plainPermission, type PermissionDecision, type PlainPlaces, type RemoteApproval, type RemotePrompt } from '@seshboard/protocol/remote-client';
 import { allowApproval, allowWithPicks, approvalBlocks, DECLINED, initialPicks, promptAsk, promptKind, promptText, toolLabel } from '../lib/prompts.ts';
 import { editLines } from '../lib/transcript.ts';
 import { answer } from './answer.ts';
+import { useAskDraft } from './askDrafts.ts';
 import { ChoiceChip } from './ChoiceChip.tsx';
 import type { Client } from './Connected.tsx';
 import { Markdown } from './Markdown.tsx';
@@ -55,9 +56,10 @@ function CardDetails({ plain, what, children }: { plain: boolean; /** The headin
 /**
  * The prompts a session waits on, docked above the message box so they never scroll away: a pink frame, "Claude needs
  * you", and the same choices as the card on the computer. The chevron folds it to one line to read the conversation
- * first; a new prompt opens it again. With more than one, "1 of 2" and arrows step through them.
+ * first; a new prompt opens it again. With more than one, "1 of 2" and arrows step through them. `about`: the thread of
+ * a companion's chat a prompt belongs to, which the card names and opens.
  */
-export function DockedPrompt({ prompts, client, sessionTitle, onGone, hints = false, typing = false, agent = 'Claude', computer, plain }: { /** Simple chat: plain words on the card, the exact request under Details. */ plain?: PlainPlaces | undefined; /** The computer's name, for what can only be done there. */ computer?: string | undefined; prompts: RemotePrompt[]; client: Client; sessionTitle: string | undefined; onGone: () => void; /** Who asks, by its short name (Codex); Claude by default. */ agent?: string; /** Key hints on the buttons (a wide screen). */ hints?: boolean; /** The keyboard is up: one line, so the message box stays above it. */ typing?: boolean }) {
+export function DockedPrompt({ prompts, client, sessionTitle, onGone, hints = false, typing = false, agent = 'Claude', computer, plain, about }: { about?: (prompt: RemotePrompt) => { name: string; open(): void } | null; /** Simple chat: plain words on the card, the exact request under Details. */ plain?: PlainPlaces | undefined; /** The computer's name, for what can only be done there. */ computer?: string | undefined; prompts: RemotePrompt[]; client: Client; sessionTitle: string | undefined; onGone: () => void; /** Who asks, by its short name (Codex); Claude by default. */ agent?: string; /** Key hints on the buttons (a wide screen). */ hints?: boolean; /** The keyboard is up: one line, so the message box stays above it. */ typing?: boolean }) {
   const [index, setIndex] = useState(0);
   const [collapsed, setCollapsed] = useState(false);
   const [busy, setBusy] = useState(false);
@@ -82,6 +84,7 @@ export function DockedPrompt({ prompts, client, sessionTitle, onGone, hints = fa
     if (result === 'gone') onGone();
   };
   const disabled = busy || !client;
+  const thread = about?.(prompt) ?? null;
 
   // While you type, one line: a tap unfolds it and puts the keyboard away, so there is room to read it.
   if (typing) {
@@ -130,6 +133,13 @@ export function DockedPrompt({ prompts, client, sessionTitle, onGone, hints = fa
             <ChevronDown className={`size-4 transition-transform ${collapsed ? 'rotate-180' : ''}`} aria-hidden />
           </Button>
         </div>
+        {!collapsed && thread && (
+          <button type="button" onClick={thread.open} className="mx-1.5 flex min-h-9 min-w-0 shrink-0 items-center gap-1.5 rounded-lg px-1.5 text-left text-ui text-muted active:bg-selected pointer-fine:min-h-7" data-remote-prompt-thread>
+            <MessagesSquare className="size-3.5 shrink-0" aria-hidden />
+            <span className="min-w-0 truncate">In the thread “{thread.name}”</span>
+            <span className="ml-auto shrink-0 text-link">Open thread</span>
+          </button>
+        )}
         {!collapsed && (
           <div className="min-h-0 overflow-y-auto overscroll-contain px-3 pb-3">
             <PromptBody key={prompt.requestId} prompt={prompt} disabled={disabled} respond={respond} loadText={approvalTextFrom(client, prompt.requestId)} computer={computer} hints={hints} agent={agent} plain={plain} />
@@ -179,9 +189,9 @@ export const approvalTextFrom = (client: Client, requestId: string) => async (bl
 function Approval({ prompt, card, disabled, respond, loadText, computer, hints, compact, agent = 'Claude', plain }: Props & { card: RemoteApproval }) {
   const [loaded, setLoaded] = useState<ReadonlyMap<number, string>>(new Map());
   const [failed, setFailed] = useState(false);
-  const [ticked, setTicked] = useState<Record<string, boolean>>(() => Object.fromEntries(card.options.map((o) => [o.key, o.checked])));
-  const [picks, setPicks] = useState(() => initialPicks(card.choices));
-  const [feedback, setFeedback] = useState('');
+  const [ticked, setTicked] = useAskDraft<Record<string, boolean>>(prompt.requestId, 'ticked', () => Object.fromEntries(card.options.map((o) => [o.key, o.checked])));
+  const [picks, setPicks] = useAskDraft(prompt.requestId, 'picks', () => initialPicks(card.choices));
+  const [feedback, setFeedback] = useAskDraft(prompt.requestId, 'feedback', () => '');
   const latest = useRef(loadText);
   useEffect(() => void (latest.current = loadText));
   const missing = card.blocks.flatMap((b, i) => (b.text === null ? [i] : [])).join(' ');
@@ -294,7 +304,7 @@ function ToolPrompt({ prompt, disabled, respond, hints, compact, agent = 'Claude
   const diff = editLines(prompt.toolName, prompt.input);
   // The card's pickers (the tool a pipeline's steps run with), text only, starting on the computer's own default.
   const choices = prompt.choices ?? [];
-  const [picks, setPicks] = useState(() => initialPicks(prompt.choices));
+  const [picks, setPicks] = useAskDraft(prompt.requestId, 'picks', () => initialPicks(prompt.choices));
   return (
     <div className="flex flex-col gap-2">
       {!compact && <h2 className="text-title font-semibold">{plain ? plainTitle(prompt, plain, agent) : promptTitle(prompt, agent)}</h2>}
@@ -347,8 +357,8 @@ function ToolPrompt({ prompt, disabled, respond, hints, compact, agent = 'Claude
 
 function Questions({ prompt, disabled, respond, hints, compact, agent = 'Claude', plain }: Props) {
   const questions = ((prompt.input as { questions?: Question[] } | null)?.questions ?? []).filter((q) => q && typeof q.question === 'string');
-  const [answers, setAnswers] = useState<Record<string, string[]>>({});
-  const [other, setOther] = useState<Record<string, string>>({});
+  const [answers, setAnswers] = useAskDraft<Record<string, string[]>>(prompt.requestId, 'answers', () => ({}));
+  const [other, setOther] = useAskDraft<Record<string, string>>(prompt.requestId, 'other', () => ({}));
   const final = (q: Question) => [...(answers[q.question] ?? []), ...(other[q.question]?.trim() ? [other[q.question]!.trim()] : [])];
   const complete = questions.length > 0 && questions.every((q) => final(q).length > 0);
   const toggle = (q: Question, label: string) =>

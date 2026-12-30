@@ -8,6 +8,7 @@ import { CardLookContext, PermissionBody, useCardTitle, Waiting, type CardLook }
 import { SimpleChatContext } from '../simple/SimpleChatContext.ts';
 import type { CompanionQuestionItem } from '../transcript/displayItems.ts';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
+import { callOf } from './waiting.ts';
 
 /** Requests whose card took focus once: a card scrolled out and back (the list is virtualised) doesn't take it again. */
 const focused = new Set<string>();
@@ -26,7 +27,8 @@ export function CompanionQuestionView({ item, cwd }: { item: CompanionQuestionIt
 /** The context line: what it changes and where, in Claude Code's or Seshboard's words. */
 const contextOf = (request: PermissionRequest): string | null => request.description ?? request.decisionReason ?? null;
 
-function PendingCard({ request, cwd }: { request: PermissionRequest; cwd: string | null }) {
+/** `inThread`: its card at the foot of the thread it belongs to, whose focus is the thread's (`ThreadAsk`). */
+export function PendingCard({ request, cwd, inThread = false }: { request: PermissionRequest; cwd: string | null; inThread?: boolean }) {
   const companion = useCompanions((s) => s.companions.find((c) => c.sessionId === request.sessionId) ?? null);
   const name = companion?.name ?? 'Claude';
   const titleId = useId();
@@ -39,14 +41,14 @@ function PendingCard({ request, cwd }: { request: PermissionRequest; cwd: string
     () => ({
       inline: true,
       onAnswered: (decision: PermissionDecision) =>
-        useCompanionAnswers.getState().add({ requestId: request.requestId, sessionId: request.sessionId, askedAt: request.createdAt, at: Date.now(), outcome: outcomeOf(decision, request.toolName), title, context }),
+        useCompanionAnswers.getState().add({ requestId: request.requestId, sessionId: request.sessionId, askedAt: request.createdAt, at: Date.now(), outcome: outcomeOf(decision, request.toolName), title, context, call: callOf(request) }),
     }),
     [request, title, context],
   );
 
   // Focus comes to the card when it appears only while the message box is empty and you aren't in it.
   useEffect(() => {
-    if (focused.has(request.requestId)) return;
+    if (inThread || focused.has(request.requestId)) return;
     focused.add(request.requestId);
     const card = cardRef.current;
     const session = card?.closest('[data-current-session]');
@@ -55,13 +57,13 @@ function PendingCard({ request, cwd }: { request: PermissionRequest; cwd: string
     if (box && (active === box || box.value.trim() !== '')) return;
     if (active && active !== document.body && !card?.contains(active) && active.closest('input, textarea, [contenteditable="true"]')) return;
     card?.focus({ preventScroll: false });
-  }, [request.requestId]);
+  }, [request.requestId, inThread]);
 
   return (
     <section
       ref={cardRef}
       role="group"
-      aria-label={`${name}'s question`}
+      aria-label={inThread ? `${name}'s question in this thread` : `${name}'s question`}
       aria-describedby={titleId}
       tabIndex={-1}
       className="min-w-0 rounded-xl border border-border bg-card px-4 py-3 outline-none focus-visible:ring-2 focus-visible:ring-focus-ring"

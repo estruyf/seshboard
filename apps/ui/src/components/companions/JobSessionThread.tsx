@@ -12,6 +12,7 @@ import { linkTarget } from '../computers/linkTarget.ts';
 import { modKey } from '../../lib/shortcuts.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
 import { openWebLink } from '../../state/browserActions.ts';
+import { useDetailed } from '../detailed/DetailedChatContext.ts';
 import { useStableCallback } from '../../lib/useStableCallback.ts';
 import { COMPANION_SCROLL } from '../transcript/chatColumn.ts';
 import { VisualHostContext, type VisualHost } from '../transcript/visualHost.ts';
@@ -106,12 +107,14 @@ export function JobSessionThread({ job, status, relays, onReply, onPrompt, watch
     return !!computer && openPageThere({ client, computer, sessionId: remoteRef.sessionId }, url, show);
   });
   // Its links too, as a remote session's own: ⌘, Shift, Alt, a middle click or the browser off go to the system
-  // browser. Any other link opens as a link does.
+  // browser. Any other link is the thread's to open (`ThreadPane`).
   const browserOn = usePreferences((s) => s.prefs.browserEnabled);
+  // They open beside the chat this thread is in, not in the job's own browser, which isn't on screen.
+  const { chat } = useDetailed();
   const openLink = (event: ReactMouseEvent<HTMLElement>) => {
     const target = linkTarget(event, modKey(event), browserOn);
     const href = target && (event.target as HTMLElement).closest('a[href]')?.getAttribute('href');
-    if (href && openThere(href, (here) => (target === 'outside' ? void window.open(here, '_blank') : openWebLink(here, null)))) event.preventDefault();
+    if (href && openThere(href, (here) => (target === 'outside' ? void window.open(here, '_blank') : openWebLink(here, chat)))) event.preventDefault();
   };
   const visualHost = useMemo<VisualHost>(
     () => ({
@@ -120,14 +123,14 @@ export function JobSessionThread({ job, status, relays, onReply, onPrompt, watch
       load: (toolUseId) => (client && remoteRef ? callComputer(client, remoteRef.computerId, 'session.visual', { sessionId: remoteRef.sessionId, toolUseId }) : Promise.reject(new Error('It is not connected'))),
       prompt,
       link: (url) => {
-        if (!openThere(url, (here) => openWebLink(here, null))) openWebLink(url, remoteName === null ? job : null);
+        if (!openThere(url, (here) => openWebLink(here, chat))) openWebLink(url, chat);
       },
       resized: () => {
         const el = scrollRef.current;
         if (el && following.current) el.scrollTop = el.scrollHeight;
       },
     }),
-    [client, remoteRef, remoteName, job, prompt, openThere],
+    [client, remoteRef, remoteName, chat, prompt, openThere],
   );
 
   // Reading it in the thread counts as reading the session, through the session view's own rule (Settings › Projects and sessions):

@@ -1,5 +1,5 @@
-import { createContext, useContext, type ReactNode } from 'react';
-import type { CatchUp, ChatNews, CompanionSuggestion, HandledQuestion, QuestionAction, QuestionReply, ThreadJob, WaitingItem, WaitingList } from '@seshboard/protocol/client';
+import { createContext, useContext, type MouseEvent, type ReactNode } from 'react';
+import type { AskedHere, CatchUp, ChatNews, CompanionSuggestion, HandledQuestion, QuestionAction, QuestionReply, ThreadJob, WaitingItem, WaitingList } from '@seshboard/protocol/client';
 import type { FollowUpAction } from '../../state/jobReview.ts';
 import type { AvatarCompanion } from '../companions/CompanionAvatarView.tsx';
 import type { ChatJob } from '../companions/companionReplyState.ts';
@@ -17,14 +17,24 @@ export interface JobReviewActions {
 }
 
 /**
+ * What a click and a right-click on a link do in the conversation, for a view beside it: the thread, Waiting on you and
+ * Overview are outside the scroll area that has these handlers, so each puts them on its own root.
+ */
+export interface LinkHandlers {
+  onClick(event: MouseEvent<HTMLElement>): void;
+  onContextMenu(event: MouseEvent<HTMLElement>): void;
+}
+
+/**
  * A companion's chat in Detailed (boards 22 to 24), as its messages, its threads, Waiting on you and Overview need it.
  * One value for a chat here (`TranscriptView`) and one on a paired computer (`RemoteSessionView`): only what the
  * actions do differs.
  */
 export interface DetailedChatValue {
-  /** The chat's row id: what the stores keep its thread, its tab and its drafts by. */
+  /** The chat's row id: what the stores keep its thread, its tab, its drafts and its browser by. */
   chat: string;
   companion: DetailedCompanion;
+  links: LinkHandlers;
   model: DetailedModel;
   /** The sessions it started, by id. */
   jobs: ReadonlyMap<string, ChatJob>;
@@ -68,6 +78,14 @@ export interface DetailedChatValue {
   summaryOf(job: string): readonly string[] | null;
   review: JobReviewActions;
   waiting: WaitingList;
+  /** The requests of its own chat that belong to a thread, by their id: the thread's root, and what each asks in a line. */
+  ownPlaces: ReadonlyMap<string, { root: string; title: string }>;
+  /** Its questions that wait in a thread. `key`: the row they were asked on. */
+  threadQuestions: ReadonlyArray<{ asked: AskedHere; root: string; key: string }>;
+  /** The threads where the companion itself waits for your answer. */
+  asking: ReadonlySet<string>;
+  /** The card of one of `ownPlaces`, for its thread. */
+  threadCard(id: string): ReactNode;
   handled: readonly HandledQuestion[];
   suggestions: readonly Pick<CompanionSuggestion, 'id' | 'text'>[];
   question(id: string, action: QuestionAction, reply?: QuestionReply): Promise<void>;

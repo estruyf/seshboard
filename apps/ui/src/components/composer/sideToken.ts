@@ -1,3 +1,6 @@
+import type { ContextItem } from '@seshboard/protocol/client';
+import { typedText } from './contextItems.ts';
+
 /*
  * The `/btw` token at the start of the message box: while it is there, the box asks about the session instead of
  * sending a message. Pure helpers, so the rules can be tested without React.
@@ -50,9 +53,10 @@ export function sideKey(
 
 /**
  * What the Ask button (and Enter with the token) does with the message box: with a question in it, ask that (and
- * empty the box); with nothing to ask, open the panel. The token without a question opens it too, and goes.
+ * empty the box); with nothing to ask, open the panel. The token without a question opens it too, and goes. A pasted
+ * text goes along in the place of its tag.
  */
-export function askFromBox(text: string): { kind: 'ask'; question: string } | { kind: 'open' } {
-  const question = text.trim();
+export function askFromBox(text: string, chips: readonly ContextItem[]): { kind: 'ask'; question: string } | { kind: 'open' } {
+  const question = typedText(text, chips);
   return question ? { kind: 'ask', question } : { kind: 'open' };
 }
