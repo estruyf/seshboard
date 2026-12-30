@@ -1,4 +1,4 @@
-import { createContext, useContext, type ReactNode } from 'react';
+import { createContext, useContext, type MouseEvent, type ReactNode } from 'react';
 import type { AskedHere, CatchUp, ChatNews, CompanionSuggestion, HandledQuestion, QuestionAction, QuestionReply, ThreadJob, WaitingItem, WaitingList } from '@seshboard/protocol/client';
 import type { FollowUpAction } from '../../state/jobReview.ts';
 import type { AvatarCompanion } from '../companions/CompanionAvatarView.tsx';
@@ -17,14 +17,24 @@ export interface JobReviewActions {
 }
 
 /**
+ * What a click and a right-click on a link do in the conversation, for a view beside it: the thread, Waiting on you and
+ * Overview are outside the scroll area that has these handlers, so each puts them on its own root.
+ */
+export interface LinkHandlers {
+  onClick(event: MouseEvent<HTMLElement>): void;
+  onContextMenu(event: MouseEvent<HTMLElement>): void;
+}
+
+/**
  * A companion's chat in Detailed (boards 22 to 24), as its messages, its threads, Waiting on you and Overview need it.
  * One value for a chat here (`TranscriptView`) and one on a paired computer (`RemoteSessionView`): only what the
  * actions do differs.
  */
 export interface DetailedChatValue {
-  /** The chat's row id: what the stores keep its thread, its tab and its drafts by. */
+  /** The chat's row id: what the stores keep its thread, its tab, its drafts and its browser by. */
   chat: string;
   companion: DetailedCompanion;
+  links: LinkHandlers;
   model: DetailedModel;
   /** The sessions it started, by id. */
   jobs: ReadonlyMap<string, ChatJob>;

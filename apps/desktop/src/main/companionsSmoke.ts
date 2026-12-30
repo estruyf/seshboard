@@ -44,6 +44,10 @@ export interface CompanionsSmoke {
   note?(text: string): void;
   /** Opens a `seshboard://` link as macOS hands one over (main's `openDeepLink`). */
   openLink(url: string): void;
+  /** Turns Settings › General › Enable browser on or off. */
+  setBrowser(on: boolean): void;
+  /** Links that went to the system's browser (nothing really opens in a scripted run). */
+  outside: string[];
   /**
    * Opens Quick start, checks that `name` is under Companions (after Actions), picks it as the token and goes back with
    * ⌫, then picks it again and opens it with ⌘↩ (nothing typed), or with `send` sends that text with ↩: 'ok: …' once it

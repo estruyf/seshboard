@@ -1,5 +1,6 @@
 import type { BrowserWindow } from 'electron';
 import { checkCompactedLine, SUMMARY } from './compactedSmoke.ts';
+import { MOD_KEY_PROPERTY } from './smokeKeys.ts';
 import { companionRow, hoverStaysClear, js, lines, makePersonal, removeCompanion, scrollExpr, setChatStyle, transcriptWriter, type Answered, type MadeCompanion, type Started } from './companionSmokeParts.ts';
 import type { CompanionsSmoke } from './companionsSmoke.ts';
 import { setFieldValue, settle, until, waitInPage } from './pageDriver.ts';
@@ -225,6 +226,14 @@ export async function runThreadsStep(win: BrowserWindow, deps: CompanionsSmoke):
     if (!(await waitInPage(win, `${card}?.dataset.canvasChangeState === 'undone'`, 8_000))) return 'Undo in the thread did not mark the card';
     if (((await canvasCall('list'))?.text ?? '').includes(add.title)) return 'after Undo in the thread, the book is still on the list';
 
+    // A link in the thread opens as one in Messages does: in the chat's own browser, with the thread still open.
+    const linked = say('The library has it: [its page](https://example.com/thread-book).');
+    deps.live(ownId, [linked]);
+    const threadLink = `${frame(linked.uuid, 'thread')}?.querySelector('a[href="https://example.com/thread-book"]')`;
+    const threadLinks = await checkLinks(win, deps, chat, threadLink, 'https://example.com/thread-book', () => deps.shotBoth('detailed-thread-link'));
+    if (threadLinks) return `in the thread, ${threadLinks}`;
+    if (!(await waitInPage(win, `!!${pane}`, 3_000))) return 'the thread was gone once the browser beside it closed';
+
     // A session of the thread is done: its next step sits on the message about it. Its own conversation is behind its row.
     deps.host(invitation, root, 'idle');
     await deps.endTurn(invitation, 'The invitation is written.');
@@ -239,6 +248,10 @@ export async function runThreadsStep(win: BrowserWindow, deps: CompanionsSmoke):
     await js(win, `${pane}.querySelector('[data-started-list] [data-session-open="${plan}"]').click()`);
     if (!(await waitInPage(win, `${pane}?.querySelector('[data-thread-session]')?.dataset.threadSession === '${plan}'`, 3_000))) return 'a session in the Started list did not open its conversation in the thread';
     await deps.shot('detailed-thread-session.png');
+    // Its links open beside this chat too, not in the browser of the session, which isn't on screen.
+    deps.live(plan, [say('Dates: [the calendar](https://example.com/session-dates).')]);
+    const sessionLinks = await checkLinks(win, deps, chat, `${pane}?.querySelector('[data-job-thread-session] a[href="https://example.com/session-dates"]')`, 'https://example.com/session-dates');
+    if (sessionLinks) return `in a session shown in the thread, ${sessionLinks}`;
     await js(win, `${pane}.querySelector('[data-thread-session-back]').click()`);
     if (!(await waitInPage(win, `!${pane}?.querySelector('[data-thread-session]') && !!${pane}.querySelector('[data-thread-root]')`, 3_000))) return '← did not go back to the thread';
     // Side, Half and Full, as the other panels have them. Half is as wide as Messages, with its canvas beside it too.
@@ -257,6 +270,29 @@ export async function runThreadsStep(win: BrowserWindow, deps: CompanionsSmoke):
     if (!(await waitInPage(win, `${isHalf} && ${widths}.canvas > 0`, 10_000))) return `at Half beside its canvas, the thread is not as wide as Messages: ${await read()}`;
     await deps.shotBoth('detailed-thread-half-canvas');
     await js(win, `${panel}.querySelector('[data-canvas-close]').click()`);
+    // The same three with the browser beside it, opened from a link in the thread.
+    const web = `${chat}?.querySelector('[data-web-preview]')`;
+    const besideWeb = (state: string) => waitInPage(win, `(${web}?.getBoundingClientRect().width ?? 0) > 200 && ${web}.getBoundingClientRect().left >= ${pane}.getBoundingClientRect().right - 1 && ${state}`, 5_000);
+    deps.setBrowser(true);
+    try {
+      await waitInPage(win, `!!document.querySelector('[data-nav="browser"]')`, 3_000);
+      await js(win, `${threadLink}.click()`);
+      if (!(await besideWeb(isHalf))) return `at Half beside the browser, the thread is not as wide as Messages: ${await read()}`;
+      await deps.shotBoth('detailed-thread-half-browser');
+      await js(win, `${size('full')}.click()`);
+      if (!(await besideWeb(`(({ chat, mode }) => mode === 'full' && chat === 0)(${widths})`))) return `Full beside the browser reads ${await read()}`;
+      await js(win, `${size('side')}.click()`);
+      if (!(await besideWeb(`(({ chat, thread, mode, picked }) => mode === 'beside' && picked === 'side' && chat >= 479 && thread > 0)(${widths})`))) return `Side beside the browser reads ${await read()}`;
+      await js(win, `${size('half')}.click()`);
+      if (!(await besideWeb(isHalf))) return `back at Half beside the browser: ${await read()}`;
+      // Too narrow for all three: the thread takes the place of Messages, and gets its size back with the room.
+      win.setContentSize(halfWide, halfHigh);
+      if (!(await besideWeb(`${widths}.mode === 'replace'`))) return `without room for Messages, the thread and the browser: ${await read()}`;
+      await js(win, `${web}.querySelector('[data-web-preview-close]').click()`);
+      if (!(await waitInPage(win, `!${web} && ${isHalf}`, 5_000))) return `once the browser closed, the thread is not at Half: ${await read()}`;
+    } finally {
+      deps.setBrowser(false);
+    }
     win.setContentSize(halfWide, halfHigh);
     // The next thread opens at the size you left this one at.
     await js(win, `${pane}.querySelector('[data-companion-thread-close]').click()`);
@@ -291,7 +327,7 @@ export async function runThreadsStep(win: BrowserWindow, deps: CompanionsSmoke):
       deps.live(ownId, [mine, words, ...call('mcp__seshboard__ask_user', question, tools('ask_user').at(-1)!.result.text)]);
       return words;
     };
-    const first = await ask({ you: 'Do you need anything from me?', lead: 'One thing before I invite people.', question: 'Which evening suits you?', context: 'Most of them are free on both.', choices: ['Tuesday', 'Thursday'], details: ['The library is open late', 'Two of them can stay longer'], recommended: 1 });
+    const first = await ask({ you: 'Do you need anything from me?', lead: 'One thing before I invite people: [the room](https://example.com/waiting-room).', question: 'Which evening suits you?', context: 'Most of them are free on both.', choices: ['Tuesday', 'Thursday'], details: ['The library is open late', 'Two of them can stay longer'], recommended: 1 });
     if (!first) return 'ask_user did not answer';
     const asked = `${chat}?.querySelector('[data-message-frame="chat"] [data-question-ask]')`;
     if (!(await waitInPage(win, `[...(${asked}?.querySelectorAll('[data-question-choice]') ?? [])].map((c) => c.dataset.questionChoice).join() === 'Tuesday,Thursday' && ${asked}.innerText.includes('Recommended') && ${asked}.innerText.includes('The library is open late')`, 8_000))) return `its question shows no card in Messages (${await text(asked)})`;
@@ -303,6 +339,8 @@ export async function runThreadsStep(win: BrowserWindow, deps: CompanionsSmoke):
     const open = `${waiting}?.querySelector('[data-waiting-section="call"] [data-waiting-open]')`;
     if (!(await waitInPage(win, `!!${open}?.querySelector('[data-question-ask]') && !!${waiting}.querySelector('[data-waiting-section="look"] [data-waiting-item]')`, 5_000))) return `Waiting on you does not open its question and list the session to look at (${await text(waiting)})`;
     await deps.shotBoth('detailed-waiting');
+    const waitingLinks = await checkLinks(win, deps, chat, `${open}?.querySelector('[data-waiting-message] a[href="https://example.com/waiting-room"]')`, 'https://example.com/waiting-room');
+    if (waitingLinks) return `under Waiting on you, ${waitingLinks}`;
     const waitingRow = `${open}.querySelector('[data-waiting-row]')`;
     await js(win, `${waitingRow}.focus()`);
     await press(waitingRow, '2');
@@ -371,5 +409,43 @@ export async function runThreadsStep(win: BrowserWindow, deps: CompanionsSmoke):
     for (const id of jobs) deps.host(id, made.root, 'closed');
     await removeCompanion(win, deps, made);
     await deps.home();
+  }
+}
+
+/**
+ * A link outside the message list follows the browser setting, as one in it does. On: a click opens it in the chat's
+ * Browser panel, ⌘-click leaves it to the system browser, and a right-click offers both. Off: a click leaves it to the
+ * system browser and no panel opens. Leaves the browser off, as a scripted run starts. Null, or what went wrong.
+ */
+async function checkLinks(win: BrowserWindow, deps: CompanionsSmoke, chat: string, link: string, url: string, shot?: () => Promise<void>): Promise<string | null> {
+  const web = `${chat}?.querySelector('[data-web-preview]')`;
+  const click = (type: string, init = '') => js(win, `${link}.dispatchEvent(new MouseEvent('${type}', { bubbles: true, cancelable: true, view: window, clientX: 200, clientY: 200${init} }))`);
+  const wentOut = async (from: number) => (await until(() => deps.outside.length > from, 3_000)) && deps.outside.at(-1) === url;
+  if (!(await waitInPage(win, `!!${link}`, 5_000))) return `there is no link to ${url}`;
+  try {
+    deps.setBrowser(true);
+    await waitInPage(win, `!!document.querySelector('[data-nav="browser"]')`, 3_000);
+    let before = deps.outside.length;
+    await click('click');
+    if (!(await waitInPage(win, `${web}?.querySelector('[data-browser-address]')?.value.includes(${JSON.stringify(url.replace('https://', ''))})`, 5_000))) return `with the browser on, a link did not open in the chat's browser (sent out: ${JSON.stringify(deps.outside.slice(before))})`;
+    if (deps.outside.length > before) return 'with the browser on, a link also went to the system browser';
+    await shot?.();
+    await js(win, `${web}.querySelector('[data-web-preview-close]').click()`);
+    if (!(await waitInPage(win, `!${web} && !!${link}`, 3_000))) return 'the browser beside the chat did not close, or the link was gone after it';
+    await click('contextmenu');
+    if (!(await waitInPage(win, `['[data-open-link-browser-menu]', '[data-open-link-external-menu]', '[data-copy-link-menu]'].every((one) => !!document.querySelector('[role=menu] ' + one))`, 3_000))) return 'a right-click on a link does not offer both browsers and Copy link';
+    await js(win, `document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+    if (!(await waitInPage(win, `!document.querySelector('[role=menu]')`, 3_000))) return 'Esc did not close the menu of a link';
+    await click('click', `, ${MOD_KEY_PROPERTY}: true`);
+    if (!(await wentOut(before))) return 'with the browser on, ⌘-click did not go to the system browser';
+    deps.setBrowser(false);
+    if (!(await waitInPage(win, `!document.querySelector('[data-nav="browser"]')`, 3_000))) return 'the browser did not turn off';
+    before = deps.outside.length;
+    await click('click');
+    if (!(await wentOut(before))) return 'with the browser off, a link did not go to the system browser';
+    if (await js(win, `!!${web}`)) return 'with the browser off, a link opened a panel';
+    return null;
+  } finally {
+    deps.setBrowser(false);
   }
 }

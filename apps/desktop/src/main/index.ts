@@ -1964,7 +1964,8 @@ function loadRenderer(win: BrowserWindow, popout?: string, panelPage: 'menubar' 
 
   // The renderer is a local app: links open in the browser, never inside the window.
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//.test(url)) void shell.openExternal(url);
+    // A scripted run never opens your browser: its steps read what would have gone there.
+    if (/^https?:\/\//.test(url)) scripted ? webPreviewOutside.push(url) : void shell.openExternal(url);
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', (event, url) => {
@@ -23161,6 +23162,8 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
     fireEvent: (companionId, event) => engine.send({ type: 'smokeCompanionEvent', companionId, event }),
     logs: { starts: join(app.getPath('userData'), 'smoke-orchestrator.jsonl'), tools: join(app.getPath('userData'), 'smoke-session-tools.jsonl') },
     openLink: (url) => openDeepLink(url),
+    setBrowser: (on) => updatePreferences({ browserEnabled: on }),
+    outside: webPreviewOutside,
     quickStartCompanion: (name, options) => runQuickStartCompanionCheck(name, options),
     project: () => {
       const path = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-companion-')));

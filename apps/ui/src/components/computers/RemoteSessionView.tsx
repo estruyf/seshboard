@@ -159,6 +159,7 @@ import { RelayRow, ReplyQuote, ReplyStrip } from '../companions/CompanionReplyPa
 import { useCompanionReplies } from '../../state/companionReplyStore.ts';
 import { tabPanelId } from '../detailed/CompanionTabs.tsx';
 import { DetailedChatContext } from '../detailed/DetailedChatContext.ts';
+import { threadDraftKey } from '../detailed/useDetailedChat.ts';
 import { saidOf } from '../detailed/detailedModel.ts';
 import { AskInChat, ChatAsks } from '../detailed/asks.tsx';
 import { MessageFrame } from '../detailed/MessageFrame.tsx';
@@ -798,7 +799,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
       />
     </Suspense>
   );
-  // Anywhere else in the view (reading mode, a companion's thread, the Ask panel, a plan's card) links go to the system
+  // Anywhere else in the view (reading mode, the Ask panel, a plan's card) links go to the system
   // browser; a localhost one is still on that computer. It sits on the view's root, so a new panel can't miss it.
   const openLinkOutside = (event: ReactMouseEvent<HTMLElement>) => {
     if (!linkTarget(event, false, false)) return;
@@ -871,7 +872,9 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
       const item = items.find((i) => i.key === key);
       return item && (item.kind === 'user' || item.kind === 'text') ? (item.kind === 'user' ? replyWords(item.text) : item.text) : null;
     },
-    onQuote: (text, part) => {
+    onQuote: (text, part, from) => {
+      if (detailed?.root != null && from.closest('[data-companion-thread]')) return useDrafts.getState().requestQuote(threadDraftKey(rowId, detailed.root), text);
+      if (from.closest('[data-companion-view]')) detailed?.showMessages();
       const to = session.readOnly ? null : bubblePart(part, text);
       if (!to) return useDrafts.getState().requestQuote(draftKey, text);
       useCompanionReplies.getState().setReplyTo(rowId, to);
@@ -1025,6 +1028,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     active: pane.active && !conversationHidden,
     room: threadRoomOf(bodyWidth, right.tab || showLauncher ? panelWidth : 0),
     scroller,
+    links: { onClick: openLink, onContextMenu: remember.handlers.onContextMenu },
     simple,
     streaming: written && <div className="pt-3">{written}</div>,
     composer: (sent, thread, destination, hint) =>
