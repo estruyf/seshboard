@@ -4798,30 +4798,30 @@ export function createEngine(options: EngineOptions): Engine {
   };
   /** Starts a new session: New session's `session.create`, and a queued item starting (`later.start`). */
   type CreateSessionParams = Parameters<Handlers<Contract>['session.create']>[0];
-  /** The worktrees made here, by what was asked for: `made` is git's work, `sessionId` the session it is for. */
-  const worktreesMade = new Map<string, { name: string; made: Promise<{ path: string; branch: string }>; settled: boolean; sessionId: string | null }>();
+  /** The worktrees made here, by the session each is for: `made` is git's work, `again` whether a message sent again has it. */
+  const worktreesMade = new Map<string, MadeWorktree>();
+  type MadeWorktree = { name: string; made: Promise<{ path: string; branch: string }>; settled: boolean; again: boolean };
   /**
-   * The worktree a start gets. One whose session ended before it got in it (stopped while git made it, or a
-   * post-checkout hook failed) is asked for again with the same name when you send again (`restartAsNew`): `left` is that
-   * worktree, to use as it is, or still being made. When it misses files, or another session is in it, it stays as it is
-   * and the new one gets another name.
+   * The worktree for a message sent again after its session ended before it got in its own (stopped while git made it, or
+   * a post-checkout hook failed). `left` is that worktree, to use as it is, or still being made. When another start has
+   * it (`first` is false), it misses files or a session is in it, it stays as it is and this one gets another name: the
+   * message box can't pick one.
    */
-  const worktreeAskedFor = async (root: string, requested: WorktreeRequest) => {
-    const key = JSON.stringify([root, requested]);
-    const before = worktreesMade.get(key);
-    const host = before?.sessionId ? hosts.list().hosts.find((h) => h.sessionId === before.sessionId) : undefined;
-    const path = before && worktreePath(root, before.name);
-    if (!before || !path || !host || (host.state !== 'closed' && host.state !== 'error') || isSameOrInside(host.cwd, path)) return { key, asked: requested, left: null };
-    const used = sessionPlaces().some((p) => p.cwd !== null && isSameOrInside(p.cwd, path));
-    if (!used && (!before.settled || (await isWholeWorktree(path)))) return { key, asked: { ...requested, name: before.name }, left: before };
+  const worktreeSentAgain = async (root: string, requested: WorktreeRequest, { id, before, first }: { id: string; before: MadeWorktree; first: boolean }) => {
+    const path = worktreePath(root, before.name);
+    const host = hosts.list().hosts.find((h) => h.sessionId === id);
+    const ended = host?.state === 'closed' || host?.state === 'error';
+    // Its own session counts too: one that got in it has used it.
+    const used = () => sessionPlaces().some((p) => p.cwd !== null && isSameOrInside(p.cwd, path));
+    if (first && ended && (!before.settled || (await isWholeWorktree(path))) && !used()) return { asked: { ...requested, name: before.name }, left: before };
     // Git may have made its branch only.
     const branch = await git(root, ['rev-parse', '--verify', '--quiet', `refs/heads/worktree-${requested.name}`], { allowExitCodes: [1] }).catch(() => '');
-    const taken = branch.trim() !== '' || existsSync(worktreePath(root, requested.name));
-    return { key, asked: taken ? { ...requested, name: randomWorktreeName() } : requested, left: null };
+    const taken = !first || !ended || branch.trim() !== '' || existsSync(worktreePath(root, requested.name));
+    return { asked: taken ? { ...requested, name: randomWorktreeName() } : requested, left: null };
   };
   /** `smokeStubCreate`: the starts the smoke test asked for, while it is on. */
   let stubCreate = false;
-  const createSession = async (params: CreateSessionParams, extra: { appendSystem?: string | null; title?: string | null; unattended?: boolean; linkTab?: (sessionId: string) => void } = {}) => {
+  const createSession = async (params: CreateSessionParams, extra: { appendSystem?: string | null; title?: string | null; unattended?: boolean; linkTab?: (sessionId: string) => void; again?: Parameters<typeof worktreeSentAgain>[2] } = {}) => {
     // Another device's new settings, skills and memory: pulled in the background, never waited for (New session pulled already).
     sync.service.pullSoon();
     // An orchestrator belongs to a project: the folder's repository, or the folder itself outside git.
@@ -4862,7 +4862,7 @@ export function createEngine(options: EngineOptions): Engine {
     }
     // Before a branch is switched or a worktree made, so starting again after the question doesn't do it twice.
     assertTrusted(params.cwd);
-    const { checkoutBranch, checkoutPullRequest, github: origin, profileId: chosenProfile, worktree: requested, orchestrator: _orchestrator, parentSessionId: _parent, ...create } = params;
+    const { checkoutBranch, checkoutPullRequest, github: origin, profileId: chosenProfile, worktree: requested, orchestrator: _orchestrator, parentSessionId: _parent, restartOf: _restartOf, ...create } = params;
     // Claude Code's profile, checked before any git step, so a missing one never leaves a branch switched.
     const profileId = provider === 'claude' ? requireProfile(chosenProfile ?? folderProfile(params.cwd)) : chosen!;
     if (checkoutBranch) {
@@ -4889,7 +4889,8 @@ export function createEngine(options: EngineOptions): Engine {
     // A worktree from a branch (a pull request's) is made here; Claude Code makes the others itself (`--worktree`), and
     // for another provider Seshboard makes those too.
     let cwd = params.cwd;
-    const { key: askedKey, asked, left } = requested ? await worktreeAskedFor(resolver.resolve(params.cwd).root, requested) : { key: '', asked: null, left: null };
+    const { asked, left } = requested && extra.again ? await worktreeSentAgain(resolver.resolve(params.cwd).root, requested, extra.again) : { asked: requested, left: null };
+    let madeHere: MadeWorktree | null = null;
     let worktree: ClaudeWorktreeRequest | null = null;
     let setupBranch: string | undefined;
     /** Where the worktree made here goes, and its branch: known before git runs, so the session can open first. */
@@ -4908,14 +4909,15 @@ export function createEngine(options: EngineOptions): Engine {
         const fresh = () => make(root, { env, fetchBranch: (remote, branch) => baseFetches.ensure(root, remote, branch, env) });
         const result = await (left?.made.catch(async (error: unknown) => {
           if (!(await isWholeWorktree(path))) throw error;
+          log('info', `Using the worktree ${path} again, though git said: ${(error as Error).message}`);
           await finishWorktree(root, path, base, { env });
           return plan;
         }) ?? fresh());
         setupBranch = result.branch;
         return result;
       })();
-      const entry = { name: asked!.name, made: done, settled: false, sessionId: left?.sessionId ?? null };
-      worktreesMade.set(askedKey, entry);
+      const entry = { name: asked!.name, made: done, settled: false, again: false };
+      madeHere = entry;
       // Whoever waits for it says what went wrong.
       done.catch(() => {}).finally(() => (entry.settled = true));
       return done;
@@ -4985,8 +4987,7 @@ export function createEngine(options: EngineOptions): Engine {
       const prepare = prepared ? prepared.then((done) => ({ cwd: done.path })) : undefined;
       sessionId = await hosts.create({ ...create, ...own, ...(extra.title ? { title: extra.title } : {}), cwd, worktree, profileId, ...(prepare ? { prepare } : {}), ...(routes ? { pickModel } : {}), ...(setup ? { beforeFirstMessage: setup } : {}) });
     }
-    const entry = worktreesMade.get(askedKey);
-    if (entry) entry.sessionId = sessionId;
+    if (madeHere) worktreesMade.set(sessionId, madeHere);
     if (origin) {
       // Where it works on the pull request (the checkout's top folder, as git status reports it), and on which branch.
       // A worktree made here is its own top folder, on the branch it was planned with, so that needs no wait for git.
@@ -5001,6 +5002,21 @@ export function createEngine(options: EngineOptions): Engine {
     // don't wait leave nothing unhandled). The session opens before it, so New session doesn't wait for git.
     const ready: Promise<string | null> = prepared ? prepared.then(() => null, (error: Error) => `Could not make the worktree: ${error.message}`) : Promise.resolve(null);
     return { sessionId, ready };
+  };
+  /** Starts a session for a message sent again to one that ended before it wrote a transcript (`restartOf`). */
+  const createAgain: typeof createSession = async (params, extra = {}) => {
+    const id = params.restartOf;
+    const before = id ? worktreesMade.get(id) : undefined;
+    if (!id || !before) return createSession(params, extra);
+    // Taken before anything waits: a second window can send again at the same moment.
+    const first = !before.again;
+    before.again = true;
+    try {
+      return await createSession(params, { ...extra, again: { id, before, first } });
+    } catch (error) {
+      if (first) before.again = false;
+      throw error;
+    }
   };
 
   /** Sessions with an unsent message or a queued prompt (Up next too): the sidebar's lists keep them whatever their age. */
@@ -6346,7 +6362,7 @@ export function createEngine(options: EngineOptions): Engine {
     'session.create': async ({ sharedTabDraft, ...params }, context) => {
       if (sharedTabDraft && !companion) throw new RpcError('NOT_FOUND', 'Browser sharing is unavailable.');
       const linkTab = sharedTabDraft ? companion?.tabs.bindDraft(context, sharedTabDraft, params.cwd) : undefined;
-      const { sessionId } = await createSession(params, { linkTab });
+      const { sessionId } = await createAgain(params, { linkTab });
       return { sessionId };
     },
     'session.send': (params) => sendAsYou(params),

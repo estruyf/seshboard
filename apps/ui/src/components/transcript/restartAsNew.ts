@@ -31,6 +31,7 @@ export function restartAsNew(
     choices: { ...first.choices, ...settings, ...(made ? { workspace: 'current' as const, branch: '' } : {}) },
     worktree: first.worktree && !made,
     profileId: host.profileId,
+    restartOf: host.sessionId,
     ...(github ? { github: made ? { origin: github.origin } : github } : {}),
   };
 }

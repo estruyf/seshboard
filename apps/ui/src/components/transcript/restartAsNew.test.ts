@@ -68,6 +68,15 @@ describe('a start in a new worktree that failed', () => {
     expect(restartAsNew(host(), fresh)).toMatchObject({ cwd: '/work/acme-store', worktree: true, worktreeName: name, choices: { workspace: 'worktree', baseRef: 'refs/heads/dev' } });
   });
 
+  it('says which session it replaces, so the engine gives it the worktree that one left', async () => {
+    const sent: unknown[] = [];
+    const keep: StartDeps = { ...deps, createSession: async (params) => (sent.push(params), { sessionId: 's1' }) };
+    await startNewSession(asked, keep);
+    await startNewSession({ ...restartAsNew(host(), fresh)!, prompt: 'Again' }, keep);
+    expect(sent[0]).not.toHaveProperty('restartOf');
+    expect(sent[1]).toMatchObject({ restartOf: 's1' });
+  });
+
   it('uses the worktree that was made before it failed', async () => {
     await startNewSession({ ...asked, worktreeName: 'calm-blue-fox' }, deps);
     // The last one is where a WorktreeCreate hook may put it.

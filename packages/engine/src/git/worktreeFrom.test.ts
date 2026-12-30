@@ -7,7 +7,7 @@ import { git, listRemoteBranches } from './gitChanges.ts';
 import { GithubOriginStore } from './githubOrigins.ts';
 import { checkoutPullRequest, PrCheckoutError } from './prCheckout.ts';
 import type { GhCommand } from './pullRequest.ts';
-import { makeWorktree, makeWorktreeFrom, worktreePath, WorktreeFromError } from './worktreeFrom.ts';
+import { isWholeWorktree, makeWorktree, makeWorktreeFrom, worktreePath, WorktreeFromError } from './worktreeFrom.ts';
 
 /** Commits as a fixed author, so the tests don't depend on the machine's git identity. */
 const commit = (cwd: string, message: string) => git(cwd, ['-c', 'user.name=T', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-q', '--allow-empty', '-m', message]);
@@ -47,6 +47,21 @@ describe('worktrees from a branch and from a pull request', () => {
     expect((await git(made.path, ['rev-parse', 'HEAD'])).trim()).toBe(prHead);
     expect((await git(made.path, ['branch', '--show-current'])).trim()).toBe('feat/issue-start');
     expect((await git(made.path, ['rev-parse', '--abbrev-ref', '@{upstream}'])).trim()).toBe('origin/feat/issue-start');
+  });
+
+  it('calls a worktree whole with all its files, not a folder git never finished or one that misses some', async () => {
+    writeFileSync(join(repo, 'a.txt'), 'one\n');
+    await git(repo, ['add', 'a.txt']);
+    await commit(repo, 'a file');
+    const { path } = await makeWorktreeFrom(repo, 'fox', { branch: 'main' });
+    writeFileSync(join(path, 'a.txt'), 'edited\n');
+    expect(await isWholeWorktree(path)).toBe(true);
+    rmSync(join(path, 'a.txt'));
+    expect(await isWholeWorktree(path)).toBe(false);
+    // Git asked in here answers for the repository around it, which misses nothing.
+    const bare = worktreePath(repo, 'bare');
+    mkdirSync(bare);
+    expect(await isWholeWorktree(bare)).toBe(false);
   });
 
   it('takes a fork’s pull request into a branch of its own, tracking nothing', async () => {

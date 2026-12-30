@@ -819,6 +819,11 @@ export const contract = {
          * Left out when that session no longer exists.
          */
         parentSessionId: SessionId.optional(),
+        /**
+         * The session this one replaces: it ended before it wrote a transcript, and its message is sent again. It gets the
+         * worktree that one left, or one with another name when that one is in use.
+         */
+        restartOf: SessionId.optional(),
       }),
       result: z.object({ sessionId: z.string() }),
     },

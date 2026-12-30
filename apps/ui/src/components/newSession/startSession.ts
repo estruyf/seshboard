@@ -47,6 +47,8 @@ export interface NewSessionStart {
   orchestrator?: boolean;
   /** Start session from a selection: the session it goes under in the sidebar. */
   parentSessionId?: string;
+  /** Sending again to a session that failed to start: that session, whose worktree this one gets (`restartAsNew`). */
+  restartOf?: string;
 }
 
 /** What starting needs from the app; the view and the palette pass the real ones, tests fake them. */
@@ -102,6 +104,7 @@ export interface ClaudeSessionCreateParams {
   profileId: string;
   orchestrator?: boolean;
   parentSessionId?: string;
+  restartOf?: string;
   checkoutPullRequest?: { number: number; repo: string };
   github?: GithubOrigin;
 }
@@ -154,6 +157,7 @@ export function sessionCreateParams(start: NewSessionStart): ClaudeSessionCreate
     profileId: start.profileId,
     ...(start.orchestrator ? { orchestrator: true } : {}),
     ...(start.parentSessionId ? { parentSessionId: start.parentSessionId } : {}),
+    ...(start.restartOf ? { restartOf: start.restartOf } : {}),
   };
 }
 
@@ -200,7 +204,7 @@ export async function startNewSession(asked: NewSessionStart, deps: StartDeps): 
   const { sessionId } = created;
   deps.keep(sessionId, firstPromptOf(start));
   // What belonged to this one start stays behind: the message, the lists as they were, what already happened.
-  const { prompt: _prompt, attachments: _attachments, saveForLater: _later, skipGate: _gate, addProject: _add, checkedOutElsewhere: _elsewhere, ...how } = start;
+  const { prompt: _prompt, attachments: _attachments, saveForLater: _later, skipGate: _gate, addProject: _add, checkedOutElsewhere: _elsewhere, restartOf: _restartOf, ...how } = start;
   startedWith.set(sessionId, how);
   if (start.addProject && !start.fromLink) await deps.addProject(start.cwd).catch(() => {});
   deps.sidePanel?.(sessionId);
