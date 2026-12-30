@@ -1,6 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AlertTriangle, MoreHorizontal, Pencil, Play, Plus, X } from 'lucide-react';
-import { briefDays, briefRule, DUTY_EVENTS, dutyTokensSince, isGithub, matchSources, needsAttention, OUTCOME_WORD, outcomeConflict, reposLine, sentenceRefs, sentenceRepos, tokenWords, whenLine, whenWords, type CompanionDuty, type DutyOutcome, type DutyProposal, type DutyRun, type DutyView, type DutyWhen, type NamedCompanion, type ProposalSource, type SourceOption, type SourceView } from '@seshboard/protocol/client';
+import { briefDays, briefRule, DUTY_EVENTS, dutyTokensSince, isGithub, matchSources, needsAttention, OUTCOME_WORD, outcomeConflict, reposLine, sentenceRefs, sentenceRepos, ownTime, tokenWords, waitsForBrief, whenLine, whenWords, type CompanionDuty, type DutyOutcome, type DutyProposal, type DutyRun, type DutyView, type DutyWhen, type NamedCompanion, type ProposalSource, type SourceOption, type SourceView } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { useProfiles } from '../../state/profilesStore.ts';
 import { toast } from '../../state/toastStore.ts';
@@ -45,8 +45,8 @@ const proposalSources = (sources: readonly SourceView[]): ProposalSource[] => so
 
 /**
  * Duties (#424, boards 11, 13, 14): standing orders in your own words, as collapsed cards (Edit, a click on the card or
- * on a chip opens the form at that field), + Add duty with its box and examples, and the empty state. Greyed out under
- * On demand by its section.
+ * on a chip opens the form at that field), + Add duty with its box and examples, and the empty state. The same
+ * in every mode: On demand, one in the brief says it waits and offers a time of its own.
  */
 export function DutiesSection({ companion }: { companion: NamedCompanion }) {
   const [adding, setAdding] = useState<string | null>(null);
@@ -56,7 +56,12 @@ export function DutiesSection({ companion }: { companion: NamedCompanion }) {
   const duties = companion.duties;
   return (
     <div className="flex flex-col gap-3" data-companion-duties={duties.length}>
-      <p className="text-meta text-muted">Standing orders in your own words. They run on top of the brief and events.</p>
+      <p className="text-meta text-muted">Standing orders in your own words. They run in every mode, while their switch is on.</p>
+      {!companion.lookAvailable && (
+        <p className="text-meta text-warn" data-companion-duties-unavailable>
+          {companion.agent} can’t run duties yet. You can write them now: they run once {companion.name} is on an agent that can.
+        </p>
+      )}
       {duties.length === 0 && adding === null && !proposal && <EmptyDuties companion={companion} onAdd={(sentence) => setAdding(sentence)} />}
       {duties.length > 0 && (
         <ul role="list" className="flex flex-col gap-2">
@@ -103,6 +108,9 @@ function EmptyDuties({ companion, onAdd }: { companion: NamedCompanion; onAdd(se
   );
 }
 
+/** "Weekdays at 08:30" inside a sentence. */
+const lowerFirst = (text: string) => text[0]!.toLowerCase() + text.slice(1);
+
 /** Whether a source is a skill that isn't installed where the companion runs: its fix is another skill. */
 const skillNotFound = (source: SourceView) => source.kind === 'skill' && source.status.state === 'failed' && source.status.word === 'Not found';
 
@@ -116,6 +124,19 @@ function DutyCard({ companion, duty, onOpen }: { companion: NamedCompanion; duty
   const menu = useMenu();
   const [running, setRunning] = useState(false);
   const [deleting, setDeleting] = useState(false);
+  const [timing, setTiming] = useState(false);
+  /** Takes it out of the brief, which On demand has none of, to the brief's time as its own. */
+  const giveTime = async () => {
+    if (!client || timing) return;
+    setTiming(true);
+    try {
+      await client.call('companions.saveDuty', { id: companion.id, duty: { ...draftToInput(dutyToDraft(duty)), when: ownTime(duty.when, companion.work.brief) } });
+    } catch (e) {
+      toast(`Could not change when it runs: ${(e as Error).message}`);
+    } finally {
+      setTiming(false);
+    }
+  };
   const sources = duty.sources.map((id) => companion.sources.find((s) => s.id === id)).filter((s): s is SourceView => !!s);
   const problem = sources.find((s) => needsAttention(s.status));
   const missing = problem && skillNotFound(problem) ? problem : null;
@@ -146,6 +167,11 @@ function DutyCard({ companion, duty, onOpen }: { companion: NamedCompanion; duty
       <p className="text-meta text-faint" data-companion-duty-status>
         {running ? 'Running…' : duty.status}
       </p>
+      {companion.lookAvailable && !duty.paused && waitsForBrief(duty, companion.work.mode) && (
+        <Button size="sm" disabled={!client || timing} aria-busy={timing || undefined} onClick={() => void giveTime()} className="self-start" data-companion-duty-own-time>
+          {timing ? 'Changing…' : `Run it ${lowerFirst(whenLine(ownTime(duty.when, companion.work.brief)))}`}
+        </Button>
+      )}
       {problem && (
         <div className="flex flex-col gap-0.5" data-companion-duty-problem={problem.ref}>
           <p className="flex flex-wrap items-center gap-x-1.5 text-meta text-warn">
@@ -670,7 +696,15 @@ function WhenField({ companion, value, onChange }: { companion: NamedCompanion; 
         </span>
       )}
       {value.kind === 'event' && <Select className={SELECT_FIELD} label="When" value={value.event} options={DUTY_EVENTS.map((e) => ({ value: e, label: EVENT_LABEL[e] }))} onChange={(event) => onChange({ kind: 'event', event: event as (typeof DUTY_EVENTS)[number] })} />}
-      {value.kind === 'brief' && <span className="text-meta text-muted">{whenLine(value, companion.work.brief)}</span>}
+      {value.kind === 'brief' && companion.work.mode !== 'on-demand' && <span className="text-meta text-muted">{whenLine(value, companion.work.brief)}</span>}
+      {value.kind === 'brief' && companion.work.mode === 'on-demand' && (
+        <span className="flex flex-wrap items-center gap-1.5 text-meta text-warn" data-companion-duty-waits-for-brief>
+          There is no brief On demand, so it waits.
+          <Button variant="quiet" size="sm" onClick={() => onChange(ownTime(value, companion.work.brief))} data-companion-duty-when-own-time>
+            Give it its own time
+          </Button>
+        </span>
+      )}
     </div>
   );
 }

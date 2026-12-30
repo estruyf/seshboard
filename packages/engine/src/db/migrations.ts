@@ -1805,7 +1805,13 @@ export const migrations: readonly string[] = [
   ALTER TABLE remote_devices ADD COLUMN app_companion TEXT;
   ALTER TABLE remote_devices ADD COLUMN app_name TEXT;
   `,
-  // v132: folders you added in the Access panel (`AddedFolders`), for one session (`owner` is its id) or for every session
+  // v132: duties run On demand too. A companion with a duty on is marked once, on the upgrade; the engine tells you on
+  // the ones that work On demand, whose duties never ran before, and clears it (`Companions.tellDutiesRun`).
+  `
+  ALTER TABLE companions ADD COLUMN duties_untold INTEGER NOT NULL DEFAULT 0;
+  UPDATE companions SET duties_untold = 1 WHERE id IN (SELECT companion_id FROM companion_duties WHERE on_ = 1);
+  `,
+  // v133: folders you added in the Access panel (`AddedFolders`), for one session (`owner` is its id) or for every session
   // of a project (its root). Your choice: keep it.
   `
   CREATE TABLE access_folders (
