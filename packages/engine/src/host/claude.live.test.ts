@@ -3,12 +3,13 @@
  * Opt-in: SESHBOARD_LIVE_CWD=/path/to/throwaway/git/repo npx vitest run claude.live
  */
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdtempSync, rmSync } from 'node:fs';
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { MessageChannel, type MessagePort } from 'node:worker_threads';
 import { afterAll, describe, expect, it } from 'vitest';
 import {
+  ANY_FOLDER,
   createRpcClient,
   messagePortTransport,
   type Contract,
@@ -60,6 +61,40 @@ describe.skipIf(!cwd)('live Claude Code session', () => {
     if (cwd) rmSync(join(cwd, 'live-e2e.txt'), { force: true });
     if (cwd) rmSync(join(cwd, 'rewind-e2e.txt'), { force: true });
   });
+
+  it('reads a folder added in the Access panel at once, and asks again once it is removed', async () => {
+    // Beside the sandbox. Skips the question part when your own settings let Claude read everywhere.
+    const extra = mkdtempSync(join(dirname(cwd!), 'live-access-'));
+    try {
+      writeFileSync(join(extra, 'one.txt'), 'PELICAN');
+      writeFileSync(join(extra, 'two.txt'), 'HERON');
+      const { sessionId } = await client.call('session.create', { cwd: cwd!, model: 'haiku', permissionMode: 'default', prompt: 'Reply with the word ok. Use no tools.' });
+      await until('the first turn ends', () => state(sessionId) === 'idle');
+      const access = () => client.call('session.access', { sessionId, cwd: cwd! });
+      // The rules are the running Claude Code's own list, which the SDK leaves out of its types.
+      expect((await access()).live).toBe(true);
+      const turn = async (file: string) => {
+        const ended = hosts.length;
+        await client.call('session.send', { sessionId, text: `Use the Read tool once on ${join(extra, file)} and reply with its text. If you can't, reply NO. Use no other tool.`, attachments: [], fork: false });
+        await until('the turn waits or ends', () => permissions.length > 0 || hosts.slice(ended).some((h) => h.sessionId === sessionId && h.state === 'idle'));
+      };
+      await client.call('session.access.addFolder', { sessionId, cwd: cwd!, path: extra, scope: 'session' });
+      expect((await access()).folders).toContainEqual({ path: extra, can: 'folder', from: 'added', added: 'session' });
+      await turn('one.txt');
+      expect(permissions).toEqual([]);
+      await until('the answer', () => texts(transcript).some((t) => t.includes('PELICAN')) || state(sessionId) === 'idle');
+      await client.call('session.access.removeFolder', { sessionId, cwd: cwd!, path: extra, scope: 'session' });
+      const after = await access();
+      expect(after.folders!.some((f) => f.added)).toBe(false);
+      if (after.folders!.some((f) => f.path === ANY_FOLDER)) return;
+      await turn('two.txt');
+      expect(permissions.map((p) => p.toolName)).toEqual(['Read']);
+      await client.call('session.respond', { requestId: permissions.pop()!.requestId, decision: { behavior: 'deny', interrupt: true } });
+      await until('the last turn ends', () => state(sessionId) === 'idle');
+    } finally {
+      rmSync(extra, { recursive: true, force: true });
+    }
+  }, 180_000);
 
   it('follows a workflow: its phases, its agents and their transcripts', async () => {
     const script = [
