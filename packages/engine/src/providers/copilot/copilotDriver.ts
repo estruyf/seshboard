@@ -762,6 +762,8 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
         events.permissionDone(requestId);
       };
       let mode = config.permissionMode;
+      /** Copilot failed to answer for the last mode, and can still take it: the next one always goes to it, also the one it was in. */
+      let modeUnsure = false;
       /** The model it runs on (null: Copilot's `auto` before it picks one), which an effort change keeps. */
       let model = config.model;
       // A read-only step: Accept edits and Auto mode approve only reads by themselves; every other request is asked.
@@ -929,7 +931,13 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
           const before = mode;
           mode = next;
           try {
-            if (agentModeOf(next) !== agentModeOf(before)) await inAnswerTime(session.rpc.mode.set({ mode: agentModeOf(next) }));
+            if (modeUnsure || agentModeOf(next) !== agentModeOf(before)) {
+              modeUnsure = true;
+              await inAnswerTime(session.rpc.mode.set({ mode: agentModeOf(next) }));
+              modeUnsure = false;
+              // It took the one before late, and then this one.
+              if (agentModeOf(mode) === agentModeOf(next)) mode = next;
+            }
           } catch (error) {
             // Unless Copilot moved the mode itself meanwhile (an approved plan): that one stays.
             if (mode === next) mode = before;
