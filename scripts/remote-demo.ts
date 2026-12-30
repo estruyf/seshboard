@@ -20,7 +20,7 @@
  * A file `elsewhere` in its folder, with the path of another demo computer's link file in it, pairs this one with that
  * one and adds Vega, a companion with a session there (`demo-vega.ts`). With a link file, what a computer's sessions
  * are sent goes to `<link file>.sent`, one JSON line each; a message with "refuse this" in it is refused.
- * Coach and "Tidy up the release notes" have canvases (`demo-canvases.ts`); "show me" in a message there has the agent open one.
+ * Coach and "Tidy up the release notes" have canvases (`demo-canvases.ts`); "show me" in a message there has the agent open one, and "go away" in Tidy up takes the computer out of reach for a moment.
  * `SESHBOARD_DEMO_THEME` names the built-in theme it shows (`catppuccin`, `nord`…; Demo Time without it).
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -806,6 +806,7 @@ const deliver = (sessionId: string, message: string): string => {
     return uuid;
   }
   for (const listener of watchers.get(sessionId) ?? []) listener({ sessionId, mode: 'append', messages: [text(uuid, 'user', message, 0)], error: null } as TranscriptUpdate);
+  if (sessionId === CANVAS_SESSION && /go away/i.test(message)) setTimeout(goAway, 200);
   if (sessionId === CANVAS_SESSION && /show me/i.test(message)) for (const listener of watchers.get(sessionId) ?? []) listener({ sessionId, mode: 'append', messages: showsCanvas(Date.now()), error: null } as TranscriptUpdate);
   else streamReply(sessionId);
   return uuid;
@@ -875,7 +876,11 @@ const coachAnswered = (choice: string) => {
 let elsewhereId: string | null = null;
 const demoSeen: Record<string, number> = {};
 const demoRelays: import('@seshboard/protocol').CompanionRelay[] = [];
-const terminals = demoTerminals({ cwd: projectDir, site: SITE_URL, sessions: () => SESSIONS.map((s) => s.id), log: process.env.SESHBOARD_DEMO_LINK_FILE ? `${process.env.SESHBOARD_DEMO_LINK_FILE}.typed` : null, onChange: () => hub.terminalsChanged(), onDrop: () => void hub.configure({ enabled: false }).then(() => setTimeout(() => void hub.configure({ enabled: true }), 2_500)), onSessionsOnly: () => hub.status().devices.forEach((device) => device.kind === 'computer' && hub.setAccess(device.id, 'sessions')) });
+/** Out of reach for a moment, then back. */
+function goAway(): void {
+  void hub.configure({ enabled: false }).then(() => setTimeout(() => void hub.configure({ enabled: true }), 2_500));
+}
+const terminals = demoTerminals({ cwd: projectDir, site: SITE_URL, sessions: () => SESSIONS.map((s) => s.id), log: process.env.SESHBOARD_DEMO_LINK_FILE ? `${process.env.SESHBOARD_DEMO_LINK_FILE}.typed` : null, onChange: () => hub.terminalsChanged(), onDrop: goAway, onSessionsOnly: () => hub.status().devices.forEach((device) => device.kind === 'computer' && hub.setAccess(device.id, 'sessions')) });
 /** The git button of every session there: one commit to pull, two to push, and a pull request with a failing check once it is made. */
 const demoGit = { behind: 1, ahead: 2, pr: false };
 const DEMO_PR = { number: 214, url: 'https://github.com/acme/harbor-api/pull/214' };

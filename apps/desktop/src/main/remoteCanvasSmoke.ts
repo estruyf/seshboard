@@ -39,6 +39,10 @@ export async function runRemoteCanvasStep(win: BrowserWindow, computerId: string
   const panel = `${view} [data-remote-canvas-panel]`;
   const page = (title: string) => webContents.getAllWebContents().find((c) => c.getType() === 'webview' && !c.isDestroyed() && c.getTitle() === title);
   const rail = (name: string) => `[...document.querySelectorAll('[data-toggle-canvas]')].find((b) => b.getAttribute('aria-label').startsWith('${name}'))`;
+  const say = async (text: string) => {
+    await setFieldValue(win, `${view} [data-remote-composer] textarea`, text);
+    await js(`document.querySelector('${view} [data-remote-composer] textarea').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))`);
+  };
   const forbidden = await forbiddenServer();
   try {
     deps.open(`remote:${computerId}:${CANVAS_SESSION}`);
@@ -46,8 +50,7 @@ export async function runRemoteCanvasStep(win: BrowserWindow, computerId: string
     if (await js(`!!document.querySelector('${panel}')`)) return 'a canvas opened by itself';
 
     // Its agent opens one there: here it is offered.
-    await setFieldValue(win, `${view} [data-remote-composer] textarea`, 'Show me the week');
-    await js(`document.querySelector('${view} [data-remote-composer] textarea').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))`);
+    await say('Show me the week');
     if (!(await waitInPage(win, `!!document.querySelector('${view} [data-remote-canvas-offer="this-week"]')`, 10_000))) return 'the canvas its agent opened is not offered here';
     if (await js(`!!document.querySelector('${panel}')`)) return 'the canvas its agent opened came up by itself';
     await deps.shotBoth('remote-canvas-offer');
@@ -82,6 +85,15 @@ export async function runRemoteCanvasStep(win: BrowserWindow, computerId: string
     if (forbidden.hits() || new URL(guest.getURL()).origin !== new URL(at).origin) return 'the canvas went to another server of this computer';
     if (await there("typeof window.seshboard !== 'undefined' || typeof require !== 'undefined'")) return 'the canvas has something of the app';
 
+    // That computer out of reach, and back: the page stays as it is, and works again.
+    await there("void (window.smokeTyped = 'kept')");
+    await say('Now go away');
+    if (!(await waitInPage(win, `!!document.querySelector('${panel} [data-remote-canvas-strip="offline"]')`, 10_000)) || page('This week') !== guest) return 'with its computer out of reach, the canvas does not say so, or its page went';
+    if (!(await waitInPage(win, `document.querySelector('${panel}') && !document.querySelector('${panel} [data-remote-canvas-strip]')`, 30_000))) return 'its computer is back, and the canvas still says it is not';
+    const works = "fetch('/api/week').then((r) => r.ok, () => false)";
+    if (!(await waitThere(works))) return `back, the page reaches its canvas no more (${await js(`document.querySelector('${panel}')?.innerText`)})`;
+    if (page('This week') !== guest || (await there('window.smokeTyped')) !== 'kept') return 'back, the page was loaded again';
+
     // One nobody trusted there: this computer can't either.
     await js(`${rail('Race plan')}.click()`);
     if (!(await waitInPage(win, `document.querySelector('${panel}')?.innerText.includes('Trust Race plan on')`, 10_000))) return `an untrusted canvas does not say to trust it there (${await js(`document.querySelector('${panel}')?.innerText`)})`;
@@ -100,7 +112,7 @@ export async function runRemoteCanvasStep(win: BrowserWindow, computerId: string
       if (!gone) await new Promise((resolve) => setTimeout(resolve, 100));
     }
     if (!gone) return 'closed, its page or its port on this computer stayed';
-    return 'ok: offered, opened beside the chat with its data, an action ran there, nothing else on this computer was reached, untrusted and failing ones say so, and closing ends its port';
+    return 'ok: offered, opened beside the chat with its data, an action ran there, it went on after its computer was away, nothing else on this computer was reached, untrusted and failing ones say so, and closing ends its port';
   } finally {
     forbidden.close();
     await js(`[...document.querySelectorAll('${panel} [data-remote-canvas-close]')].forEach((b) => b.click())`).catch(() => {});

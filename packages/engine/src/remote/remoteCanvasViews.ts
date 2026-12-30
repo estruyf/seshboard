@@ -32,6 +32,8 @@ interface View {
 export class RemoteCanvasViews {
   private readonly views = new Map<string, View>();
   private readonly windows = new WeakMap<object, Set<string>>();
+  /** The port each canvas had here last, and the one it had there then: opened again, its page finds the same address. */
+  private readonly had = new Map<string, { here: number; there: number }>();
 
   constructor(private readonly options: RemoteCanvasViewsOptions) {}
 
@@ -40,10 +42,14 @@ export class RemoteCanvasViews {
     const opened = await this.options.ask(computerId, 'canvases.open', { sessionId, canvas });
     const there = localPreviewUrl(`${opened.origin}/`);
     const wanted = there ? Number(new URL(there).port) : 0;
+    const which = `${computerId}\0${canvas}`;
+    const had = this.had.get(which);
+    const first = had?.there === wanted ? had.here : wanted;
     try {
-      // The port it has there, when it is free here: a page that names its own address in full then still finds it.
-      const local = await openPort(!wanted || keptPort(wanted) || wanted === this.options.ownPort?.() ? 0 : wanted, () => this.options.stream(computerId, opened.handle));
+      // The port it had here last, or else the port it has there, when it is free here: a page that names its own address in full then still finds it.
+      const local = await openPort(!first || keptPort(first) || first === this.options.ownPort?.() ? 0 : first, () => this.options.stream(computerId, opened.handle));
       const id = randomUUID();
+      this.had.set(which, { here: local.port, there: wanted });
       this.views.set(id, { computerId, handle: opened.handle, port: local });
       let mine = this.windows.get(window);
       if (!mine) {
@@ -59,7 +65,7 @@ export class RemoteCanvasViews {
       url.pathname = page.pathname;
       url.search = page.search;
       url.hash = page.hash;
-      return { id, url: url.href, title: opened.title, partition: remoteCanvasPartition(createHash('sha256').update(`${computerId}\0${canvas}`).digest('hex').slice(0, 32)), canvas: opened.canvas };
+      return { id, url: url.href, title: opened.title, partition: remoteCanvasPartition(createHash('sha256').update(which).digest('hex').slice(0, 32)), canvas: opened.canvas };
     } catch (error) {
       void this.options.ask(computerId, 'canvases.close', { handle: opened.handle }).catch(() => {});
       throw error;
