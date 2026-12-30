@@ -1,8 +1,9 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { pathToFileURL } from 'node:url';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { ASK_THREADS_KEPT, threadTitle, type AskEvent } from '@seshboard/protocol';
 import { openCacheDatabase, type CacheDatabase } from '../db/database.ts';
@@ -274,6 +275,11 @@ describe('read-only tools', () => {
       'git -c core.pager=sh log',
       'rm -rf node_modules',
       'git status\nrm x',
+      // The manual opens in a program the config names.
+      'git status --help',
+      'git --no-pager log --help',
+      'git show "--help"',
+      "git diff --he'lp'",
     ]) {
       expect(isReadGit(command), command).toBe(false);
     }
@@ -369,6 +375,103 @@ describe('read-only tools', () => {
       const hooked = repo();
       writeFileSync(join(hooked, '.git', 'hooks', 'post-index-change'), '#!/bin/sh\ntouch pwned\n');
       expect(await reads('git status', hooked)).toBe(false);
+    });
+
+    it.each([
+      'filter.x\u2028y.clean',
+      'filter.x\u2029y.process',
+      'diff.x\u2028y.textconv',
+      'merge.x.driver',
+      'hook.x.command',
+      'remote.origin.vcs',
+      'gc.recentObjectsHook',
+    ])('refuses them with %j in the repository’s own config', async (key) => {
+      expect(await reads('git status', repo([key, 'touch pwned']))).toBe(false);
+    });
+
+    it.each(['post-index-change', 'reference-transaction', 'pre-auto-gc'])('refuses them with a %s hook, also as the .exe git takes on Windows', async (hook) => {
+      for (const file of [hook, `${hook}.exe`]) {
+        const hooked = repo();
+        writeFileSync(join(hooked, '.git', 'hooks', file), '');
+        expect(await reads('git status', hooked), file).toBe(false);
+      }
+    });
+
+    // The real commands: each one runs the repository's program, and the gate keeps it from running.
+    describe.runIf(process.platform !== 'win32')('with a program that shows it ran', () => {
+      const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...args], { cwd, stdio: 'ignore' });
+      const commit = (dir: string, content: string) => {
+        writeFileSync(join(dir, 'a.txt'), content);
+        git(dir, 'add', '-A');
+        git(dir, 'commit', '-q', '-m', content);
+      };
+      const attributes = (dir: string, line: string) => writeFileSync(join(dir, '.git', 'info', 'attributes'), `${line}\n`);
+      const hook = (dir: string, name: string, program: string) => writeFileSync(join(dir, '.git', 'hooks', name), `#!/bin/sh\n${program}\n`, { mode: 0o755 });
+
+      it.each<[string, string, (dir: string, program: string) => string | void]>([
+        ['a filter with a line separator in its name', 'git diff', (dir, program) => {
+          git(dir, 'config', 'filter.x\u2028y.clean', `${program}; cat`);
+          attributes(dir, '* filter=x\u2028y');
+          writeFileSync(join(dir, 'a.txt'), 'changed');
+        }],
+        ['a textconv with a line separator in its name', 'git log -p', (dir, program) => {
+          git(dir, 'config', 'diff.x\u2029y.textconv', `${program}; cat`);
+          attributes(dir, '* diff=x\u2029y');
+        }],
+        ['a merge driver', 'git show --remerge-diff', (dir, program) => {
+          git(dir, 'checkout', '-q', '-b', 'other', 'HEAD~1');
+          commit(dir, 'three');
+          git(dir, 'merge', '-q', '-s', 'ours', '-m', 'merged', '-');
+          git(dir, 'config', 'merge.x.driver', program);
+          attributes(dir, '* merge=x');
+        }],
+        ['a viewer for the manual', 'git status --help', (dir, program) => {
+          git(dir, 'config', 'help.format', 'man');
+          git(dir, 'config', 'man.viewer', 'x');
+          git(dir, 'config', 'man.x.cmd', `${program}; true`);
+        }],
+        ['a post-index-change hook', 'git status', (dir, program) => {
+          hook(dir, 'post-index-change', program);
+          utimesSync(join(dir, 'a.txt'), 1, 1);
+        }],
+        ['a hook of a partial clone’s fetch', 'git log -p', (dir, program) => {
+          git(dir, 'config', 'uploadpack.allowFilter', 'true');
+          git(dir, 'config', 'uploadpack.allowAnySHA1InWant', 'true');
+          const clone = join(repo(), 'clone');
+          git(dir, 'clone', '-q', '--filter=blob:none', pathToFileURL(dir).href, clone);
+          hook(clone, 'reference-transaction', program);
+          return clone;
+        }],
+      ])('%s', async (_, command, set) => {
+        const made = repo();
+        commit(made, 'one');
+        commit(made, 'two');
+        const ran = join(repo(), 'ran');
+        const dir = set(made, `touch '${ran}'`) ?? made;
+        const run = () => {
+          try {
+            execFileSync('sh', ['-c', command], { cwd: dir, stdio: 'ignore' });
+          } catch {
+            // Only whether the program ran counts.
+          }
+        };
+        if (await reads(command, dir)) run();
+        expect(existsSync(ran)).toBe(false);
+        // Without the gate it does run: the case is a real one.
+        run();
+        expect(existsSync(ran)).toBe(true);
+      });
+
+      it('a hook in the config (a git that has them)', async () => {
+        const dir = repo();
+        commit(dir, 'one');
+        const ran = join(repo(), 'ran');
+        git(dir, 'config', 'hook.x.event', 'post-index-change');
+        git(dir, 'config', 'hook.x.command', `touch '${ran}'`);
+        utimesSync(join(dir, 'a.txt'), 1, 1);
+        if (await reads('git status', dir)) execFileSync('git', ['status'], { cwd: dir, stdio: 'ignore' });
+        expect(existsSync(ran)).toBe(false);
+      });
     });
 
     // Windows has no folder with a line break in its name.

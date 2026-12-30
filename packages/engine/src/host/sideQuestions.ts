@@ -41,14 +41,14 @@ export async function isReadOnlyTool(name: string, input: Record<string, unknown
   return cwd !== null && !(await repoConfigRunsPrograms(cwd));
 }
 
-/** Whether a command is a git status, diff, log or show that writes no file, by its words alone (not the repository's config). */
+/** Whether a command is a git status, diff, log or show that writes no file and opens no manual, by its words alone (not the repository's config). */
 export function isReadGit(command: string): boolean {
   const trimmed = command.trim();
   if (!READ_GIT.test(trimmed)) return false;
   const words = shellWords(trimmed);
   // `--output` writes the diff or log to a file. It is looked for in the words the shell hands git, so quotes
-  // (`"--output=x"`) don't hide it.
-  return words !== null && !words.some((word) => word === '--output' || word.startsWith('--output='));
+  // (`"--output=x"`) don't hide it. `--help` opens the manual in the viewer or browser the config names (`-h` only prints).
+  return words !== null && !words.some((word) => word === '--output' || word.startsWith('--output=') || word === '--help');
 }
 
 /** What a gate says when it refuses a git read for the repository's own config, or for a folder that isn't one (`refusalFor`). */
@@ -64,11 +64,15 @@ export function refusalFor(name: string, input: Record<string, unknown>, reason:
 
 /**
  * Keys that make status, diff, log or show run a program: a diff tool or textconv, a filter (status and diff run its
- * clean), a pager, a signature check's program, and what a partial clone's fetch of a missing object runs (its
- * transport, credentials and alternates). As
- * `git config --list` names them (section and key in lower case, subsection as written).
+ * clean), a merge driver (`--remerge-diff`), a pager, a signature check's program, a hook, and what a partial clone's
+ * fetch of a missing object runs (its transport, credentials, alternates, and the clean-up after a fetch). As
+ * `git config --list` names them (section and key in lower case, subsection as written: with any character but a line
+ * break, so `s`). Gone through against `git help --config` of git 2.98: the other keys that name a program belong to
+ * commands that aren't reads (difftool, commit, push, `--help`), or count only in the user's own config.
  */
-const RISKY_KEY = /^(?:core\.(?:pager|sshcommand|gitproxy|askpass|alternaterefscommand)|pager\..+|diff\.external|diff\..+\.(?:command|textconv)|filter\..+\.(?:clean|smudge|process)|gpg\.(?:.+\.)?program|credential\.(?:.+\.)?helper|remote\..+\.uploadpack|protocol\.(?:.+\.)?allow)$/;
+const RISKY_KEY = /^(?:core\.(?:pager|sshcommand|gitproxy|askpass|alternaterefscommand)|pager\..+|diff\.external|diff\..+\.(?:command|textconv)|filter\..+\.(?:clean|smudge|process)|merge\..+\.driver|hook\..+\.command|gpg\.(?:.+\.)?program|credential\.(?:.+\.)?helper|remote\..+\.(?:uploadpack|vcs)|protocol\.(?:.+\.)?allow|gc\.recentobjectshook)$/s;
+/** Hooks a read runs: one when it refreshes the index, and those of a partial clone's fetch. Git on Windows also takes them as `.exe`. */
+const READ_HOOKS = ['post-index-change', 'reference-transaction', 'pre-auto-gc'].flatMap((name) => [name, `${name}.exe`]);
 /** `core.fsmonitor` as a boolean is git's own daemon; any other value is a program it runs. */
 const GIT_BOOL = /^(?:true|false|yes|no|on|off|1|0|)$/i;
 /** Folders checked lately: when the check started, and its answer. A later call never gets one from before `CONFIG_CHECK_MS`, also while it still runs. */
@@ -84,8 +88,7 @@ const MAX_SUBMODULES = 20;
 
 /**
  * Whether the repository at `cwd` makes a git read run a program, through its own config (`.git/config`, a worktree's
- * `config.worktree` and the files they include) or a post-index-change hook, which git status runs when it refreshes
- * the index. Its submodules count the same way, each checked in its own folder: git status goes into each one checked out. Someone else, or an agent's earlier write, can put these there. The user's own global and system config
+ * `config.worktree` and the files they include) or a hook (`READ_HOOKS`). Its submodules count the same way, each checked in its own folder: git status goes into each one checked out. Someone else, or an agent's earlier write, can put these there. The user's own global and system config
  * are their choices (git-lfs's filter, a global difftastic) and don't count. Reading the config runs nothing. A folder
  * that can't be read, or isn't in a repository, counts as one that does.
  */
@@ -126,12 +129,12 @@ async function readRepoConfigRuns(cwd: string, left: { submodules: number; until
     if (key === 'core.hookspath') hooksScope = scope;
     if ((scope === 'local' || scope === 'worktree') && (RISKY_KEY.test(key) || (key === 'core.fsmonitor' && !GIT_BOOL.test(value)))) return true;
   }
-  const [top, hook] = await Promise.all([
+  const [top, hooks] = await Promise.all([
     read(['rev-parse', '--show-toplevel']).then(onePath),
-    read(['rev-parse', '--git-path', 'hooks/post-index-change']).then(onePath),
+    read(['rev-parse', '--git-path', 'hooks']).then(onePath),
   ]);
   // A hooks folder the user's own config names is theirs; the repository's own, or one its config names, is not.
-  if (hooksScope !== 'global' && hooksScope !== 'system' && hooksScope !== 'command' && existsSync(resolve(cwd, hook))) return true;
+  if (hooksScope !== 'global' && hooksScope !== 'system' && hooksScope !== 'command' && READ_HOOKS.some((hook) => existsSync(resolve(cwd, hooks, hook)))) return true;
   // Each checked-out submodule in its own folder, so its worktree's git folder, a git folder kept in place and its
   // `includeIf` are git's own answer, and its submodules in turn.
   for (const line of (await read(['ls-files', '--stage', '-z'], top)).split('\0')) {
