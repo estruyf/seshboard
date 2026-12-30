@@ -6318,7 +6318,7 @@
     },
     {
       "id": "feature:start-session-always-allow",
-      "name": "Always allow on an agent's card to start a session on this computer, per project and profile, listed under Starts without asking in the project's settings to ask again; the card comes back while 6 sessions started this way still work",
+      "name": "Always allow on an agent's card to start a session on this computer, per project and profile, listed under Starts without asking in the project's settings to ask again; the card names the new session's permission mode, and comes back while 6 sessions started this way still work, for a start in a mode that never asks and from a session in Plan mode",
       "page": "sessions/seshboard-tools"
     },
     {

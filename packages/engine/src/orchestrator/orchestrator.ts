@@ -30,6 +30,7 @@ import {
   type AgentMessageApproval,
   inheritedDefault,
   inheritedPermissionMode,
+  type PermissionMode,
   instructionsBlock,
   ORCHESTRATOR_MAX_WORKING,
   orchestratorSystemText,
@@ -151,6 +152,10 @@ export interface OrchestratorDeps {
    * Left out: every start asks, and the card offers no Always allow.
    */
   localStartAllows?: { projectName(projectRoot: string): string | null; has(projectRoot: string, profileId: string): boolean; add(projectRoot: string, profileId: string): void };
+  /** The mode a start on this profile runs in: its name in the app, and whether a session in it never asks and nothing holds it back. */
+  startMode(profileId: string | null, mode: PermissionMode): { label: string; neverAsks: boolean };
+  /** The permission mode a session is in now; null when it is not known. */
+  modeOf(sessionId: string): PermissionMode | null;
   /** Asks on a card in the session whether to start in a clone that brings these (hooks, MCP servers): true when allowed. */
   askBrings?(sessionId: string, computer: string, repo: string, lines: Array<[string, string]>): Promise<boolean>;
   /** The project's name and the GitHub repositories its folder's remotes point at, to find it on another computer. */
@@ -962,9 +967,14 @@ export class Orchestrator {
     const allows = options.allows === true ? this.deps.localStartAllows : undefined;
     const projectName = profileId !== null ? (allows?.projectName(projectRoot) ?? null) : null;
     const always = projectName !== null && allows!.has(projectRoot, profileId!);
+    // Always allow never covers a session that acts without asking, nor lets one in Plan mode start one that acts.
+    const mode = this.deps.startMode(profileId, draft.permissionMode ?? 'default');
+    const own = this.deps.modeOf(parentId);
+    const notCovered = mode.neverAsks ? 'neverAsks' : own === null ? 'unknownMode' : own === 'plan' ? 'plan' : null;
+    const offer = projectName !== null && !always && !notCovered;
     const working = always ? this.uncardedWorking(projectRoot) : 0;
     // Nothing is awaited between this count and adding the start to it, so calls made at once can't all pass the limit.
-    const uncarded: UncardedStart | null = always && working < ORCHESTRATOR_MAX_WORKING ? { projectRoot, sessionId: null } : null;
+    const uncarded: UncardedStart | null = always && !notCovered && working < ORCHESTRATOR_MAX_WORKING ? { projectRoot, sessionId: null } : null;
     if (uncarded) this.deps.log('info', peerLine(`Orchestrator: ${parentId} starts "${args.title}" without a card: Always allow for ${projectName} with ${agent!.name}`, 600));
     else {
       const allowed = await this.deps.askStart(parentId, {
@@ -972,11 +982,12 @@ export class Orchestrator {
         prompt: args.prompt,
         agent: several && agent ? agent.name : null,
         workspace,
+        mode: mode.label,
         ...(args.reportBack ? { reportBack: true } : {}),
-        ...(always ? { stillWorking: working } : projectName !== null ? { offerAlwaysHere: { project: projectName, profile: agent!.name } } : {}),
+        ...(offer ? { offerAlwaysHere: { project: projectName, profile: agent!.name } } : projectName !== null && notCovered ? { notCovered } : always ? { stillWorking: working } : {}),
       });
       if (!allowed) return { text: `The user did not start "${args.title}". Do not ask again for it; go on with your own task.` };
-      if (allowed === 'always' && projectName !== null && !always) allows!.add(projectRoot, profileId!);
+      if (allowed === 'always' && offer) allows!.add(projectRoot, profileId!);
     }
     // What the agent hears: a start without a card is not one the user just allowed.
     const allowedText = uncarded ? 'The user picked Always allow for starts in this project with this profile, so no card asked.' : 'The user allowed it.';

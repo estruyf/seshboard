@@ -1839,7 +1839,7 @@ export class HostManager {
   async askStart(sessionId: string, ask: SessionStartAsk): Promise<SessionStartAnswer> {
     // Set by `respond` when you allow; TypeScript can't see the callback's assignment, hence the cast below.
     let answer: BrowserAnswer = 'deny';
-    const { offerAlways: _offer, offerAlwaysHere: _here, stillWorking: _working, ...input } = ask;
+    const { offerAlways: _offer, offerAlwaysHere: _here, stillWorking: _working, mode: _mode, notCovered: _why, ...input } = ask;
     const text = sessionStartPromptText(this.asker(sessionId), ask);
     const allowed = await this.askOwn(sessionId, `${SESSION_TOOL_PREFIX}start_session`, input, { ...text, sessionAllow: false, answer: (picked) => (answer = picked) });
     return allowed && text.alwaysLabel !== null && (answer as BrowserAnswer) === 'always' ? 'always' : allowed;

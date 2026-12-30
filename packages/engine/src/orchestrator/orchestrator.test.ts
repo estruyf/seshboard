@@ -2,7 +2,7 @@ import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { isSessionUpdate, parseAgentMessage, ORCHESTRATOR_MAX_WORKING, ORCHESTRATOR_PROMPT, RpcError, WORKER_JUDGMENT, type CatchUp, type LaterDraft, type ProfileDefaults, type ProjectDefaults, type RemoteAgentPolicy, type SessionStartAnswer, type SessionStartAsk, type WorkerStatus } from '@seshboard/protocol';
+import { isSessionUpdate, MODE_WORDS, parseAgentMessage, ORCHESTRATOR_MAX_WORKING, ORCHESTRATOR_PROMPT, RpcError, WORKER_JUDGMENT, type CatchUp, type LaterDraft, type PermissionMode, type ProfileDefaults, type ProjectDefaults, type RemoteAgentPolicy, type SessionStartAnswer, type SessionStartAsk, type WorkerStatus } from '@seshboard/protocol';
 import { openCacheDatabase } from '../db/database.ts';
 import { Orchestrator, type OrchestratorDeps } from './orchestrator.ts';
 import { OrchestratorBridge } from './orchestratorBridge.ts';
@@ -59,6 +59,8 @@ function setup(overrides: Partial<OrchestratorDeps> = {}) {
     start: async (draft, title, instructions) => (started.push({ draft, title, instructions }), `worker-${started.length}`),
     setParent: (sessionId, parent) => void parents.set(sessionId, parent),
     askStart: async (sessionId, ask) => (asks.push({ sessionId, ask }), answer),
+    startMode: (_profileId, mode) => ({ label: MODE_WORDS[mode], neverAsks: mode === 'bypassPermissions' }),
+    modeOf: () => 'default',
     status: (id) => status.get(id) ?? 'working',
     info: async () => ({ gone: false, branch: 'fix-login', pr: null }),
     pr: () => null,
@@ -428,7 +430,7 @@ describe('Orchestrator: a session that asks to start another', () => {
   it('asks on a card, then starts the session under the one that asked, without instructions, and reports its turns', async () => {
     const { orchestrator, started, parents, asks, store, sent } = setup({ session: (id) => ({ projectRoot: ROOT, profileId: id === 'plain' ? 'copilot-1' : 'default' }) });
     const result = await orchestrator.startChild('plain', { title: 'Fix lint', prompt: 'Fix the lint errors.' });
-    expect(asks).toEqual([{ sessionId: 'plain', ask: { title: 'Fix lint', prompt: 'Fix the lint errors.', agent: 'Copilot', workspace: 'worktree', reportBack: true } }]);
+    expect(asks).toEqual([{ sessionId: 'plain', ask: { title: 'Fix lint', prompt: 'Fix the lint errors.', agent: 'Copilot', workspace: 'worktree', mode: 'Accept edits', reportBack: true } }]);
     expect(result).toEqual({ text: expect.stringContaining('The user allowed it. Started "Fix lint" as session worker-1, in its own worktree, with Copilot') });
     expect(started[0]).toMatchObject({ title: 'Fix lint', instructions: null, draft: { cwd: ROOT, workspace: 'worktree', profileId: 'copilot-1', permissionMode: 'acceptEdits' } });
     expect(parents.get('worker-1')).toBe('plain');
@@ -540,6 +542,36 @@ describe('Orchestrator: Always allow for starts on this computer', () => {
     expect(asks).toHaveLength(5);
   });
 
+  it('asks without the offer for a start that never asks, and from a session in Plan mode or an unknown one, and keeps the allow', async () => {
+    let own: PermissionMode | null = 'default';
+    const { orchestrator, allows, asks, answer, setDefaults, started } = withAllows({ modeOf: () => own });
+    const go = () => orchestrator.startChild('plain', start('A'), OWN);
+    answer('always');
+    const uncovered = async (notCovered: string, mode = 'Accept edits') => {
+      const before = asks.length;
+      await go();
+      expect(asks).toHaveLength(before + 1);
+      expect(asks.at(-1)!.ask).toMatchObject({ mode, notCovered });
+      expect(asks.at(-1)!.ask.offerAlwaysHere).toBeUndefined();
+    };
+    for (const allowed of [[], ['default']]) {
+      if (allowed.length) allows.add(ROOT, 'default');
+      setDefaults({ permissionMode: 'bypassPermissions' });
+      await uncovered('neverAsks', 'Bypass permissions');
+      setDefaults({});
+      own = 'plan';
+      await uncovered('plan');
+      own = null;
+      await uncovered('unknownMode');
+      own = 'default';
+      // `always` on such a card keeps nothing, and an allow you gave before stays.
+      expect(allows.list(ROOT)).toEqual(allowed);
+    }
+    await go();
+    expect(asks).toHaveLength(6);
+    expect(started).toHaveLength(7);
+  });
+
   it('covers start_session alone: any other caller asks without the offer, and an orchestrator’s own path never looks at it', async () => {
     const { orchestrator, allows, asks, answer, started } = withAllows();
     allows.add(ROOT, 'default');
@@ -584,6 +616,21 @@ describe('Orchestrator: Always allow for starts on this computer', () => {
     await orchestrator.startChild('plain', start('Room'), OWN);
     expect(asks).toHaveLength(3);
     expect(started.at(-1)!.title).toBe('Room');
+  });
+
+  it('counts per project: a full project does not bring the card back in another', async () => {
+    let root = ROOT;
+    const { orchestrator, allows, asks, answer } = withAllows({ session: () => ({ projectRoot: root, profileId: 'default' }) });
+    allows.add(ROOT, 'default');
+    allows.add('/work/other', 'default');
+    answer(false);
+    for (let i = 0; i < ORCHESTRATOR_MAX_WORKING; i++) await orchestrator.startChild('plain', start(`T${i}`), OWN);
+    root = '/work/other';
+    await orchestrator.startChild('plain', start('Elsewhere'), OWN);
+    expect(asks).toEqual([]);
+    root = ROOT;
+    await orchestrator.startChild('plain', start('Full'), OWN);
+    expect(asks).toHaveLength(1);
   });
 
   it('counts queued starts too, until they leave the queue or finish, and forgets one that failed', async () => {

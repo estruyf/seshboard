@@ -3304,6 +3304,10 @@ describe('Always allow for starts on this computer, end to end', () => {
     cleanups.push(() => removeLater(repo));
     await git(repo, ['init', '-q', '-b', 'main']);
     await client.call('projects.add', { path: repo });
+    // An older session in the folder, which keeps it listed once it is no added project.
+    const older = join(dataDir, 'copilot', 'session-state', 'cccccccc-0000-4000-8000-000000000001');
+    mkdirSync(older, { recursive: true });
+    writeFileSync(join(older, 'events.jsonl'), [{ type: 'session.start', id: 'e1', data: { context: { cwd: repo } } }, { type: 'user.message', id: 'u1', data: { content: 'Hi' } }].map((e) => JSON.stringify(e)).join('\n') + '\n');
     const { id: profileId } = await client.call('profiles.add', { name: 'Copilot', color: 'purple', configDir: join(dataDir, 'copilot'), provider: 'copilot' });
     const { sessionId } = await client.call('session.create', { cwd: repo, prompt: 'Hi', profileId });
     const env = copilot.started.find((s) => s.id === sessionId)!.options.mcpServers!.seshboard!.env;
@@ -3321,6 +3325,9 @@ describe('Always allow for starts on this computer, end to end', () => {
     const start = (title: string, more: object = {}, from = env) => bridgeCall(from, 'start_session', { title, prompt: 'Do it.', workspace: 'current', ...more });
     const allowed = async () => (await client.call('projects.list', {})).projects.find((p) => p.root === repo)?.startsAllowed;
     expect(await allowed()).toEqual([]);
+    const db = new DatabaseSync(join(dataDir, 'cache.sqlite'));
+    cleanups.push(() => db.close());
+    const rows = () => db.prepare('SELECT project_root, profile_id FROM start_allows ORDER BY project_root, profile_id').all().map((r) => Object.values(r));
 
     const first = start('One');
     expect((await answer({ behavior: 'allow', always: true })).alwaysLabel).toBe(`Allow starts in ${basename(repo)} with Copilot`);
@@ -3338,6 +3345,38 @@ describe('Always allow for starts on this computer, end to end', () => {
       await asked;
     }
 
+    // The card names the mode the start runs in, by the profile's own label. Copilot's Auto mode never asks, so it is
+    // not covered, nor is a start from a session in Plan mode. The allow stays, and works again after.
+    const described = async (title: string, more: object = {}) => {
+      const asked = start(title, more);
+      const { description, alwaysLabel } = await deny();
+      await asked;
+      return { description, alwaysLabel };
+    };
+    const uncovered = (mode: string, why: string) => ({ description: expect.stringMatching(new RegExp(`Its permission mode is ${mode}\\..*${why}`)), alwaysLabel: null });
+    await client.call('projects.setDefaults', { root: repo, defaults: { permissionMode: 'auto' } });
+    expect(await described('Auto')).toEqual(uncovered('Auto mode', 'never asks before it acts'));
+    // Claude Code's Auto mode checks each action, so its card offers the allow. Copilot has no Bypass permissions.
+    expect(await described('Checked', { agent: claude })).toMatchObject({ description: expect.stringContaining('Its permission mode is Auto mode.'), alwaysLabel: `Allow starts in ${basename(repo)} with ${claude}` });
+    await client.call('projects.setDefaults', { root: repo, defaults: { permissionMode: 'bypassPermissions' } });
+    expect(await described('Bypass', { agent: claude })).toEqual(uncovered('Bypass permissions', 'never asks before it acts'));
+    expect((await start('First mode')).text).toContain('so no card asked');
+    await client.call('projects.setDefaults', { root: repo, defaults: {} });
+    await client.call('session.setPermissionMode', { sessionId, mode: 'plan' });
+    expect(await described('Planned')).toEqual(uncovered('Accept edits', 'from a session in Plan mode'));
+    await client.call('session.setPermissionMode', { sessionId, mode: 'default' });
+    expect((await start('Covered')).text).toContain('so no card asked');
+    expect(await allowed()).toEqual([profileId]);
+
+    // Answered after its profile went, a card keeps nothing.
+    const { id: spare } = await client.call('profiles.add', { name: 'Spare', color: 'green', configDir: join(dataDir, 'spare'), provider: 'copilot' });
+    const orphan = start('Orphan', { agent: 'Spare' });
+    await card();
+    await client.call('profiles.remove', { id: spare });
+    await answer({ behavior: 'allow', always: true });
+    await orphan;
+    expect(rows()).toEqual([[repo, profileId]]);
+
     // Taken back: a card again. Answered after the project went, it keeps nothing.
     await client.call('projects.askStartsAgain', { root: repo, profileId });
     expect(await allowed()).toEqual([]);
@@ -3346,14 +3385,14 @@ describe('Always allow for starts on this computer, end to end', () => {
     await client.call('projects.remove', { root: repo });
     await answer({ behavior: 'allow', always: true });
     await late;
+    // Still listed for its sessions, but no added project: nothing to take an allow back in, so no offer.
+    await until(async () => (await client.call('projects.list', {})).projects.find((p) => p.root === repo)?.added === false, WAIT);
+    expect((await described('Loose')).alwaysLabel).toBeNull();
     await client.call('projects.add', { path: repo });
     expect(await allowed()).toEqual([]);
 
     // Removing the project clears it, and so does removing the profile. Neither touches another's.
-    const db = new DatabaseSync(join(dataDir, 'cache.sqlite'));
-    cleanups.push(() => db.close());
     const add = db.prepare('INSERT INTO start_allows (project_root, profile_id, allowed_at) VALUES (?, ?, 1)');
-    const rows = () => db.prepare('SELECT project_root, profile_id FROM start_allows ORDER BY project_root, profile_id').all().map((r) => Object.values(r));
     add.run(repo, profileId);
     add.run('/other', 'default');
     await client.call('projects.remove', { root: repo });

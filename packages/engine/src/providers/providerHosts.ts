@@ -14,6 +14,7 @@ import {
   type PermissionDecision,
   type PermissionMode,
   type PermissionRequest,
+  type ProviderMode,
   type QueuedMessage,
   type RewindResult,
   type SendMode,
@@ -163,6 +164,9 @@ interface Host {
   /** A usage limit the turn under way is about to end on (`DriverEvents.limit`), taken when its state arrives. */
   limitStop: LimitStop | null;
 }
+
+/** The mode a session starts in: the one asked for when the provider has it, else the provider's first. */
+export const startedMode = (modes: readonly ProviderMode[], asked: PermissionMode | null | undefined): ProviderMode | undefined => modes.find((m) => m.value === asked) ?? modes[0];
 
 /**
  * Runs other providers' sessions (GitHub Copilot) through their drivers, next to `HostManager`, which runs Claude
@@ -681,7 +685,7 @@ export class ProviderHosts {
     const host = this.hosts.get(sessionId);
     if (!host) return false;
     const agent = this.deps.askerFor?.(sessionId) ?? PROVIDER_NAMES[host.adapter.id] ?? 'The agent';
-    const { offerAlways: _offer, offerAlwaysHere: _here, stillWorking: _working, ...input } = ask;
+    const { offerAlways: _offer, offerAlwaysHere: _here, stillWorking: _working, mode: _mode, notCovered: _why, ...input } = ask;
     const text = sessionStartPromptText(agent, ask);
     const answer = await this.askOwn(host, sessionId, `${SESSION_TOOL_PREFIX}start_session`, input, { ...text, sessionAllow: false });
     return answer === 'deny' ? false : text.alwaysLabel !== null && answer === 'always' ? 'always' : true;
@@ -1010,10 +1014,9 @@ export class ProviderHosts {
     this.update(host, { queue, ...(host.queue.length ? {} : { queueHold: null }) });
   }
 
-  /** The mode a session starts in: the one asked for when the provider has it, else the provider's first. */
+  /** The mode a session starts in (`startedMode`). */
   private modeFor(adapter: ProviderAdapter, mode: PermissionMode | null | undefined): PermissionMode {
-    const modes = adapter.driver?.modes ?? [];
-    return mode && modes.some((m) => m.value === mode) ? mode : (modes[0]?.value ?? 'default');
+    return startedMode(adapter.driver?.modes ?? [], mode)?.value ?? 'default';
   }
 
   /** A host that is reported from now on. */

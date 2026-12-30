@@ -555,7 +555,7 @@ export function ProjectSettingsTab({ project, isGitRepo }: { project: ProjectInf
       )}
       {/* Always allow on an agent's start_session card: a click on one takes it back. */}
       {startsAllowed.length > 0 && (
-        <SettingRow label="Starts without asking" hint={`Agents in this project start sessions here with these profiles without asking. Click one to be asked again. While ${ORCHESTRATOR_MAX_WORKING} sessions started this way still work, the next one asks.`} data-project-starts-allowed>
+        <SettingRow label="Starts without asking" hint={`Agents in this project start sessions here with these profiles without asking. Click one to be asked again. While ${ORCHESTRATOR_MAX_WORKING} sessions started this way still work, the next one asks. So does a start in a mode that never asks, or from a session in Plan mode.`} data-project-starts-allowed>
           {startsAllowed.map((p) => (
             <Button
               key={p.id}

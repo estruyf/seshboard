@@ -15069,6 +15069,7 @@ async function runAlwaysAllowStartsStep(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, `!!${button('always')}`, 8_000))) return 'the start card has no Always allow';
     const label = (await js(`${button('always')}.innerText.trim()`)) as string;
     if (!label.startsWith(`Always allow starts in ${basename(folder)} with `)) return `Always allow reads "${label}"`;
+    if (!(await js(`document.querySelector('[data-current-session="${standIn}"]').innerText.includes('Its permission mode is ')`))) return 'the card does not name the permission mode';
     await shot(win, 'always-allow-starts-card.png');
     await js(`${button('always')}.click()`);
     if (!(await until(() => answers().length === 1, 8_000))) return 'start_session did not answer after Always allow';

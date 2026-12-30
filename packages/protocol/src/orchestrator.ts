@@ -185,10 +185,23 @@ export interface SessionStartAsk {
   offerAlwaysHere?: { project: string; profile: string };
   /** On this computer, with Always allow on already: how many sessions started without a card still work, so this one asks. */
   stillWorking?: number;
+  /** On this computer: the permission mode the new session runs in, as the app names it. */
+  mode?: string;
+  /**
+   * On this computer, where the card would offer Always allow: why Always allow does not cover this start. The new session
+   * would never ask (`neverAsks`), or the asking session is in Plan mode or its mode is not known.
+   */
+  notCovered?: 'neverAsks' | 'plan' | 'unknownMode';
 }
 
 /** Your answer on a start card: true for this start, `always` for this one and later ones the card's Always allow covers. */
 export type SessionStartAnswer = boolean | 'always';
+
+const NOT_COVERED: Record<NonNullable<SessionStartAsk['notCovered']>, string> = {
+  neverAsks: ' Always allow does not cover a session that never asks before it acts, so this one asks.',
+  plan: ' Always allow does not cover starts from a session in Plan mode, so this one asks.',
+  unknownMode: ' Seshboard does not know which mode this session is in, so this one asks.',
+};
 
 /** The card's title and description; `agent` names who asks ("Claude Code", "GitHub Copilot"). */
 export function sessionStartPromptText(agent: string, ask: SessionStartAsk): { title: string; description: string; alwaysLabel: string | null } {
@@ -215,14 +228,16 @@ export function sessionStartPromptText(agent: string, ask: SessionStartAsk): { t
   }
   const here = ask.offerAlwaysHere;
   // "On this computer": a phone shows this text too, without the button (`RemoteHub`).
-  const covers = here
-    ? ` On this computer, Always allow lets agents in ${here.project} start any session there with ${here.profile} without asking, until you take it back in the project’s settings.`
-    : ask.stillWorking
-      ? ` You picked Always allow for this, but ${ask.stillWorking} sessions started without asking still work, so this one asks.`
-      : '';
+  const covers = ask.notCovered
+    ? NOT_COVERED[ask.notCovered]
+    : here
+      ? ` On this computer, Always allow lets agents in ${here.project} start any session there with ${here.profile} without asking, until you take it back in the project’s settings.`
+      : ask.stillWorking
+        ? ` You picked Always allow for this, but ${ask.stillWorking} sessions started without asking still work, so this one asks.`
+        : '';
   return {
     title: `${agent} wants to start a session: ${ask.title}`,
-    description: `It runs${who}${where}, under this session in the sidebar.${reports} Its prompt is in the details.${covers}`,
+    description: `It runs${who}${where}, under this session in the sidebar.${ask.mode ? ` Its permission mode is ${ask.mode}.` : ''}${reports} Its prompt is in the details.${covers}`,
     alwaysLabel: here ? `Allow starts in ${here.project} with ${here.profile}` : null,
   };
 }
