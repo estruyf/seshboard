@@ -365,6 +365,7 @@ function setup(
     allowFolder?: HostManagerDeps['allowFolder'];
     fallbackModel?: HostManagerDeps['fallbackModel'];
     planModeInstructionsFor?: HostManagerDeps['planModeInstructionsFor'];
+    foldersFor?: HostManagerDeps['foldersFor'];
     claudeProblem?: HostManagerDeps['claudeProblem'];
     onIdChanged?: HostManagerDeps['onIdChanged'];
     midTurn?: HostManagerDeps['midTurn'];
@@ -456,6 +457,7 @@ function setup(
     allowFolder: opts.allowFolder,
     fallbackModel: opts.fallbackModel,
     planModeInstructionsFor: opts.planModeInstructionsFor,
+    foldersFor: opts.foldersFor,
     claudeProblem: opts.claudeProblem,
     onIdChanged: opts.onIdChanged,
     midTurn: opts.midTurn,
@@ -747,6 +749,52 @@ describe('HostManager', () => {
     expect(t.manager.grantedTo(id)).toEqual(READ_SUGGESTION);
     t.manager.closeAll();
     expect(t.manager.grantedTo(id)).toEqual([]);
+  });
+
+  it('gives a session the folders you added when it starts, and a change of them while it runs', async () => {
+    const added: Record<string, string[]> = {};
+    const t = setup({ foldersFor: (id, cwd) => [cwd === '/w' ? '/project-docs' : '', ...(added[id] ?? [])].filter(Boolean) });
+    const sent = (n: number) => t.queries[n]!.flagSettings.map((s) => (s.permissions as { additionalDirectories: string[] }).additionalDirectories);
+    const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'hello' });
+    const other = await t.manager.create({ ...base, cwd: '/other', prompt: 'hello' });
+    await until(() => lastState(t.infos, id) === 'idle' && lastState(t.infos, other) === 'idle');
+    // Never in the options: Claude Code can't let go of a directory it started with.
+    expect(t.queries[0]!.options.additionalDirectories).toBeUndefined();
+    expect([sent(0), sent(1)]).toEqual([[['/project-docs']], []]);
+    added[id] = ['/mine'];
+    await t.manager.refreshFolders(id);
+    delete added[id];
+    await t.manager.refreshFolders(id);
+    await t.manager.refreshFolders(id);
+    expect([sent(0), sent(1)]).toEqual([[['/project-docs'], ['/project-docs', '/mine'], ['/project-docs']], []]);
+    t.manager.closeAll();
+  });
+
+  it('says when a session does not take its added folders, and only logs it for another one', async () => {
+    let folders: string[] = [];
+    const t = setup({ foldersFor: () => folders });
+    const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'hello' });
+    await until(() => lastState(t.infos, id) === 'idle');
+    t.queries[0]!.applyFlagSettings = async () => Promise.reject(new Error('bad settings'));
+    folders = ['/docs'];
+    await expect(t.manager.refreshFolders(id)).rejects.toThrow('bad settings');
+    await t.manager.refreshFolders('another');
+    expect(t.logs.filter((l) => l.includes('bad settings'))).toHaveLength(1);
+    t.manager.closeAll();
+  });
+
+  it('asks a running session for its permission rules, and has none without an answer', async () => {
+    const t = setup();
+    const id = await t.manager.create({ ...base, cwd: '/w', prompt: 'hello' });
+    await until(() => lastState(t.infos, id) === 'idle');
+    expect(await t.manager.permissionRules(id)).toBeNull();
+    const query = t.queries[0]! as FakeQuery & { listPermissionRules?(): Promise<unknown> };
+    query.listPermissionRules = async () => ({ state: { rules: [] } });
+    expect(await t.manager.permissionRules(id)).toEqual({ state: { rules: [] } });
+    query.listPermissionRules = async () => Promise.reject(new Error('unknown request'));
+    expect(await t.manager.permissionRules(id)).toBeNull();
+    expect(await t.manager.permissionRules('not-running')).toBeNull();
+    t.manager.closeAll();
   });
 
   it('brokers permission prompts and applies "always allow"', async () => {

@@ -4973,7 +4973,7 @@
     },
     {
       "id": "feature:access-panel",
-      "name": "What an agent uses now and what it can reach, in the Access panel",
+      "name": "What an agent uses now and what it can reach, with its permission rules, in the Access panel; Add folder… gives a session or its project another folder",
       "page": "sessions/tool-rail"
     },
     {

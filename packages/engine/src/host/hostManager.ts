@@ -230,7 +230,12 @@ export interface HostManagerDeps {
   askerFor?: (sessionId: string) => string | null;
   /** The project's own plan mode instructions for a session in `cwd`; null for none. Read when a process starts. */
   planModeInstructionsFor?: (cwd: string) => string | null;
+  /** The folders you added in the Access panel for a session in `cwd`: its own and its project's. */
+  foldersFor?: (sessionId: string, cwd: string) => readonly string[];
 }
+
+/** How long the Access panel waits for a running session's rules before it reads the settings files instead. */
+const RULES_TIMEOUT_MS = 3_000;
 
 /** How long Claude Code waits for the message box (it settles on an empty one after 5 s). */
 const MOD_ASK_MS = 5_000;
@@ -801,6 +806,41 @@ export class HostManager {
   grantedTo(sessionId: string): readonly PermissionUpdate[] {
     const host = this.hosts.get(sessionId);
     return host?.active ? host.granted : [];
+  }
+
+  /**
+   * What a running Claude Code says its permission rules are, as it answers (`parseLiveAccess`). Null when it isn't
+   * running here, hasn't started its first turn, or doesn't answer in time.
+   */
+  async permissionRules(sessionId: string): Promise<unknown> {
+    const host = this.hosts.get(sessionId);
+    if (!host?.active || !host.started) return null;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const late = new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), RULES_TIMEOUT_MS)));
+    try {
+      return await Promise.race([host.permissionRules(), late]);
+    } catch (error) {
+      this.deps.log('debug', `The permission rules of ${sessionId} could not be read: ${(error as Error).message}`);
+      return null;
+    } finally {
+      clearTimeout(timer);
+    }
+  }
+
+  /**
+   * The folders added in the Access panel changed: every running session gets its own again. Throws when `sessionId`,
+   * the one you changed it in, didn't take them; another one that fails is only logged.
+   */
+  async refreshFolders(sessionId: string): Promise<void> {
+    const apply = async (host: SessionHost) => {
+      try {
+        await host.setFolders(this.deps.foldersFor?.(host.sessionId, host.info.cwd) ?? []);
+      } catch (error) {
+        if (host.sessionId === sessionId) throw error;
+        this.deps.log('warn', `The added folders of ${host.sessionId} were not set: ${(error as Error).message}`);
+      }
+    };
+    await Promise.all([...this.hosts.values()].filter((host) => host.active).map(apply));
   }
 
   /** What Auto picked for a session (null: it didn't), also when it isn't running. */
@@ -1638,6 +1678,7 @@ export class HostManager {
         showThinking: this.showThinking,
         midTurnReplies: this.midTurnReplies,
         planModeInstructions: this.deps.planModeInstructionsFor?.(config.cwd) ?? null,
+        folders: this.deps.foldersFor?.(config.sessionId, config.cwd) ?? [],
         ...this.scopeGuardOf(config.cwd),
       },
       {

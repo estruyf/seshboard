@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { ANY_FOLDER } from '@seshboard/protocol';
 import { afterEach, describe, expect, it } from 'vitest';
-import { readFolderAccess, rulePath } from './sessionAccess.ts';
+import { parseLiveAccess, readFolderAccess, rulePath } from './sessionAccess.ts';
 
 const temp: string[] = [];
 afterEach(() => temp.splice(0).forEach((dir) => rmSync(dir, { recursive: true, force: true })));
@@ -135,7 +135,7 @@ describe('readFolderAccess', () => {
     for (const folder of [worktree, join(worktree, 'sub'), join(cwd, 'inner')]) {
       expect(read(folder).folders.map((f) => f.from)).toEqual(['local']);
       expect(read(folder).sandbox).toBe(true);
-      expect(read(folder, 'win32')).toEqual({ folders: [], sandbox: false });
+      expect(read(folder, 'win32')).toEqual({ folders: [], rules: [], sandbox: false });
     }
     // A single slash starts at the session's folder there too, and the main checkout's file wins over an older one.
     writeFileSync(join(cwd, '.claude', 'settings.local.json'), JSON.stringify({ permissions: { allow: ['Read(/../two/**)'] }, sandbox: { enabled: false } }));
@@ -143,11 +143,64 @@ describe('readFolderAccess', () => {
     writeFileSync(join(worktree, '.claude', 'settings.local.json'), JSON.stringify({ permissions: { additionalDirectories: ['../old'] }, sandbox: { enabled: true } }));
     expect(read(worktree)).toEqual({
       folders: [{ path: join(cwd, '.claude', 'worktrees', 'old'), can: 'folder', from: 'local' }, { path: join(cwd, '.claude', 'worktrees', 'two'), can: 'read', from: 'local' }],
+      rules: [{ rule: 'Read(/../two/**)', behavior: 'allow', from: 'local', ignored: false }],
       sandbox: false,
     });
     // Not when the repository is the home folder.
     expect(readFolderAccess({ configDir, cwd: join(cwd, 'inner'), home: cwd, granted: [], platform: 'darwin' }).folders).toEqual([]);
     expect(readFolderAccess({ configDir, cwd: worktree, home: cwd, granted: [], platform: 'darwin' }).folders.map((f) => f.path)).toEqual([join(cwd, '.claude', 'worktrees', 'old')]);
+  });
+
+  it('lists what you added in the panel with where, and keeps the row when a rule blocks it', () => {
+    const { root, ...at } = setup({ user: { permissions: { additionalDirectories: ['~/both'], allow: ['Edit(~/more/**)'], deny: ['Read(~/no/**)'], ask: ['Edit(~/look)'] } } });
+    const home = (name: string) => join(root, 'home', name);
+    const { folders } = readFolderAccess({ ...at, granted: [], added: { session: [home('both'), home('no'), home('look')], project: [home('more'), at.cwd] } });
+    expect(folders).toEqual([
+      { path: home('both'), can: 'folder', from: 'added', added: 'session' },
+      { path: home('look'), can: 'read', from: 'added', added: 'session' },
+      // A rule gives more than you added: the row says so, and what you added can still go.
+      { path: home('more'), can: 'edit', from: 'user', added: 'project' },
+      { path: home('no'), can: 'blocked', from: 'added', added: 'session' },
+    ]);
+  });
+
+  it('lists every rule of the settings files and of the cards', () => {
+    const { root: _root, ...at } = setup({ user: { permissions: { allow: ['Bash(npm test:*)'], deny: ['WebFetch'] } }, project: { permissions: { ask: ['Bash(git push:*)'] } } });
+    const granted = [{ type: 'addRules' as const, behavior: 'allow' as const, destination: 'session' as const, rules: [{ toolName: 'Bash', ruleContent: 'ls' }, { toolName: 'WebSearch' }] }];
+    expect(readFolderAccess({ ...at, granted }).rules.map((r) => `${r.behavior} ${r.rule} ${r.from}`)).toEqual([
+      'allow Bash(npm test:*) user',
+      'deny WebFetch user',
+      'ask Bash(git push:*) project',
+      'allow Bash(ls) session',
+      'allow WebSearch session',
+    ]);
+  });
+
+  it('takes the rules from the running Claude Code, with the organisation’s own', () => {
+    const { root, ...at } = setup({ user: { permissions: { allow: ['Read(~/a/**)'], additionalDirectories: ['~/b'] } } });
+    const home = (name: string) => join(root, 'home', name);
+    const answer = (managedOnly: boolean) =>
+      parseLiveAccess({
+        state: {
+          rules: [
+            { rule: 'Read(~/a/**)', behavior: 'allow', source: 'userSettings', editability: 'persistent', ...(managedOnly ? { notInEffect: true } : {}) },
+            { rule: 'Read(~/b/**)', behavior: 'deny', source: 'policySettings', editability: 'readonly' },
+            { rule: 'mcp__browser__open', behavior: 'allow', source: 'cliArg', editability: 'session' },
+            { rule: 'x', behavior: 'allow', source: 'mcpMount', editability: 'readonly' },
+            { rule: 7, behavior: 'allow', source: 'session' },
+            { rule: 'y', behavior: 'maybe', source: 'session' },
+          ],
+          workspaceDirectories: [{ path: home('org'), source: 'policySettings' }, { path: home('b'), source: 'userSettings' }],
+          managedOnly,
+        },
+      });
+    const read = (managedOnly: boolean) => readFolderAccess({ ...at, granted: [], live: answer(managedOnly) });
+    expect(read(false).rules.map((r) => r.from)).toEqual(['user', 'managed', 'seshboard', 'claude']);
+    expect(read(false).folders).toEqual([{ path: home('a'), can: 'read', from: 'user' }, { path: home('org'), can: 'folder', from: 'managed' }]);
+    // Only its own rules count: yours opens nothing.
+    expect(read(true).folders).toEqual([{ path: home('org'), can: 'folder', from: 'managed' }]);
+    expect(read(true).rules[0]).toMatchObject({ ignored: true });
+    for (const odd of [null, undefined, {}, { state: { rules: 'no' } }]) expect(parseLiveAccess(odd)).toBeNull();
   });
 
   it('says whether the sandbox is on, the later settings file first, and does without broken files', () => {
@@ -159,6 +212,6 @@ describe('readFolderAccess', () => {
     expect(read({ user: on }).sandbox).toBe(true);
     expect(read({ user: on }, 'win32').sandbox).toBe(false);
     expect(read({ user: on, local: { sandbox: { enabled: false } } }).sandbox).toBe(false);
-    expect(read({ user: '{ broken', project: [], local: { permissions: { allow: 'Read', additionalDirectories: [1, ''] } } })).toEqual({ folders: [], sandbox: false });
+    expect(read({ user: '{ broken', project: [], local: { permissions: { allow: 'Read', additionalDirectories: [1, ''] } } })).toEqual({ folders: [], rules: [], sandbox: false });
   });
 });

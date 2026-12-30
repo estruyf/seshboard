@@ -1799,4 +1799,15 @@ export const migrations: readonly string[] = [
     PRIMARY KEY (computer_id, project_root)
   );
   `,
+  // v131: folders you added in the Access panel (`AddedFolders`), for one session (`owner` is its id) or for every session
+  // of a project (its root). Your choice: keep it.
+  `
+  CREATE TABLE access_folders (
+    scope    TEXT NOT NULL CHECK (scope IN ('session', 'project')),
+    owner    TEXT NOT NULL,
+    path     TEXT NOT NULL,
+    added_at INTEGER NOT NULL,
+    PRIMARY KEY (scope, owner, path)
+  );
+  `,
 ];

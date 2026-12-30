@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, join, parse, resolve, sep } from 'node:path';
 import { MessageChannel, type MessagePort } from 'node:worker_threads';
 import { DatabaseSync } from 'node:sqlite';
 import { once } from 'node:events';
@@ -1373,6 +1373,9 @@ describe('engine over a MessagePort', () => {
     const read = () => client.call('session.access', { sessionId: SESSION_ID, cwd: folder });
     expect(await read()).toEqual({
       folders: [{ path: join(dataDir, 'docs'), can: 'folder', from: 'user' }],
+      rules: [],
+      live: false,
+      inProject: true,
       sites: [{ site, kind: 'site', from: 'project' }, { site: other, kind: 'site', from: 'project' }, { site, kind: 'scripts', from: 'project' }],
       browser: false,
       sandbox: false,
@@ -1383,6 +1386,41 @@ describe('engine over a MessagePort', () => {
     expect((await read()).sites).toEqual([{ site: other, kind: 'site', from: 'project' }, { site, kind: 'scripts', from: 'project' }]);
     await until(async () => changed.length === 2);
     expect(changed).toEqual([null, null]);
+  });
+
+  it('adds a folder to a session or its project, moves it between them, and removes it', async () => {
+    const source = (dataDir: string): SessionSource => ({ ...fakeSource, list: async () => [{ sessionId: SESSION_ID, summary: 'Refactor parser', lastModified: 42, cwd: join(dataDir, 'shop') }] });
+    const { client, dataDir } = connect({ source });
+    const [cwd, docs] = [join(dataDir, 'shop'), join(dataDir, 'docs')];
+    for (const dir of [cwd, docs, join(cwd, 'src')]) mkdirSync(dir);
+    await until(async () => (await client.call('sessions.list', {})).sessions.length === 1);
+    const at = { sessionId: SESSION_ID, cwd };
+    const read = async (sessionId = SESSION_ID) => (await client.call('session.access', { sessionId, cwd })).folders;
+    const row = (added: 'session' | 'project') => [{ path: docs, can: 'folder', from: 'added', added }];
+    // Outside an added project there is only the session to add it to.
+    expect((await client.call('session.access', at)).inProject).toBe(false);
+    await expect(client.call('session.access.addFolder', { ...at, path: docs, scope: 'project' })).rejects.toThrow('not in a project');
+    await client.call('projects.add', { path: cwd });
+    const changed: Array<string | null> = [];
+    client.on('session.accessChanged', ({ sessionId }) => changed.push(sessionId));
+    await client.call('session.access.addFolder', { ...at, path: `${docs}${sep}`, scope: 'session' });
+    expect([await read(), await read('another-session')]).toEqual([row('session'), []]);
+    await client.call('session.access.addFolder', { ...at, path: docs, scope: 'project' });
+    // Adding it to the session again changes nothing: its project has it.
+    await client.call('session.access.addFolder', { ...at, path: docs, scope: 'session' });
+    expect([await read(), await read('another-session')]).toEqual([row('project'), row('project')]);
+    await client.call('session.access.removeFolder', { ...at, path: docs, scope: 'project' });
+    expect(await read()).toEqual([]);
+    await until(async () => changed.length === 3);
+    expect(changed).toEqual([SESSION_ID, null, null]);
+    for (const [path, why] of [[join(dataDir, 'gone'), 'does not exist'], [join(cwd, 'src'), 'already works in'], [parse(cwd).root, 'whole disk']] as const) {
+      await expect(client.call('session.access.addFolder', { ...at, path, scope: 'session' })).rejects.toThrow(why);
+    }
+    // The project's folders go with it.
+    await client.call('session.access.addFolder', { ...at, path: docs, scope: 'project' });
+    await client.call('projects.remove', { root: cwd });
+    await client.call('projects.add', { path: cwd });
+    expect(await read()).toEqual([]);
   });
 
   it('starts every Claude Code session with the fallback model of its project, else its profile, else the global one', async () => {

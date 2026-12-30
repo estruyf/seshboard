@@ -289,7 +289,9 @@ function iconThemeExtension(home: string): void {
 /** A config folder as Claude Code leaves it after `/login`: the account it signed in with (no credentials). */
 function configFolder(dir: string, email: string, organization: string): void {
   mkdirSync(join(dir, 'sessions'), { recursive: true });
-  writeFileSync(join(dir, 'settings.json'), '{}\n');
+  // A few permission rules, for the Access panel.
+  const permissions = { allow: ['Bash(npm test:*)', 'Bash(npm run build)', 'Bash(git status)', 'Bash(git log:*)', 'Read(~/Developer/docs-site/**)', 'WebFetch(domain:developer.mozilla.org)', 'WebSearch', 'mcp__github__list_issues'], ask: ['Bash(git push:*)'], deny: ['Read(~/.ssh/**)'] };
+  writeFileSync(join(dir, 'settings.json'), `${JSON.stringify({ permissions }, null, 2)}\n`);
   writeFileSync(join(dir, '.claude.json'), `${JSON.stringify({ oauthAccount: { emailAddress: email, organizationName: organization } }, null, 2)}\n`);
 }
 

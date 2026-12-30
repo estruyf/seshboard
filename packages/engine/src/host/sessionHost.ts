@@ -165,6 +165,8 @@ export interface HostConfig {
   title?: string | null;
   /** The project's own workflow text for plan mode (the SDK's `planModeInstructions`); Claude Code keeps its read-only rules. Absent or empty: its default. */
   planModeInstructions?: string | null;
+  /** Folders you added in the Access panel, for the session or its project; `setFolders` changes them. */
+  folders?: readonly string[];
 }
 
 /**
@@ -447,6 +449,8 @@ export class SessionHost {
   lastActivity = Date.now();
   /** What you allowed on this session's cards for the session only: it goes with the process (the Access panel). */
   readonly granted: PermissionUpdate[] = [];
+  /** The folders added in the Access panel, as Claude Code has them or gets them when it starts. */
+  private folders: readonly string[];
   /**
    * Tool calls Claude has made that haven't returned yet, subagents' too. Claude Code may have checked their
    * permission already (Auto mode does as they arrive), so a mode change can come too late for them.
@@ -494,6 +498,7 @@ export class SessionHost {
       profileId: config.profileId,
       backgroundTasks: [],
     };
+    this.folders = config.folders ?? [];
     this.wantsReplies = config.midTurnReplies === true;
     this.mods = new ModsSurface(() => this.info.sessionId, events.mods ?? NO_MODS, events.mods !== undefined && config.showMods !== false);
     this.initialized = new Promise((resolve, reject) => {
@@ -544,6 +549,9 @@ export class SessionHost {
         this.loop(query).catch((error: unknown) => this.events.log('error', `Session ${this.sessionId} broke: ${(error as Error).message}`));
         this.mods.setBridge(modsBridge(query));
         void this.readInitCapabilities(query);
+        // Not in the options: a directory Claude Code started with can't be taken away again while it runs (checked live).
+        // As with Show thinking below, this reaches it right behind the first prompt, before its first tool call.
+        if (this.folders.length > 0) this.sendFolders(query).catch((error: unknown) => this.events.log('warn', `The folders added to ${this.sessionId} were not set (${(error as Error).message})`));
         // Show thinking: only how thinking is sent, never whether it happens (`thinking` in the options would turn it on for
         // a user who set it off). The SDK doc says null lifts a limit, but checked live (Haiku 4.5, Sonnet 4.6, Opus 4.6) a
         // session with thinking off (MAX_THINKING_TOKENS=0, or alwaysThinkingEnabled false) stayed off, and one that thinks
@@ -958,6 +966,34 @@ export class SessionHost {
   async setFastMode(on: boolean): Promise<void> {
     await (await this.query)?.applyFlagSettings({ fastMode: on });
     this.update({ fastMode: on ? 'on' : 'off', fastModeBlocked: null });
+  }
+
+  /** The only permissions Seshboard puts in the flag settings: each call replaces the whole `permissions` there. */
+  private async sendFolders(query: Query): Promise<void> {
+    await query.applyFlagSettings({ permissions: { additionalDirectories: [...this.folders] } });
+  }
+
+  /** The folders added in the Access panel changed: a running Claude Code takes them at once, and drops the ones that are gone. */
+  async setFolders(folders: readonly string[]): Promise<void> {
+    if (folders.length === this.folders.length && folders.every((folder, i) => folder === this.folders[i])) return;
+    const before = this.folders;
+    this.folders = folders;
+    try {
+      const query = await this.query;
+      if (query) await this.sendFolders(query);
+    } catch (error) {
+      this.folders = before;
+      throw error;
+    }
+  }
+
+  /**
+   * Every permission rule Claude Code goes by now, with its source (`parseLiveAccess`). The SDK has the call but not in
+   * its types, so one without it, or a Claude Code that doesn't answer, is null.
+   */
+  async permissionRules(): Promise<unknown> {
+    const query = (await this.query) as (Query & { listPermissionRules?(): Promise<unknown> }) | undefined;
+    return (await query?.listPermissionRules?.()) ?? null;
   }
 
   async contextUsage(): Promise<ContextUsage> {

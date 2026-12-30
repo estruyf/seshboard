@@ -1,4 +1,4 @@
-import type { BrowserWindow } from 'electron';
+import { app, type BrowserWindow } from 'electron';
 import { settle, waitInPage } from './pageDriver.ts';
 
 // The smoke steps for the rail of tools at a session's right edge. They open and close panels in the session on screen
@@ -248,7 +248,8 @@ export async function runPanelLauncherStep(win: BrowserWindow, shot: (name: stri
 
 /**
  * Access panel: Access on the rail opens the panel in front with the session's own folder, the note on what the list
- * can't promise and the sections. Esc closes it, and so does Hide panel. It takes nothing back.
+ * can't promise and the sections. A folder added for the session gets a row with Remove, which takes it away again (both
+ * only in this run's own profile). Esc closes the panel, and so does Hide panel.
  */
 export async function runAccessPanelStep(win: BrowserWindow, shot: (name: string) => Promise<void>, sessionId: string | null): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
@@ -265,8 +266,30 @@ export async function runAccessPanelStep(win: BrowserWindow, shot: (name: string
   const failed = (await js(`${panel}.querySelector('[role="alert"]')?.innerText ?? null`)) as string | null;
   if (failed) return `the panel shows an error: ${failed}`;
   const sections = (await js(`[...${panel}.querySelectorAll('[data-access-section]')].map((s) => s.dataset.accessSection)`)) as string[];
-  for (const wanted of ['now', 'folders', 'sites', 'servers']) if (!sections.includes(wanted)) return `the panel has no ${wanted} section (${sections.join(', ')})`;
-  await shot('access-panel');
+  for (const wanted of ['now', 'folders', 'sites', 'servers', 'rules']) if (!sections.includes(wanted)) return `the panel has no ${wanted} section (${sections.join(', ')})`;
+  // The demo home has rules in its settings; your own may have none.
+  if (await js(`!!${panel}.querySelector('[data-access-rules-more="allow"]')`)) {
+    const count = `${panel}.querySelectorAll('[data-access-rules="allow"] [data-access-rule]').length`;
+    const short = (await js(count)) as number;
+    await js(`${panel}.querySelector('[data-access-rules-more="allow"]').click()`);
+    if (!(await waitInPage(win, `${count} > ${short}`, 3_000))) return `Show all left the rules at ${short}`;
+  }
+  const folder = app.getPath('userData');
+  const row = `[...${panel}.querySelectorAll('[data-access-folder]')].find((r) => r.dataset.accessFolder === ${JSON.stringify(folder)})`;
+  const add = `${panel}.querySelector('[data-access-add-folder]')`;
+  if (await js(`!!${add}`)) {
+    process.env.SESHBOARD_PICK_FOLDER = folder;
+    await js(`${add}.click()`);
+    // Outside a project there is no menu: the picker comes at once.
+    if (await js(`${add}.getAttribute('aria-haspopup') === 'menu'`)) {
+      if (!(await waitInPage(win, `!!document.querySelector('[data-access-add-scope="session"]')`, 3_000))) return 'Add folder… opened no menu';
+      await js(`document.querySelector('[data-access-add-scope="session"]').click()`);
+    }
+    if (!(await waitInPage(win, `!!${row}?.querySelector('[data-access-take-back]')`, 5_000))) return `the added folder has no row with Remove (${await js(`${panel}.innerText`)})`;
+    await shot('access-panel');
+    await js(`${row}.querySelector('[data-access-take-back]').click()`);
+    if (!(await waitInPage(win, `!${row}`, 5_000))) return 'Remove left the added folder in the list';
+  } else await shot('access-panel');
   await js(`${panel}.focus()`);
   await js(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
   if (!(await waitInPage(win, `!${panel} && ${button}.dataset.railState === 'closed'`, 3_000))) return 'Esc did not close Access';
@@ -274,5 +297,5 @@ export async function runAccessPanelStep(win: BrowserWindow, shot: (name: string
   if (!(await waitInPage(win, `!!${panel}`, 3_000))) return 'Access did not open again';
   await js("document.querySelector('[data-title-bar] [data-title-tools-panel]').click()");
   if (!(await waitInPage(win, `!${panel} && ${button}.dataset.railState === 'closed'`, 3_000))) return 'Hide panel did not close Access';
-  return `ok: Access opened in front with ${sections.join(', ')}, and Esc and Hide panel closed it`;
+  return `ok: Access opened in front with ${sections.join(', ')}, a folder came and went, and Esc and Hide panel closed it`;
 }
