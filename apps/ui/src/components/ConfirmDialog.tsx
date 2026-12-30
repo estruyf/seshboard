@@ -1,6 +1,7 @@
 import { useRef, useState, type ReactNode } from 'react';
 import { Button } from './ui/Button.tsx';
 import { Dialog } from './ui/Dialog.tsx';
+import { createConfirm } from './runConfirm.ts';
 
 export interface ConfirmDialogProps {
   title: string;
@@ -26,22 +27,26 @@ export interface ConfirmDialogProps {
   onClose(): void;
 }
 
-/** Modal confirmation for destructive actions. Enter confirms (the confirm button has focus), Esc cancels. */
+/**
+ * Modal confirmation for destructive actions. Enter confirms (the confirm button has focus), Esc cancels. Once confirmed,
+ * Esc only puts the dialog away: the work goes on.
+ */
 export function ConfirmDialog(props: ConfirmDialogProps) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const confirmRef = useRef<HTMLButtonElement>(null);
+  const [work] = useState(createConfirm);
+  const close = () => work.close(props.onClose);
 
   const confirm = async () => {
     setBusy(true);
     setError(null);
     try {
-      await props.onConfirm();
-      props.onClose();
+      await work.run(props.onConfirm, props.onClose);
     } catch (e) {
       setError(e instanceof Error ? e.message : String(e));
-      setBusy(false);
     }
+    setBusy(false);
   };
 
   return (
@@ -50,13 +55,13 @@ export function ConfirmDialog(props: ConfirmDialogProps) {
       width="sm"
       title={props.title}
       subtitle={<div className="leading-relaxed">{props.body}</div>}
-      onClose={props.onClose}
+      onClose={close}
       initialFocus={confirmRef}
       footerStart={props.start}
       {...props.data}
       footer={
         <>
-          <Button onClick={props.onClose}>Cancel</Button>
+          <Button onClick={close}>Cancel</Button>
           {props.secondary && (
             <Button onClick={props.secondary.onSelect} {...props.secondary.data}>
               {props.secondary.label}

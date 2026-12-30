@@ -5959,6 +5959,7 @@ async function runProjectsStep(win: BrowserWindow): Promise<string> {
   const pageResult = await smokeRun.step('project page and worktrees', () => runProjectPageStep(win, root), { cleanup: false });
   await smokeRun.step('project branches', () => runProjectBranchesStep(win, root), { cleanup: false });
   await smokeRun.step('project memory and share dialog', () => runProjectMemoryStep(win, root), { cleanup: false });
+  await smokeRun.step('memory compare: a slow Keep leaves the next Compare open', () => runMemoryCompareStep(win, root), { cleanup: false });
   await smokeRun.step('settings › memory', () => runMemorySettingsStep(win, root), { cleanup: false });
   await smokeRun.step('projects view: a row opens its Overview, the gear its Settings, ⌥↓ the next project on Settings, the switcher, ⌥⇧↑ and drag to reorder', () => runProjectsViewStep(win, root), { cleanup: false });
 
@@ -6404,6 +6405,60 @@ async function runProjectMemoryStep(win: BrowserWindow, root: string): Promise<s
     return await checkShareDialog(win, root, `${listed} (+1 in a sandbox profile)`);
   } finally {
     await removeSmokeProfile(win, profile.slice(3));
+  }
+}
+
+/**
+ * Keep in Compare still works when you close it and open another Compare: that one stays open. The two pairs are made
+ * up and the removal is held in the page, so no memory is read or removed.
+ */
+async function runMemoryCompareStep(win: BrowserWindow, root: string): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const pageSelector = `[data-project-page=${JSON.stringify(root)}]`;
+  const q = (selector: string) => `document.querySelector(${JSON.stringify(`${pageSelector} ${selector}`)})`;
+  if (!(await js('window.__smoke?.enginePort !== undefined'))) return app.isPackaged ? 'ok (skipped: the packaged app has no engine port to hold a call on)' : 'failed: the build has no engine port (run it through npm run smoke)';
+  const compare = (n: number) => js(`document.querySelectorAll(${JSON.stringify(`${pageSelector} [data-memory-health-compare]`)})[${n}].click()`);
+  const shows = (name: string) => `document.querySelector('[data-memory-compare]')?.innerText.includes(${JSON.stringify(name)})`;
+  const escape = () => win.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'Escape' });
+  await js(`${q('[data-project-tab="overview"]')}.click()`);
+  await js(`(() => {
+    const port = window.__smoke.enginePort;
+    const send = port.postMessage.bind(port);
+    const answer = (id, result) => port.dispatchEvent(new MessageEvent('message', { data: { kind: 'response', id, ok: true, result } }));
+    const pair = (n) => ({ kind: 'duplicate', detail: 'Smoke pair ' + n, memoryPaths: ['/smoke/left-' + n + '.md', '/smoke/right-' + n + '.md'] });
+    port.postMessage = (message) => {
+      if (message.method === 'memory.health') setTimeout(() => answer(message.id, { findings: [pair(1), pair(2)] }));
+      else if (message.method === 'memory.remove') window.__smoke.release = () => answer(message.id, { undoToken: 'smoke' });
+      else send(message);
+    };
+  })()`);
+  try {
+    await js(`${q('[data-project-tab="memory"]')}.click()`);
+    if (!(await waitInPage(win, q('[data-memory-health-show]'), 5_000))) return 'the Memory tab has no Health line';
+    if (!(await js(`!!${q('[data-memory-health]')}`))) await js(`${q('[data-memory-health-show]')}.click()`);
+    if (!(await waitInPage(win, `document.querySelectorAll(${JSON.stringify(`${pageSelector} [data-memory-health-compare]`)}).length === 2`, 5_000))) return 'Health did not list the two made-up pairs';
+    await compare(0);
+    if (!(await waitInPage(win, shows('left-1'), 3_000))) return 'Compare did not open';
+    await js("document.querySelector('[data-memory-keep-left]').click()");
+    if (!(await waitInPage(win, "document.querySelector('[data-confirm]')", 3_000))) return 'Keep left did not ask';
+    await js("document.querySelector('[data-confirm]').click()");
+    if (!(await waitInPage(win, 'window.__smoke.release', 3_000))) return 'Keep it did not remove the other memory';
+    escape();
+    if (!(await waitInPage(win, "!document.querySelector('[data-confirm]')", 3_000))) return 'Escape did not close the question';
+    escape();
+    if (!(await waitInPage(win, "!document.querySelector('[data-memory-compare]')", 3_000))) return 'Escape did not close Compare';
+    await compare(1);
+    if (!(await waitInPage(win, shows('left-2'), 3_000))) return 'the second Compare did not open';
+    await js('window.__smoke.release()');
+    // The toast comes with the end of Keep: what it closes is closed by then.
+    if (!(await waitInPage(win, "document.body.innerText.includes('Kept left-1')", 3_000))) return 'Keep did not say it was done';
+    await settle(win);
+    if (!(await js(`!!${shows('left-2')}`))) return 'the end of the first Keep closed the second Compare';
+    escape();
+    if (!(await waitInPage(win, "!document.querySelector('[data-memory-compare]')", 3_000))) return 'Escape did not close the second Compare';
+    return 'ok: the second Compare stayed open when the first Keep was done, and closed with Escape';
+  } finally {
+    await js('delete window.__smoke.enginePort.postMessage; delete window.__smoke.release');
   }
 }
 
