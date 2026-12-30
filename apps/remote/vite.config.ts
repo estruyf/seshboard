@@ -7,6 +7,7 @@ import { defineConfig, type Plugin } from 'vite';
 // By path, so the config's bundler takes the source in (the package's own entry is TypeScript for the app's build).
 import { APP_ICON_KEYS, appIconManifest, DEFAULT_APP_ICON, remoteManifestUrl, type WebManifest } from '../../packages/protocol/src/appIcons.ts';
 import { VISUAL_PAGE_FILE, visualFrameHtml } from '../../packages/protocol/src/visualPage.ts';
+import { CANVAS_PAGE_FILE, canvasPageHtml } from './canvasPage.ts';
 import { APP_SLOTS, APPS_PATH, slotOf } from './src/lib/appSite.ts';
 
 /*
@@ -32,7 +33,7 @@ const csp = ({ madeManifest }: { madeManifest: boolean }) => [
   "font-src 'self'",
   // A companion's app makes its manifest itself (`appManifest.ts`): this site must not learn its name.
   madeManifest ? "manifest-src data:" : "manifest-src 'self'",
-  // The page Claude's visuals are drawn in (`visualPlugin`), and no other site: a visual can't send its frame elsewhere.
+  // The pages Claude's visuals and canvases run in (`visualPlugin`, `canvasPlugin`), and no other site: neither can send its frame elsewhere.
   "frame-src 'self'",
   // The service worker that shows push notifications (public/sw.js).
   "worker-src 'self'",
@@ -112,6 +113,23 @@ const visualPlugin: Plugin = {
   },
 };
 
+/** The page canvases run in (`canvasPage.ts`), a file of its own for the same reason. Served by the dev server too. */
+const canvasPlugin: Plugin = {
+  name: 'remote-canvas-page',
+  async generateBundle() {
+    this.emitFile({ type: 'asset', fileName: CANVAS_PAGE_FILE, source: await canvasPageHtml() });
+  },
+  configureServer(server) {
+    server.middlewares.use((request, response, next) => {
+      if (request.url?.split('?')[0] !== `/remote/${CANVAS_PAGE_FILE}`) return next();
+      void canvasPageHtml().then((html) => {
+        response.setHeader('Content-Type', 'text/html; charset=utf-8');
+        response.end(html);
+      }, next);
+    });
+  },
+};
+
 /**
  * The places for companions' own apps (`src/lib/appSite.ts`): the site is static, so every place gets the same page, next
  * to their service worker, whose scope can then be any of them. Their scripts are the ones in /remote/assets/. Served by
@@ -144,7 +162,7 @@ const appSitePlugin: Plugin = {
 
 export default defineConfig(({ command }) => ({
   base: '/remote/',
-  plugins: [react(), tailwindcss(), cspPlugin, versionPlugin, appIconPlugin, visualPlugin, appSitePlugin],
+  plugins: [react(), tailwindcss(), cspPlugin, versionPlugin, appIconPlugin, visualPlugin, canvasPlugin, appSitePlugin],
   // Empty while developing: there is no version.json to compare with, so nothing offers Reload.
   define: { 'import.meta.env.VITE_APP_BUILD': JSON.stringify(command === 'build' ? build : '') },
   server: { port: 5199, strictPort: true },

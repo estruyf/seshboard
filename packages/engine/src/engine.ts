@@ -2245,7 +2245,11 @@ export function createEngine(options: EngineOptions): Engine {
           const [session, id] = key.split('\n') as [string, string];
           return session === sessionId ? [{ id, project }] : [];
         }),
-      useProject: (sessionId, id, project) => void (project ? canvasSessionProjects.set(`${sessionId}\n${id}`, project) : canvasSessionProjects.delete(`${sessionId}\n${id}`)),
+      useProject: (sessionId, id, project) => {
+        if (project) canvasSessionProjects.set(`${sessionId}\n${id}`, project);
+        else canvasSessionProjects.delete(`${sessionId}\n${id}`);
+        remote?.canvasesChanged();
+      },
       action: (cwd, id, name, input) => canvases.action(cwd, id, name, input),
       start: async (cwd, id) => {
         if (canvases.list(cwd).canvases.find((c) => c.id === id)?.held) throw new Error('The user stopped this canvas. They start it again in its panel.');
@@ -3261,6 +3265,11 @@ export function createEngine(options: EngineOptions): Engine {
   };
   /** Sync's project links on this computer, once sync is set up below: how a canvas's `seshboard-project:<id>` finds its folder. */
   let linkedFolderOf: ((projectId: string) => string | null) | null = null;
+  /** To the windows, and to the devices that listed a session's canvases. */
+  const canvasesChanged = (folder: string): void => {
+    broadcast('canvases.changed', { folder });
+    remote?.canvasesChanged();
+  };
   const canvases = new CanvasHost({
     runner: () => canvasRunner,
     projectRoot: (folder) => resolver.resolve(folder).root,
@@ -3281,7 +3290,7 @@ export function createEngine(options: EngineOptions): Engine {
     dataRoot: join(options.dataDir, 'canvases'),
     isTrusted: (root, hash) => actions.isTrustedHash(root, hash),
     trust: (root, hash) => actions.trustHash(root, hash),
-    changed: (folder) => broadcast('canvases.changed', { folder }),
+    changed: (folder) => canvasesChanged(folder),
     compose: (folder, id, message) => broadcast('canvases.compose', { folder, id, ...message }),
     openUrl: (folder, id, url) => broadcast('canvases.openUrl', { folder, id, url }),
     // What a canvas reads and asks for (`host.sessions`, `host.usage`, …): what Seshboard's own views show.
@@ -4793,7 +4802,7 @@ export function createEngine(options: EngineOptions): Engine {
       if (picked) return picked;
       return canvases.ensureMyFolder();
     },
-    canvasesChanged: (folder) => broadcast('canvases.changed', { folder }),
+    canvasesChanged: (folder) => canvasesChanged(folder),
     appVersion: options.sync?.appVersion ?? options.remote?.appVersion ?? options.companion?.appVersion ?? pkg.version,
     ...(options.sync?.secrets ? { secrets: options.sync.secrets } : {}),
     gh: defaultGh(),
@@ -5113,6 +5122,30 @@ export function createEngine(options: EngineOptions): Engine {
             : await callRpc!('schedules.setSwitch', { on, ...(on ? {} : { offUntil }) })),
       },
       orchestrators: () => orchestrator.infos(),
+      // Another device's window on the canvases here: only what the session or companion reaches, and never one that isn't trusted.
+      canvases: {
+        list: (sessionId) => {
+          const reached = companions.sharedCanvases(sessionId);
+          if (reached) {
+            const lists = new Map<string, ReturnType<typeof canvases.list>['canvases']>();
+            return reached.flatMap(({ id, cwd, project, own }) => {
+              if (!lists.has(cwd)) lists.set(cwd, canvases.list(cwd).canvases);
+              const canvas = lists.get(cwd)!.find((c) => c.id === id);
+              return canvas ? [{ ...canvas, cwd, project, own }] : [];
+            });
+          }
+          const cwd = sessionCwd(sessionId);
+          if (!cwd) return [];
+          return canvases.list(cwd).canvases.map((c) => {
+            // One of yours that this session has on a project you picked for it.
+            const picked = canvasSessionProjects.get(`${sessionId}\n${c.id}`);
+            const there = picked ? canvases.list(picked).canvases.find((x) => x.id === c.id) : undefined;
+            return there ? { ...there, cwd: picked!, project: null, own: false } : { ...c, cwd, project: null, own: false };
+          });
+        },
+        open: (cwd, id) => canvasCall(() => canvases.open(cwd, id)),
+        view: (cwd, id, viewer, viewing) => canvases.view(cwd, id, viewer, viewing),
+      },
       companions: {
         list: () => companions.infos(),
         remoteStarted: (key) => {
@@ -6254,7 +6287,7 @@ export function createEngine(options: EngineOptions): Engine {
       const browserSites = namedSites ?? saved.browserSites;
       const browserScriptSites = namedScriptSites ?? saved.browserScriptSites;
       projects.setDefaults(root, { ...rest, ...(browserSites ? { browserSites } : {}), ...(browserScriptSites ? { browserScriptSites } : {}), ...(keepWorktrees ? { keepWorktrees } : {}), ...(instructions ? { orchestratorInstructions: instructions } : {}), ...(planInstructions ? { planModeInstructions: planInstructions } : {}), ...(toolSet === 'sessions' ? { sessionTools: 'sessions' as const } : {}), ...(canvasesOff.length ? { canvasesOff } : {}) });
-      if (namedOff !== undefined) broadcast('canvases.changed', { folder: root });
+      if (namedOff !== undefined) canvasesChanged(root);
       // Its default branch is the base branch git status compares with.
       gitStatus.settingsChanged();
       broadcast('session.accessChanged', { sessionId: null });
@@ -6938,6 +6971,7 @@ export function createEngine(options: EngineOptions): Engine {
     'canvases.useProject': ({ sessionId, id, project }) => {
       if (project) canvasSessionProjects.set(`${sessionId}\n${id}`, project);
       else canvasSessionProjects.delete(`${sessionId}\n${id}`);
+      remote?.canvasesChanged();
       return {};
     },
     'canvases.action': async ({ sessionId, canvas, project, action, input }) => {
@@ -8344,6 +8378,8 @@ export function createEngine(options: EngineOptions): Engine {
     'computers.call': async ({ computerId, method, params }) => (await requireComputers().call(computerId, method, params)) as JsonValue,
     'computers.servers': async ({ computerId, sessionId }) => ({ servers: await requireComputers().servers(computerId, sessionId) }),
     'computers.forward': async ({ computerId, sessionId }) => ({ servers: await requireComputers().forward(computerId, sessionId) }),
+    'computers.openCanvas': ({ computerId, sessionId, canvas }, context) => requireComputers().openCanvas(computerId, sessionId, canvas, context),
+    'computers.closeCanvas': ({ id }) => (computers?.closeCanvas(id), {}),
     'computers.watchPage': ({ computerId, sessionId }, context) => {
       requireComputers().pages.watch(remoteSessionKey(computerId, sessionId), context);
       return {};
@@ -8631,7 +8667,7 @@ export function createEngine(options: EngineOptions): Engine {
     },
     setCanvasPrefs: (prefs) => {
       canvasPrefs = prefs;
-      broadcast('canvases.changed', { folder: '' });
+      canvasesChanged('');
       void canvases.prefsChanged();
     },
     smokeCompanionEvent: async ({ companionId, event }) => {

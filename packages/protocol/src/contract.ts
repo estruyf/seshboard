@@ -92,7 +92,7 @@ import { PersonaDraftSchema, PersonaIdSchema, PersonaSchema } from './personaSch
 import { PromptScope, SavedPrompt, SavedPromptId, SavedPromptInput } from './savedPromptSchema.ts';
 import { GithubIssueDetail, GithubOrigin, GithubPrDetail, GithubReason, GithubSearchResult } from './github.ts';
 import { CompanionTarget, TabMode } from './companion.ts';
-import { AgentPageInput, AgentPageLine, AgentPolicySchema, DeviceName, RemoteSettings, RemoteStatus, RemoteTheme } from './remote.ts';
+import { AgentPageInput, AgentPageLine, AgentPolicySchema, DeviceName, RemoteCanvas, RemoteSettings, RemoteStatus, RemoteTheme } from './remote.ts';
 import { AGENT_LEVELS } from './agentPolicy.ts';
 import { COMPUTER_ACCESS } from './computerConstants.ts';
 import { ComputerColorSchema, ComputerEvent, ComputerMethodSchema, ComputerNameSchema, ComputerNotifySchema, ComputersStatus, ForwardedServer } from './computers.ts';
@@ -2412,6 +2412,15 @@ export const contract = {
      * when it is taken over. It ends with the watching, and when the connection drops. What is typed is never logged.
      */
     'computers.pageInput': { params: z.object({ computerId: z.string().min(1).max(100), sessionId: SessionId, input: AgentPageInput }), result: z.object({}) },
+    /**
+     * Opens a canvas of a session on another computer (`canvases.list` there): it runs there, and its page comes through
+     * a port here, open until `computers.closeCanvas` or until the window goes. `canvas` is what it is now.
+     */
+    'computers.openCanvas': {
+      params: z.object({ computerId: z.string().min(1).max(100), sessionId: SessionId, canvas: z.string().min(1).max(100) }),
+      result: z.object({ id: z.string(), url: z.string(), title: z.string().nullable(), partition: z.string(), canvas: RemoteCanvas }),
+    },
+    'computers.closeCanvas': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({}) },
     'computers.unwatchPage': { params: z.object({ computerId: z.string().min(1).max(100), sessionId: SessionId }), result: z.object({}) },
     /**
      * Continues a session in an editor's Claude Code extension: stops it here and waits for its process to exit,

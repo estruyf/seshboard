@@ -6677,6 +6677,11 @@
       "page": "canvases/overview"
     },
     {
+      "id": "feature:remote-canvases",
+      "name": "Canvases on other devices: a session's or companion's canvases open beside its chat on a paired computer, full screen on your phone and in a companion's own app (that companion's only); they run on their own computer, need trust there, and are offered when the agent opens or names one, never opened by themselves",
+      "page": "remote-access"
+    },
+    {
       "id": "feature:my-canvases",
       "name": "Your canvases: canvases in ~/.seshboard/canvases (or a folder you pick), in the activity bar's Canvases list and beside your sessions, with Trust, On and Stop when idle in Settings › Canvases, and Promote to my canvases on a project's canvas",
       "page": "canvases/overview"

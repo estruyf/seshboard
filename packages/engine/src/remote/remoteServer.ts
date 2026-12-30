@@ -21,6 +21,7 @@ import {
   toBase64Url,
   REMOTE_DESKTOP_ORIGIN,
   REMOTE_FEATURE_ACCESS,
+  REMOTE_FEATURE_CANVASES,
   REMOTE_FEATURE_STREAMS,
   REMOTE_FEATURE_SERVERS,
   REMOTE_FEATURE_TERMINALS,
@@ -183,6 +184,7 @@ const APP_FEATURES = [
   REMOTE_FEATURE_COMPANION_SEEN,
   REMOTE_FEATURE_COMPANION_OWN_ANSWER,
   REMOTE_FEATURE_COMPANION_SIMPLE,
+  REMOTE_FEATURE_CANVASES,
 ];
 /** What a computer without Full access is told. */
 export const noFullAccess = (computer: string) => new RpcError('FORBIDDEN', `${computer} doesn't give this computer Full access`);
@@ -524,7 +526,6 @@ export class RemoteServer {
   }
 
   private async streamTarget(device: RemoteDevice, request: Uint8Array): Promise<Duplex> {
-    if (this.options.devices.access(device.id) !== 'full') throw noFullAccess(this.computerName());
     if (!this.options.onStream) throw new RpcError('UNAVAILABLE', 'Update Seshboard on that computer first');
     // A stream lives as long as the connection it belongs to, which also says when that computer is gone.
     if (!this.list().some((c) => c.deviceId === device.id)) throw new RpcError('UNAVAILABLE', 'Not connected to this computer');
@@ -536,6 +537,9 @@ export class RemoteServer {
     } catch {
       throw new RpcError('INVALID_PARAMS', 'That computer could not read what the stream is for');
     }
+    // A canvas's page is what any paired device may open (`canvases.open`, which said yes to this one). Anything else is a way in: Full access.
+    const canvas = (asked as { kind?: unknown } | null)?.kind === 'canvas';
+    if (canvas ? device.kind !== 'computer' : this.options.devices.access(device.id) !== 'full') throw noFullAccess(this.computerName());
     return this.options.onStream(device, asked);
   }
 
@@ -570,7 +574,7 @@ export class RemoteServer {
           // What this client shows is remembered for as long as it is connected, per connection: `each` and the handlers read it.
           const connection = this.connections.get(ws);
           if (connection) connection.features = new Set(client.features ?? []);
-          return { app: { version: this.options.appVersion }, device: { id: known.id, name: known.name }, computer: { name: this.computerName() }, ...(known.app ? { features: APP_FEATURES } : { features: [REMOTE_FEATURE_ACCESS, ...(this.options.onStream && known.kind === 'computer' ? [REMOTE_FEATURE_STREAMS, REMOTE_FEATURE_SERVERS, REMOTE_FEATURE_TERMINALS] : []), ...(known.kind === 'computer' ? [REMOTE_FEATURE_CHANGES_EDIT, REMOTE_FEATURE_FILES_BROWSE, REMOTE_FEATURE_GIT, REMOTE_FEATURE_AGENT_BROWSER, REMOTE_FEATURE_PROJECT_ICONS] : []), REMOTE_FEATURE_ATTACHMENTS, REMOTE_FEATURE_USAGE_TOKENS, REMOTE_FEATURE_ACTIVITY, REMOTE_FEATURE_BRANCHES, REMOTE_FEATURE_WORKTREE_BASE, REMOTE_FEATURE_MARK_UNREAD, REMOTE_FEATURE_STOP_ON_DONE, REMOTE_FEATURE_PUSH_KEY, REMOTE_FEATURE_PUSH_AWAY, REMOTE_FEATURE_CLONE, REMOTE_FEATURE_COSTS, REMOTE_FEATURE_LIMITS, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, REMOTE_FEATURE_THEME, REMOTE_FEATURE_STARTED_BY, REMOTE_FEATURE_SET_MINE, REMOTE_FEATURE_UPDATE, REMOTE_FEATURE_ARCHIVED, REMOTE_FEATURE_FILES, REMOTE_FEATURE_PROJECT_FILES, REMOTE_FEATURE_COMMANDS, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_ORCHESTRATOR, REMOTE_FEATURE_AUTOMATION, REMOTE_FEATURE_AGENTS, REMOTE_FEATURE_AGENT_MESSAGES, REMOTE_FEATURE_AGENT_LINKS, REMOTE_FEATURE_PAIR_BACK, REMOTE_FEATURE_AGENTS_PEER, REMOTE_FEATURE_PROVIDER_EFFORT, REMOTE_FEATURE_APPROVAL_CHOICES, REMOTE_FEATURE_APPROVAL_CARDS, REMOTE_FEATURE_ELICITATION_FORMS, REMOTE_FEATURE_AGENT_READ_STARTED, REMOTE_FEATURE_AGENT_RELAY, REMOTE_FEATURE_SEND_REOPENS, ...(this.options.companions && known.kind !== 'computer' ? [REMOTE_FEATURE_COMPANION_RELAY_ANYWHERE] : []), ...(this.options.companions ? [REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_AGENT_COMPANIONS, REMOTE_FEATURE_COMPANION_RELAY, REMOTE_FEATURE_THREAD_RELAY, REMOTE_FEATURE_COMPANION_RELAY_MODE, REMOTE_FEATURE_COMPANION_SEEN, REMOTE_FEATURE_COMPANION_PANEL, REMOTE_FEATURE_COMPANION_CHATS, REMOTE_FEATURE_COMPANION_WORK, REMOTE_FEATURE_COMPANION_CARDS, REMOTE_FEATURE_COMPANION_OWN_ANSWER, REMOTE_FEATURE_COMPANION_SIMPLE, REMOTE_FEATURE_COMPANION_THREADS] : [])] }), appIcon: this.options.appIcon?.() ?? DEFAULT_APP_ICON };
+          return { app: { version: this.options.appVersion }, device: { id: known.id, name: known.name }, computer: { name: this.computerName() }, ...(known.app ? { features: APP_FEATURES } : { features: [REMOTE_FEATURE_ACCESS, ...(this.options.onStream && known.kind === 'computer' ? [REMOTE_FEATURE_STREAMS, REMOTE_FEATURE_SERVERS, REMOTE_FEATURE_TERMINALS] : []), ...(known.kind === 'computer' ? [REMOTE_FEATURE_CHANGES_EDIT, REMOTE_FEATURE_FILES_BROWSE, REMOTE_FEATURE_GIT, REMOTE_FEATURE_AGENT_BROWSER, REMOTE_FEATURE_PROJECT_ICONS] : []), REMOTE_FEATURE_ATTACHMENTS, REMOTE_FEATURE_USAGE_TOKENS, REMOTE_FEATURE_ACTIVITY, REMOTE_FEATURE_BRANCHES, REMOTE_FEATURE_WORKTREE_BASE, REMOTE_FEATURE_MARK_UNREAD, REMOTE_FEATURE_STOP_ON_DONE, REMOTE_FEATURE_PUSH_KEY, REMOTE_FEATURE_PUSH_AWAY, REMOTE_FEATURE_CLONE, REMOTE_FEATURE_COSTS, REMOTE_FEATURE_LIMITS, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, REMOTE_FEATURE_THEME, REMOTE_FEATURE_STARTED_BY, REMOTE_FEATURE_SET_MINE, REMOTE_FEATURE_UPDATE, REMOTE_FEATURE_ARCHIVED, REMOTE_FEATURE_FILES, REMOTE_FEATURE_PROJECT_FILES, REMOTE_FEATURE_COMMANDS, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_ORCHESTRATOR, REMOTE_FEATURE_AUTOMATION, REMOTE_FEATURE_AGENTS, REMOTE_FEATURE_AGENT_MESSAGES, REMOTE_FEATURE_AGENT_LINKS, REMOTE_FEATURE_PAIR_BACK, REMOTE_FEATURE_AGENTS_PEER, REMOTE_FEATURE_PROVIDER_EFFORT, REMOTE_FEATURE_APPROVAL_CHOICES, REMOTE_FEATURE_APPROVAL_CARDS, REMOTE_FEATURE_ELICITATION_FORMS, REMOTE_FEATURE_AGENT_READ_STARTED, REMOTE_FEATURE_AGENT_RELAY, REMOTE_FEATURE_SEND_REOPENS, REMOTE_FEATURE_CANVASES, ...(this.options.companions && known.kind !== 'computer' ? [REMOTE_FEATURE_COMPANION_RELAY_ANYWHERE] : []), ...(this.options.companions ? [REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_AGENT_COMPANIONS, REMOTE_FEATURE_COMPANION_RELAY, REMOTE_FEATURE_THREAD_RELAY, REMOTE_FEATURE_COMPANION_RELAY_MODE, REMOTE_FEATURE_COMPANION_SEEN, REMOTE_FEATURE_COMPANION_PANEL, REMOTE_FEATURE_COMPANION_CHATS, REMOTE_FEATURE_COMPANION_WORK, REMOTE_FEATURE_COMPANION_CARDS, REMOTE_FEATURE_COMPANION_OWN_ANSWER, REMOTE_FEATURE_COMPANION_SIMPLE, REMOTE_FEATURE_COMPANION_THREADS] : [])] }), appIcon: this.options.appIcon?.() ?? DEFAULT_APP_ICON };
         },
       },
       { onUnexpectedError: (method, error) => this.options.log('error', `Remote ${method} failed: ${error instanceof Error ? error.message : String(error)}`), ...(filterEvent ? { filterEvent } : {}) },

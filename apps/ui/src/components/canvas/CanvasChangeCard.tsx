@@ -14,11 +14,13 @@ export const CanvasChangeContext = createContext<((call: CanvasChangeCall) => Re
  * title, each line with the old value struck through above the new one, Show and Undo. What it says comes from the
  * canvas and is drawn as text. `onShow`/`onUndo` are left out where they can't run (a paired computer's, the phone).
  */
-export function CanvasChangeCard({ call, color, canvasName, onShow, onUndo }: {
+export function CanvasChangeCard({ call, color, canvasName, showLabel = 'Show in', onShow, onUndo }: {
   call: CanvasChangeCall;
   /** The companion's colour for its dot; null outside a companion's chat. */
   color: CompanionColor | null;
   canvasName: string;
+  /** What `onShow` does, before the canvas's name: a paired computer's canvas is only opened. */
+  showLabel?: string;
   onShow?: (() => Promise<void>) | undefined;
   onUndo?: (() => Promise<void>) | undefined;
 }) {
@@ -71,7 +73,7 @@ export function CanvasChangeCard({ call, color, canvasName, onShow, onUndo }: {
         <div className="flex min-w-0 flex-wrap items-center gap-1.5 pl-4">
           {onShow && (
             <Button size="sm" disabled={busy !== null} aria-busy={busy === 'show'} onClick={() => void run('show', onShow)} icon={busy === 'show' ? spin : undefined} className="max-w-full min-w-0" data-canvas-change-show>
-              <span className="truncate">Show in {canvasName}</span>
+              <span className="truncate">{showLabel} {canvasName}</span>
             </Button>
           )}
           {onUndo && change.undo && !undone && (

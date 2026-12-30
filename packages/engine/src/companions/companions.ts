@@ -1432,6 +1432,18 @@ export class Companions {
     return out;
   }
 
+  /** The canvases of a companion's chat for its user on another device: what it reaches, each named once; null when it is no companion's chat. */
+  sharedCanvases(sessionId: string): Array<{ id: string; cwd: string; project: string | null; own: boolean }> | null {
+    const companion = this.ofSession(sessionId);
+    if (!companion) return null;
+    const all = this.reachableCanvases(companion);
+    const own = this.canvasOf(companion);
+    const isOwn = (c: { id: string; project: string | null }) => own !== null && own.id === c.id && own.project === c.project;
+    return all
+      .filter((c) => c.source === 'project' || c.project === null || isOwn(c) || !all.some((o) => o.id === c.id && o.project === null))
+      .map((c) => ({ id: c.id, cwd: c.cwd, project: c.project && this.projectNameOf(c.project), own: isOwn(c) }));
+  }
+
   private projectNameOf(root: string): string {
     return this.deps.projects().find((p) => p.root === root)?.name ?? root;
   }

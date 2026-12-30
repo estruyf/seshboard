@@ -20,6 +20,7 @@
  * A file `elsewhere` in its folder, with the path of another demo computer's link file in it, pairs this one with that
  * one and adds Vega, a companion with a session there (`demo-vega.ts`). With a link file, what a computer's sessions
  * are sent goes to `<link file>.sent`, one JSON line each; a message with "refuse this" in it is refused.
+ * Coach and "Tidy up the release notes" have canvases (`demo-canvases.ts`); "show me" in a message there has the agent open one, and "go away" in Tidy up takes the computer out of reach for a moment.
  * `SESHBOARD_DEMO_THEME` names the built-in theme it shows (`catppuccin`, `nord`…; Demo Time without it).
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -38,6 +39,7 @@ import { RemoteHub, type RemotePipelines, type SharedGit, type SharedGitMethod }
 import { SessionOrigins } from '../packages/engine/src/remote/sessionOrigins.ts';
 import { CODEX_MODES } from '../packages/engine/src/providers/codex/codexModes.ts';
 import { COACH, COACH_CHAT, COACH_PROMPT, coach, coachProject, coachPrompt, coachSessions, coachTranscript } from './demo-coach.ts';
+import { demoCanvases, showsCanvas } from './demo-canvases.ts';
 import { NOVA_QUESTION, NOVA_ROOT, novaTranscript } from './demo-nova.ts';
 import { VEGA, VEGA_CHAT, vega, vegaSession, vegaTranscript } from './demo-vega.ts';
 import { demoTerminals } from './demo-terminals.ts';
@@ -800,11 +802,13 @@ const deliver = (sessionId: string, message: string): string => {
   suggestions.delete(sessionId);
   // Coach's chat keeps what you send, so a reply shows with its quote.
   if (sessionId === COACH_CHAT) {
-    coachSays({ ...text(uuid, 'user', message, 0), timestamp: Date.now() }, { ...text(`${uuid}-reply`, 'assistant', 'Noted.', 0), timestamp: Date.now() });
+    coachSays({ ...text(uuid, 'user', message, 0), timestamp: Date.now() }, ...(/show me/i.test(message) ? showsCanvas(Date.now()) : [{ ...text(`${uuid}-reply`, 'assistant', 'Noted.', 0), timestamp: Date.now() }]));
     return uuid;
   }
   for (const listener of watchers.get(sessionId) ?? []) listener({ sessionId, mode: 'append', messages: [text(uuid, 'user', message, 0)], error: null } as TranscriptUpdate);
-  streamReply(sessionId);
+  if (sessionId === CANVAS_SESSION && /go away/i.test(message)) setTimeout(goAway, 200);
+  if (sessionId === CANVAS_SESSION && /show me/i.test(message)) for (const listener of watchers.get(sessionId) ?? []) listener({ sessionId, mode: 'append', messages: showsCanvas(Date.now()), error: null } as TranscriptUpdate);
+  else streamReply(sessionId);
   return uuid;
 };
 
@@ -872,7 +876,11 @@ const coachAnswered = (choice: string) => {
 let elsewhereId: string | null = null;
 const demoSeen: Record<string, number> = {};
 const demoRelays: import('@seshboard/protocol').CompanionRelay[] = [];
-const terminals = demoTerminals({ cwd: projectDir, site: SITE_URL, sessions: () => SESSIONS.map((s) => s.id), log: process.env.SESHBOARD_DEMO_LINK_FILE ? `${process.env.SESHBOARD_DEMO_LINK_FILE}.typed` : null, onChange: () => hub.terminalsChanged(), onDrop: () => void hub.configure({ enabled: false }).then(() => setTimeout(() => void hub.configure({ enabled: true }), 2_500)), onSessionsOnly: () => hub.status().devices.forEach((device) => device.kind === 'computer' && hub.setAccess(device.id, 'sessions')) });
+/** Out of reach for a moment, then back. */
+function goAway(): void {
+  void hub.configure({ enabled: false }).then(() => setTimeout(() => void hub.configure({ enabled: true }), 2_500));
+}
+const terminals = demoTerminals({ cwd: projectDir, site: SITE_URL, sessions: () => SESSIONS.map((s) => s.id), log: process.env.SESHBOARD_DEMO_LINK_FILE ? `${process.env.SESHBOARD_DEMO_LINK_FILE}.typed` : null, onChange: () => hub.terminalsChanged(), onDrop: goAway, onSessionsOnly: () => hub.status().devices.forEach((device) => device.kind === 'computer' && hub.setAccess(device.id, 'sessions')) });
 /** The git button of every session there: one commit to pull, two to push, and a pull request with a failing check once it is made. */
 const demoGit = { behind: 1, ahead: 2, pr: false };
 const DEMO_PR = { number: 214, url: 'https://github.com/acme/harbor-api/pull/214' };
@@ -920,6 +928,9 @@ const demoAgentPage = (sessionId: string) =>
 const agentPageActs: string[] = [];
 let agentPageDone = () => {};
 
+/** The session with canvases, next to Coach's chat. */
+const CANVAS_SESSION = 'a0000000-0000-4000-8000-000000000006';
+const canvases = demoCanvases(dir, COACH_CHAT, [COACH_CHAT, CANVAS_SESSION], () => hub.canvasesChanged());
 const hub: RemoteHub = new RemoteHub({
   db: cache.db,
   appState,
@@ -937,6 +948,7 @@ const hub: RemoteHub = new RemoteHub({
   // `native`, as the engine resolves paths: on Windows the other one keeps a short name (`RUNNER~1`) in the temp folder.
   scratchpadRoots: async () => [realpathSync.native(dir)],
   terminals,
+  canvases: canvases.shared,
   sessionFolder: () => projectDir,
   watchTranscript: (sessionId, listener) => {
     const set = watchers.get(sessionId) ?? new Set();
@@ -1318,7 +1330,7 @@ const stop = () => {
   computers.stop();
   hub.stop();
   cache.close();
-  process.exit(0);
+  void canvases.stop().finally(() => process.exit(0));
 };
 process.on('SIGINT', stop);
 process.on('SIGTERM', stop);
