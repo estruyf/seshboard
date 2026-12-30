@@ -167,6 +167,10 @@ describe('Clone from GitHub', () => {
     appState.set(ASK_TRUST_KEY, []);
     expect(service.trustNeeded(join(target, 'src'), target)).toMatchObject({ root: target });
     expect(service.trustNeeded(folder)).toBeNull();
+    // Asking about a folder that brings nothing answers nothing, and an answer for the folder it is in isn't one for a clone.
+    expect(appState.get(ASK_TRUST_KEY)).toEqual([]);
+    service.trust(folder);
+    expect(service.trustNeeded(target)).toMatchObject({ root: target });
     service.trust(target);
     expect(service.trustNeeded(join(target, 'src'), target)).toBeNull();
   });

@@ -1,5 +1,7 @@
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import type { BrowserWindow } from 'electron';
-import { settle, waitInPage } from './pageDriver.ts';
+import { setFieldValue, settle, waitInPage } from './pageDriver.ts';
 
 /** What the step needs from main. */
 export interface CacheResetSmoke {
@@ -8,6 +10,8 @@ export interface CacheResetSmoke {
   setAppState(key: string, value: unknown): void;
   /** Reloads the window (its ready report is expected). */
   reload(): void;
+  /** The session the steps work in; nothing runs in it. */
+  sessionId: string | null;
 }
 
 const js = (win: BrowserWindow, code: string) => win.webContents.executeJavaScript(code);
@@ -33,8 +37,40 @@ export async function runCacheResetStep(win: BrowserWindow, deps: CacheResetSmok
     if (!(await loaded())) return 'the sessions did not load again';
     await settle(win);
     if (await js(win, `Boolean(${NOTICE})`)) return 'the notice came back after Dismiss';
-    return 'ok: it names what is gone, what is off and the old file, and stays away after Dismiss';
+    const trust = await askedInSession(win, deps);
+    if (trust) return trust;
+    return 'ok: it names what is gone, what is off and the old file, and stays away after Dismiss; a message in a session asks the trust question again';
   } finally {
     deps.setAppState('cache.reset', null);
+  }
+}
+
+/**
+ * With the list of clones gone too, a message to a session whose project brings a hook asks the trust question; Cancel
+ * sends nothing and keeps the message. Only in the demo home, as it writes the hook there. What went wrong, or null.
+ */
+async function askedInSession(win: BrowserWindow, deps: CacheResetSmoke): Promise<string | null> {
+  if (!process.env.SESHBOARD_SMOKE_DEMO) return null;
+  const view = `[data-current-session="${deps.sessionId}"][data-project-root]`;
+  await js(win, `document.querySelector('[data-session-list] [data-session-id="${deps.sessionId}"]').click()`);
+  if (!(await waitInPage(win, `document.querySelector('${view} [data-composer]')`, 5_000))) return 'the session did not open again';
+  const root = String(await js(win, `document.querySelector('${view}').dataset.projectRoot`));
+  const settings = join(root, '.claude', 'settings.local.json');
+  if (existsSync(settings)) return `${settings} is there already`;
+  const [box, dialog] = [`document.querySelector('${view} [data-composer]')`, "document.querySelector('[data-clone-trust]')"];
+  mkdirSync(join(root, '.claude'), { recursive: true });
+  writeFileSync(settings, JSON.stringify({ hooks: { SessionStart: [{ hooks: [{ type: 'command', command: 'echo smoke' }] }] } }));
+  deps.setAppState('clone.askTrust', []);
+  try {
+    await setFieldValue(win, `${view} [data-composer]`, 'Smoke: never sent');
+    await js(win, `document.querySelector('${view} [data-composer-submit]').click()`);
+    if (!(await waitInPage(win, `${dialog}?.innerText.includes('echo smoke')`, 5_000))) return 'a message in a session did not ask about the hook its project brings';
+    await js(win, "document.querySelector('[data-clone-trust-cancel]').click()");
+    if (!(await waitInPage(win, `!${dialog} && ${box}.value === 'Smoke: never sent'`, 3_000))) return 'Cancel lost the message';
+    return null;
+  } finally {
+    await setFieldValue(win, `${view} [data-composer]`, '');
+    deps.setAppState('clone.askTrust', null);
+    rmSync(settings);
   }
 }

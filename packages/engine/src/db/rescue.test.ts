@@ -9,7 +9,7 @@ import { openCacheDatabase, schemaVersion, type CacheDatabase } from './database
 import { migrations } from './migrations.ts';
 import { AgentAccess } from '../remote/agentAccess.ts';
 import { AutomationSettingsStore } from '../triggers/automationSettings.ts';
-import { copyChoices, RESCUED } from './rescue.ts';
+import { copyChoices, mayPass, RESCUED } from './rescue.ts';
 
 const dirs: string[] = [];
 const open: Array<{ close(): void }> = [];
@@ -392,13 +392,24 @@ describe('a damaged cache', () => {
     expect(rows(cache, 'SELECT * FROM sync_base')).toEqual([]);
   });
 
-  it('works on an empty cache that isn’t kept after an error that may pass, and tries again on the next starts, but not without end', () => {
+  /** One run of the engine on `path`: what it found, and its note about the damaged file after it. */
+  const startOn = (path: string) => {
+    const cache = openCacheDatabase(path);
+    cache.started();
+    const found = { path: cache.path, fallback: cache.fallback !== null, notice: reset(cache), flags: rows(cache, 'SELECT id FROM session_flags'), asksTrust: createAppStateStore(cache.db).get('clone.askTrust'), note: existsSync(`${path}.damaged`) ? readFileSync(`${path}.damaged`, 'utf8') : null };
+    cache.db.exec("INSERT INTO session_flags (id) VALUES ('not kept')");
+    cache.close();
+    return found;
+  };
+
+  it('works on an empty cache that isn’t kept while the damaged one is in use, however many starts that takes', () => {
     const path = tempPath();
     cacheWith(path, choices);
     damage(path);
     const aside = `${path}.broken-5`;
     renameSync(path, aside);
-    writeFileSync(`${path}.damaged`, 'cache.sqlite.broken-5');
+    // Two starts failed for another reason: this one would be the last.
+    writeFileSync(`${path}.damaged`, 'cache.sqlite.broken-5\n\n');
     const locked = <T>(run: () => T): T => {
       const holder = new DatabaseSync(aside, { defensive: false } as object);
       holder.exec('PRAGMA writable_schema = ON; PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT');
@@ -408,27 +419,87 @@ describe('a damaged cache', () => {
         holder.close();
       }
     };
-    const start = () => {
-      const cache = openCacheDatabase(path);
-      cache.started();
-      const found = { path: cache.path, fallback: cache.fallback !== null, notice: reset(cache), flags: rows(cache, 'SELECT id FROM session_flags') };
-      cache.db.exec("INSERT INTO session_flags (id) VALUES ('not kept')");
-      cache.close();
-      return found;
-    };
-    const without = { path: `${path}.temporary`, fallback: true, notice: { file: aside, kept: false, state: 'temporary' }, flags: [] };
+    const start = () => startOn(path);
+    // Which clones wait for the trust question isn't known there either.
+    const without = { path: `${path}.temporary`, fallback: true, notice: { file: aside, kept: false, state: 'temporary' }, flags: [], asksTrust: [], note: 'cache.sqlite.broken-5' };
     expect(locked(start)).toMatchObject(without);
     expect(existsSync(path)).toBe(false);
     // Nothing of that run is in the next one.
     expect(locked(start)).toMatchObject(without);
     expect(start()).toMatchObject({ path, fallback: false, notice: { kept: true, lost: [] }, flags: [{ id: 's1' }] });
     expect(existsSync(`${path}.temporary`)).toBe(false);
-
-    // Still in use on the third start: what can't be read is given up, and the notice says so.
-    rmSync(path);
-    writeFileSync(`${path}.damaged`, 'cache.sqlite.broken-5\n2');
-    expect(locked(start)).toMatchObject({ path, fallback: false, notice: { file: aside, kept: false, lost: Object.keys(RESCUED) } });
   }, 40_000);
+
+  it('keeps your choices through any number of starts on a full disk, and rescues them once there is room', () => {
+    const path = tempPath();
+    cacheWith(path, (db) => {
+      choices(db);
+      db.prepare('INSERT INTO app_state (key, value) VALUES (?, ?)').run('long', JSON.stringify('z'.repeat(400_000)));
+    });
+    const empty = `${path}.empty`;
+    cacheWith(empty, () => {});
+    const room = readFileSync(empty).length / PAGE + 5;
+    damage(path);
+    renameSync(path, `${path}.broken-5`);
+    writeFileSync(`${path}.damaged`, 'cache.sqlite.broken-5\n\n');
+    // Room for the new cache's tables, but not for the rows.
+    const exec = DatabaseSync.prototype.exec;
+    const full = vi.spyOn(DatabaseSync.prototype, 'exec').mockImplementation(function (this: DatabaseSync, sql) {
+      exec.call(this, sql);
+      if (this.location()?.endsWith('.new')) exec.call(this, `PRAGMA max_page_count = ${room}`);
+    });
+    for (let i = 0; i < 4; i++) {
+      expect(startOn(path)).toMatchObject({ path: `${path}.temporary`, notice: { state: 'temporary' }, note: 'cache.sqlite.broken-5' });
+      expect([existsSync(path), existsSync(`${path}.new`)]).toEqual([false, false]);
+    }
+    full.mockRestore();
+    expect(startOn(path)).toMatchObject({ path, fallback: false, notice: { kept: true, lost: [] }, flags: [{ id: 's1' }] });
+  }, 40_000);
+
+  it('knows which causes pass: a file in use, a full disk, no access now', () => {
+    const passes = [{ errcode: 5 }, { errcode: 261 }, { errcode: 6 }, { errcode: 13 }, { errcode: 14 }, ...['ENOSPC', 'EBUSY', 'EPERM', 'EACCES'].map((code) => ({ code }))];
+    expect(passes.filter((error) => !mayPass(error))).toEqual([]);
+    expect([{ errcode: 11 }, { errcode: 1 }, { errcode: 10 }, { code: 'ENOENT' }, new Error('odd'), null].filter(mayPass)).toEqual([]);
+  });
+
+  it('gives up what it can’t read on the third start that fails for a reason nobody knows', () => {
+    const path = tempPath();
+    writeFileSync(`${path}.broken-5`, 'x');
+    writeFileSync(`${path}.damaged`, 'cache.sqlite.broken-5');
+    const exec = DatabaseSync.prototype.exec;
+    const odd = vi.spyOn(DatabaseSync.prototype, 'exec').mockImplementation(function (this: DatabaseSync, sql) {
+      if (sql === 'PRAGMA writable_schema = ON') throw new Error('odd');
+      exec.call(this, sql);
+    });
+    expect([startOn(path).path, startOn(path).path, startOn(path).path]).toEqual([`${path}.temporary`, `${path}.temporary`, path]);
+    odd.mockRestore();
+  }, 40_000);
+
+  it('starts on the temporary cache too when the side file beside a newer cache is the damaged one', () => {
+    const path = tempPath();
+    cacheWith(path, (db) => db.exec(`PRAGMA user_version = ${migrations.length + 1}`));
+    writeFileSync(`${path}.broken-5`, 'x');
+    writeFileSync(`${path}.v${migrations.length}.damaged`, 'cache.sqlite.broken-5');
+    const exec = DatabaseSync.prototype.exec;
+    const odd = vi.spyOn(DatabaseSync.prototype, 'exec').mockImplementation(function (this: DatabaseSync, sql) {
+      if (sql === 'PRAGMA writable_schema = ON') throw new Error('odd');
+      exec.call(this, sql);
+    });
+    const cache = reopen(path);
+    odd.mockRestore();
+    expect([cache.path, cache.fallback?.newerSchema, reset(cache).state]).toEqual([`${path}.temporary`, migrations.length + 1, 'temporary']);
+  });
+
+  it.each(['get', 'all', 'run'] as const)('hears of damage that %s meets', (how) => {
+    const path = tempPath();
+    const roots = cacheWith(path, choices);
+    breakPages(path, () => [roots.loose_ends!]);
+    const cache = reopen(path);
+    const heard = vi.fn();
+    cache.onDamaged(heard);
+    expect(() => cache.db.prepare('SELECT * FROM loose_ends')[how]()).toThrow(/malformed/);
+    expect(heard).toHaveBeenCalledOnce();
+  });
 
   it('doesn’t take a full disk for rows that can’t be read', () => {
     const path = tempPath();
@@ -437,7 +508,8 @@ describe('a damaged cache', () => {
     open.push(old, full);
     for (const migration of migrations) full.exec(migration);
     full.exec(`PRAGMA max_page_count = ${(full.prepare('PRAGMA page_count').get() as { page_count: number }).page_count + 5}`);
-    expect(() => copyChoices(old, full)).toThrow(/full/);
+    // On the last try either.
+    for (const lastTry of [false, true]) expect(() => copyChoices(old, full, lastTry)).toThrow(/full/);
   });
 
   it('gives up only the row on the last try when an error it doesn’t know keeps coming back', () => {

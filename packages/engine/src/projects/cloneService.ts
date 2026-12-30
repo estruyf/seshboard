@@ -96,26 +96,31 @@ export class CloneService {
    * Whether Claude Code may not start in `cwd` yet: it is in a cloned repository (or `main`, its main checkout, is)
    * that brings hooks, MCP servers or settings that run something, and the trust question isn't answered. Claude Code
    * loads a project's settings without the question its CLI asks, so every start goes through this, not only Start
-   * in the clone form: closing the form and starting from the palette would otherwise skip it. A repository that no
-   * longer brings anything is let go.
+   * in the clone form: closing the form and starting from the palette would otherwise skip it. A repository in the list
+   * that no longer brings anything is let go.
    */
   trustNeeded(cwd: string, main: string = cwd): TrustNeeded | null {
     const roots = this.untrusted();
     const inside = (r: string) => isSameOrInside(cwd, r) || isSameOrInside(main, r);
     const answered = this.list(ASK_TRUST_KEY);
-    const root = roots.find(inside) ?? (answered && !answered.some(inside) ? main : undefined);
+    // The folder itself: an answer for the folder your projects are in says nothing about a clone in it.
+    const root = roots.find(inside) ?? (answered && !answered.includes(main) ? main : undefined);
     if (!root) return null;
     const brings = readRepoBrings(root);
     if (bringsAnything(brings)) return { root, brings };
-    this.trust(root);
+    this.letGo(root);
     return null;
+  }
+
+  private letGo(root: string): void {
+    const roots = this.untrusted();
+    const rest = roots.filter((r) => !(isSameOrInside(r, root) && isSameOrInside(root, r)));
+    if (rest.length !== roots.length) this.options.appState.set(UNTRUSTED_KEY, rest);
   }
 
   /** The trust question for a cloned repository was answered with Start anyway. */
   trust(root: string): void {
-    const roots = this.untrusted();
-    const rest = roots.filter((r) => !(isSameOrInside(r, root) && isSameOrInside(root, r)));
-    if (rest.length !== roots.length) this.options.appState.set(UNTRUSTED_KEY, rest);
+    this.letGo(root);
     const answered = this.list(ASK_TRUST_KEY);
     if (answered && !answered.includes(root)) this.options.appState.set(ASK_TRUST_KEY, [...answered, root]);
   }

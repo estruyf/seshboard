@@ -2152,6 +2152,23 @@ describe('engine over a MessagePort', () => {
       await expect(engine.deleteArchivedNow()).resolves.toMatchObject({ deleted: 2 });
     });
 
+    it('cleans up no worktrees by itself while pins may be lost with a damaged cache, until you dismiss the notice', async () => {
+      const { client } = connect({ source });
+      await ready(client);
+      await client.call('appState.set', { key: CACHE_RESET_KEY, value: { file: '/x', kept: true, lost: ['pins and session details'], off: [] } });
+      const { next } = await client.call('worktreeCleanup.save', { enabled: true, repeat: 'daily', time: '00:00' });
+      const clock = vi.spyOn(Date, 'now');
+      cleanups.push(() => clock.mockRestore());
+      // Any change makes the scheduler look.
+      const lookAt = (at: number) => (clock.mockReturnValue(at), client.call('worktreeCleanup.save', { deleteBranches: false }));
+      await lookAt(next!.at + 1_000);
+      await new Promise((resolve) => setTimeout(resolve, 50));
+      await client.call('appState.set', { key: CACHE_RESET_KEY, value: null });
+      await lookAt(next!.at + 2_000);
+      for (let i = 0; i < 100 && (await client.call('worktreeCleanup.history', {})).runs.length === 0; i++) await new Promise((resolve) => setTimeout(resolve, 20));
+      expect((await client.call('worktreeCleanup.history', {})).runs).toMatchObject([{ how: 'schedule', startedAt: next!.at + 2_000 }]);
+    });
+
     it.each<[string, (path: string) => void]>([
       ['it works on a side file, which has no pins', (path) => {
         const db = new DatabaseSync(path);

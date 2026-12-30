@@ -444,7 +444,7 @@ describe('when it runs', () => {
     expect(last.store.runs()).toHaveLength(3);
   }, 60_000);
 
-  it('stops before the next worktree when it is turned off, and when Seshboard quits', async () => {
+  it('stops before the next worktree when it is turned off or held, and when Seshboard quits', async () => {
     await merged('a');
     await merged('b');
     const w = world();
@@ -454,6 +454,17 @@ describe('when it runs', () => {
     w.cleanup.check();
     await settled(w);
     expect(w.store.runs()[0]).toMatchObject({ how: 'schedule', removed: 1, interrupted: false });
+
+    // The cache turns out damaged at its first worktree: the other one stays.
+    await merged('c');
+    let held = false;
+    const h = world({ held: () => held });
+    h.cleanup.save({ enabled: true, repeat: 'daily', time: '00:00' });
+    h.set({ size: async () => ((held = true), 1) });
+    h.clock.now = w.clock.now + DAY;
+    h.cleanup.check();
+    await settled(h);
+    expect(h.store.runs()[0]).toMatchObject({ how: 'schedule', removed: 1 });
 
     const q = world();
     q.set({ size: async () => (q.cleanup.close(), 1) });

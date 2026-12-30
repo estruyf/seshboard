@@ -39,3 +39,14 @@ export async function trustRepository(client: EngineClient, needed: TrustNeeded)
   if (start) await client.call('projects.trustClone', { root: needed.root });
   return start;
 }
+
+/** Runs `start`, which brings an existing session back; when the engine holds it for the trust question, asks it and runs it again. Null when the person cancelled. */
+export async function askingTrust<T>(client: EngineClient, start: () => Promise<T>): Promise<T | null> {
+  try {
+    return await start();
+  } catch (error) {
+    const needed = trustNeededOf(error);
+    if (!needed) throw error;
+    return (await trustRepository(client, needed)) ? start() : null;
+  }
+}

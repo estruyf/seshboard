@@ -53,12 +53,22 @@ export function isCorruptionError(error: unknown): boolean {
 
 /**
  * Whether trying again would fail the same way: damage, a number Node can't hold, or rows the schema or a migration
- * refuses (SQLITE_ERROR, SQLITE_CONSTRAINT, SQLITE_MISMATCH). Anything else (a full disk, a file in use) may pass, so
- * it doesn't cost a row at once (`RESCUE_TRIES`).
+ * refuses (SQLITE_ERROR, SQLITE_CONSTRAINT, SQLITE_MISMATCH). Anything else doesn't cost a row at once: it never does
+ * when it is known to pass (`mayPass`), and only on the last try when it isn't (`RESCUE_TRIES`).
  */
 export function failsForGood(error: unknown): boolean {
   const { errcode, code } = (error ?? {}) as { errcode?: unknown; code?: unknown };
   return isCorruptionError(error) || code === 'ERR_OUT_OF_RANGE' || [1, 19, 20].includes(Number(errcode) & 0xff);
+}
+
+/**
+ * Whether the cause goes away without anything being wrong with the file: a full disk, a file in use or one that can't be
+ * opened now (SQLITE_BUSY, _LOCKED, _FULL and _CANTOPEN, and what the file system says). Nothing is given up for these,
+ * however many starts it takes.
+ */
+export function mayPass(error: unknown): boolean {
+  const { errcode, code } = (error ?? {}) as { errcode?: unknown; code?: unknown };
+  return [5, 6, 13, 14].includes(Number(errcode) & 0xff) || ['ENOSPC', 'EBUSY', 'EPERM', 'EACCES'].includes(String(code));
 }
 
 /** Opens a damaged cache to read from. Without `writable_schema`, one bad entry in its list of tables hides them all. */
@@ -161,9 +171,9 @@ export interface Copied {
   tables: string[];
 }
 
-/** Copies what can be read of your choices from a damaged cache into a new one at the same schema version. `lastTry`: an error that may pass costs its row too. */
+/** Copies what can be read of your choices from a damaged cache into a new one at the same schema version. `lastTry`: an error nobody knows costs its row too. */
 export function copyChoices(old: DatabaseSync, db: DatabaseSync, lastTry = false): Copied {
-  const skips = (error: unknown) => lastTry || failsForGood(error);
+  const skips = (error: unknown) => failsForGood(error) || (lastTry && !mayPass(error));
   const until = Date.now() + SEARCH_MS;
   let kept = false;
   const copy = (table: string): boolean => {

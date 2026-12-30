@@ -1,10 +1,10 @@
-import { copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { appendFileSync, copyFileSync, existsSync, mkdirSync, readFileSync, renameSync, rmSync, statSync, truncateSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { CACHE_RESET_KEY, type CacheReset } from '@seshboard/protocol';
 import { createAppStateStore } from './appState.ts';
 import { migrations } from './migrations.ts';
-import { checkChoices, copyChoices, failsForGood, isCorruptionError, openDamaged, RESCUED, turnOffAfterLoss, type Copied } from './rescue.ts';
+import { checkChoices, copyChoices, failsForGood, isCorruptionError, mayPass, openDamaged, RESCUED, turnOffAfterLoss, type Copied } from './rescue.ts';
 
 export { isCorruptionError };
 
@@ -136,11 +136,11 @@ const replacementName = (path: string) => `${path}.new`;
 /** What `readNote` reads. */
 const noteName = (path: string) => `${path}.damaged`;
 
-/** What an earlier start left to do: make a new cache because this one is damaged (`aside` empty), or finish the rescue from that file, tried `tries` times. Null: nothing. */
+/** What an earlier start left to do: make a new cache because this one is damaged (`aside` empty), or finish the rescue from that file, tried `tries` times (a line each). Null: nothing. */
 function readNote(path: string): { aside: string; tries: number } | null {
   try {
-    const [aside = '', tries] = readFileSync(noteName(path), 'utf8').split('\n');
-    return { aside, tries: Number(tries) || 0 };
+    const [aside = '', ...tries] = readFileSync(noteName(path), 'utf8').split('\n');
+    return { aside, tries: tries.length };
   } catch {
     return null;
   }
@@ -174,19 +174,20 @@ function moveIntoPlace(made: string, path: string): void {
   }
 }
 
-/** How many starts try a rescue that fails for a reason that may pass, before what can't be read then is given up. */
+/** How many starts try a rescue that fails for a reason nobody knows, before what can't be read then is given up. */
 const RESCUE_TRIES = 3;
 
 /**
  * Makes a new cache at `path` with what can be read of your choices in the `damaged` one, which is kept. It is made next
  * to it and moved into place when it is done, so going down on the way starts it again on the next launch. So does a
- * failure that may pass, such as a full disk, up to `RESCUE_TRIES` times.
+ * failure that passes, such as a full disk (`mayPass`), and any other one up to `RESCUE_TRIES` times.
  */
 function rebuild(path: string, damaged: string): DatabaseSync {
   // Whatever went wrong before, never leave the old WAL here: SQLite would read it into the new cache.
   moveSideFiles(path, damaged);
   const tries = (readNote(path)?.tries ?? 0) + 1;
-  writeFileSync(noteName(path), `${basename(damaged)}\n${tries}`);
+  // Added to it: writing it again on a full disk could leave it empty, and with it nothing that names the damaged file.
+  appendFileSync(noteName(path), '\n');
   const lastTry = tries >= RESCUE_TRIES;
   const made = replacementName(path);
   const make = (fill: (db: DatabaseSync) => Copied) => {
@@ -216,6 +217,12 @@ function rebuild(path: string, damaged: string): DatabaseSync {
       }
     });
   } catch (error) {
+    if (mayPass(error)) {
+      // This try doesn't count, and what it wrote makes room for the temporary cache.
+      truncateSync(noteName(path), basename(damaged).length);
+      remove(made, ...SIDE_FILES.map((suffix) => `${made}${suffix}`));
+      throw error;
+    }
     if (!lastTry && !failsForGood(error)) throw error;
     // Nothing in it can be read (it is no database at all), or its rows don't survive the migrations.
     make(nothingKept);
@@ -300,26 +307,28 @@ function watchDamage(db: DatabaseSync, damaged: () => void): void {
  */
 export function openCacheDatabase(path: string): CacheDatabase {
   mkdirSync(dirname(path), { recursive: true });
-  let db: DatabaseSync;
-  let usedPath = path;
-  let recovered: boolean;
   let fallback: CacheDatabase['fallback'] = null;
   const temporary = `${path}.temporary`;
+  const openOrTemporary = (file: string) => {
+    try {
+      const opened = { ...openOrRebuild(file), usedPath: file };
+      remove(temporary, ...SIDE_FILES.map((suffix) => `${temporary}${suffix}`));
+      return opened;
+    } catch (error) {
+      if (!(error instanceof RescueLater)) throw error;
+      fallback = { reason: error.message, newerSchema: fallback?.newerSchema ?? null };
+      return { db: openTemporary(temporary, error.file), recovered: false, usedPath: temporary };
+    }
+  };
+  let opened: ReturnType<typeof openOrTemporary>;
   try {
-    ({ db, recovered } = openOrRebuild(path));
-    remove(temporary, ...SIDE_FILES.map((suffix) => `${temporary}${suffix}`));
+    opened = openOrTemporary(path);
   } catch (error) {
     fallback = { reason: (error as Error).message, newerSchema: error instanceof NewerSchemaError ? error.version : null };
-    if (error instanceof RescueLater) {
-      usedPath = temporary;
-      db = openTemporary(temporary, error.file);
-      recovered = false;
-    } else {
-      // One side file per schema version, so going back to an older build keeps its own choices between launches.
-      usedPath = `${path}.v${migrations.length}`;
-      ({ db, recovered } = openOrRebuild(usedPath));
-    }
+    // One side file per schema version, so going back to an older build keeps its own choices between launches.
+    opened = openOrTemporary(`${path}.v${migrations.length}`);
   }
+  const { db, recovered, usedPath } = opened;
   const { version } = db.prepare('SELECT sqlite_version() AS version').get() as { version: string };
   let running = false;
   let damaged = false;
