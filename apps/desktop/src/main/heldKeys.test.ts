@@ -89,6 +89,14 @@ it('sends them before a key typed in the window, which has the keyboard again bu
   sent.push('c');
   vi.advanceTimersByTime(10);
   expect(sent).toEqual(['a>window', 'b>window', 'c']);
+  // And again at the next press.
+  has.keyboard = true;
+  held.hold(1, WINDOW);
+  type(1, 'd');
+  has.keyboard = false;
+  held.first(WINDOW);
+  sent.push('e');
+  expect(sent.slice(3)).toEqual(['d>window', 'e']);
 });
 
 it('sends the keys of one page only, when the window hears of each on its way', () => {
