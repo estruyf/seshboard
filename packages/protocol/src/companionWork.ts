@@ -3,9 +3,9 @@ import type { OrchestratorToolSpec } from './orchestrator.ts';
 import { nextRuns, parseTime, type ScheduleRule } from './schedules.ts';
 
 /*
- * How a companion works for you (#424, boards 11, 12, 23): On demand (only when you message it), Check in (a daily
+ * How a companion works for you (#424, boards 11, 12, 23): On demand (when you message it), Check in (a daily
  * brief and cards for events; it asks, never starts anything) or Proactive (like Check in, and acts on what it finds,
- * within its rules). It replaces the background look: the brief runs on the look's scheduler, behind `lookHold`, quiet
+ * within its rules). Its duties run in every mode, each behind its own switch. It replaces the background look: the brief runs on the look's scheduler, behind `lookHold`, quiet
  * hours and two daily limits. Times are local, never UTC. Pure, shared by the engine and the windows.
  */
 
@@ -15,7 +15,7 @@ export const isWorkMode = (value: unknown): value is WorkMode => (WORK_MODES as 
 
 /** Each choice's title and its one line. */
 export const WORK_MODE_TEXT: Record<WorkMode, { label: string; line: string }> = {
-  'on-demand': { label: 'On demand', line: 'Works only when you message it.' },
+  'on-demand': { label: 'On demand', line: 'Works when you message it, and does the duties you give it.' },
   'check-in': { label: 'Check in', line: 'Brings you a daily brief and tells you about events. Asks, never starts anything.' },
   proactive: { label: 'Proactive', line: 'Like Check in, and acts on what it finds, within its rules.' },
 };

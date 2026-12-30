@@ -14,7 +14,9 @@ export interface CanvasOverview {
   icon: ReactNode;
   name: string;
   changes: readonly { call: CanvasChangeCall; at: number | null }[];
-  /** Null where it can't be shown (a paired computer's). */
+  /** Why it can't be shown here (an older Seshboard on its computer). */
+  note?: string | null;
+  /** Null where it can't be shown. */
   onOpen: (() => void) | null;
   onShow: ((call: CanvasChangeCall) => void) | null;
 }
@@ -122,6 +124,7 @@ export function OverviewTab({ hidden, canvas }: { hidden: boolean; canvas: Canva
                 {canvas.changes[0] ? `Last changed by ${chat.companion.name}${canvas.changes[0].at !== null ? ` · ${shortAge(canvas.changes[0].at, chat.now)}` : ''}` : 'Not changed in this chat yet'}
               </span>
             </p>
+            {canvas.note && <p className="mt-1 text-ui text-muted" data-overview-canvas-note>{canvas.note}</p>}
             {canvas.changes.length > 0 && (
               <ul className="mt-1 grid min-w-0">
                 {canvas.changes.slice(0, 3).map(({ call, at }) => (

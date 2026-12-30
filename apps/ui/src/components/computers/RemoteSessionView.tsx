@@ -12,7 +12,11 @@ import { useMidTurnReplies } from '../../state/midTurnReplies.ts';
 import { useChangesPanel, useSessionChanges } from '../../state/changesPanelStore.ts';
 import { askThrough, closeAsk, newAskThread, openAskThrough, pickAskThread, retryAskThrough, useAsk, useSessionAsk, type AskBackend } from '../../state/askStore.ts';
 import { toggleTerminalPanel, useRightPanel, useRightTab, useShownTab, useSidePanelFull } from '../../state/rightPanelStore.ts';
-import { panelWidthFor, rightPanel } from '../ask/askWidth.ts';
+import { canvasOfTab, canvasTab, panelWidthFor, rightPanel } from '../ask/askWidth.ts';
+import { useCanvasPanels } from '../../state/canvasPanelStore.ts';
+import { CanvasIcon } from '../canvas/CanvasIcon.tsx';
+import { RemoteCanvasOffer, RemoteCanvasPanel } from './RemoteCanvasPanel.tsx';
+import { useRemoteCanvases } from './useRemoteCanvases.ts';
 import { CHAT_COLUMN, COMPANION_CHAT_INSET, COMPANION_SCROLL } from '../transcript/chatColumn.ts';
 import { ToolRail, useRailItems, type RailButton, type RailItem } from '../transcript/ToolRail.tsx';
 import { railEntries, railLabel, railStep, railToolState, type RailAvailable, type RailToolId } from '../transcript/toolRail.ts';
@@ -60,7 +64,7 @@ import { RemoteRunCard } from './RemoteRunCard.tsx';
 import { useComputers } from '../../state/computersStore.ts';
 import { pipelineMeta, REMOTE_FEATURE_COMMANDS, REMOTE_FEATURE_FILES, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, runIsActive, runOfParent, runOfStep, type RemotePipeline, type RemoteRunState } from '@seshboard/protocol/client';
 import { useRemoteCatchUpActions } from './useRemoteCatchUpActions.tsx';
-import type { CatchUp } from '@seshboard/protocol/client';
+import type { CanvasChangeCall, CatchUp } from '@seshboard/protocol/client';
 import { useReadMode } from '../../state/readModeStore.ts';
 import { remoteRowId } from '../../state/remoteSelection.ts';
 import { useProfiles } from '../../state/profilesStore.ts';
@@ -618,11 +622,14 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     useRightPanel.getState().setTab(rowId, 'agent-page');
     uncover();
   };
-  const right = rightPanel({ 'agent-page': agentPageOpen, changes: changesOpen, ask: ask.open, web: web !== null, files: filesOpen, agents: false, commands: false, access: false, note: false, terminal: terminalOnRight }, rightTab);
+  // Its canvases run on that computer; their pages show here (docs/canvases.md, On another device).
+  const canvases = useRemoteCanvases({ client, computer, sessionId: session.id, rowId, messages, onShow: () => uncover() });
+  const right = rightPanel({ 'agent-page': agentPageOpen, changes: changesOpen, ask: ask.open, web: web !== null, files: filesOpen, agents: false, commands: false, access: false, note: false, terminal: terminalOnRight }, rightTab, [], canvases.open);
   useTerminalFront(rowId, terminalOnRight, right.tab, pane.active, terminalAvailable);
   useShownTab(rowId, right.tab, right.open);
   /** What the right side shows: nothing beside a terminal that fills the view. */
   const rightShown = terminalMaximized ? null : right.tab;
+  const canvasShown = canvasOfTab(rightShown);
   // The dev servers it runs there, for an empty tab of its browser.
   const offers = useServersThere({ client, computer, sessionId: session.id }, right.tab === 'web' && web?.tab?.url === null);
   const sizing = useRightPanel((s) => s.sizing);
@@ -641,7 +648,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   const sharedFull = useSidePanelFull(rowId);
   const setSharedFull = useCallback((full: boolean) => useRightPanel.getState().setFull(rowId, full), [rowId]);
   // At Full a panel takes the whole session area: the conversation stays mounted, hidden.
-  const conversationHidden = (sharedFull && (showLauncher || rightShown === 'ask' || rightShown === 'agent-page')) || (rightShown === 'changes' && changesExpanded) || (rightShown === 'web' && browserOn && web?.full === true) || (rightShown === 'files' && filesState.full);
+  const conversationHidden = (sharedFull && (showLauncher || rightShown === 'ask' || rightShown === 'agent-page' || canvasShown !== null)) || (rightShown === 'changes' && changesExpanded) || (rightShown === 'web' && browserOn && web?.full === true) || (rightShown === 'files' && filesState.full);
   const othersOpen = (tool: RailToolId) => right.open.some((tab) => tab !== tool);
   // Docked below or filling the view, the terminal shows in front while it is open.
   const railState = (tool: RailToolId) => (tool === 'terminal' && (!terminalOnRight || terminalMaximized) ? (terminalShown ? 'front' : 'closed') : railToolState(tool, right.open, rightShown));
@@ -679,16 +686,29 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     commands: false,
     note: false,
     mods: [],
+    // One removed there keeps its button while its panel is open.
+    canvases: [...canvases.list.map((c) => c.key), ...canvases.open.filter((key) => !canvases.list.some((c) => c.key === key))],
     apps: [],
   };
-  const railName = (tool: RailToolId) => (tool === 'web' && browserAway ? 'Browser (own window)' : undefined);
+  const canvasOf = (tool: RailToolId) => canvases.list.find((c) => canvasTab(c.key) === tool) ?? null;
+  const railName = (tool: RailToolId) => {
+    if (!tool.startsWith('canvas:')) return tool === 'web' && browserAway ? 'Browser (own window)' : undefined;
+    const canvas = canvasOf(tool);
+    // A companion's chat has canvases of several projects.
+    return canvas ? [canvas.name, companion ? canvas.project : null, canvas.badge].filter(Boolean).join(' · ') : 'Canvas';
+  };
+  const toggleCanvasHere = (tool: RailToolId) => {
+    const key = tool.slice('canvas:'.length);
+    if (!terminalMaximized && railState(tool) === 'front') canvases.close(key);
+    else canvases.show(key);
+  };
   const railTool = (tool: RailToolId): RailButton => {
     const shortcut = tool === 'files' ? 'files.toggle' : tool === 'changes' ? 'changes.toggle' : tool === 'terminal' ? 'terminal.toggle' : tool === 'web' ? 'web.toggle' : null;
     const ready = tool === 'ask' && ask.ready && !ask.open;
     const name = railName(tool);
     return {
       id: tool,
-      icon: RAIL_ICONS[tool as keyof typeof RAIL_ICONS],
+      icon: tool.startsWith('canvas:') ? <CanvasIcon name={canvasOf(tool)?.name ?? 'Canvas'} icon={canvasOf(tool)?.icon ?? null} size={17} /> : RAIL_ICONS[tool as keyof typeof RAIL_ICONS],
       label: `${railLabel(tool, railCounts, { name })}${ready ? ' · An answer is ready' : ''}`,
       ariaLabel: `${railLabel(tool, railCounts, { name, separator: ', ' })}${ready ? ', an answer is ready' : ''}`,
       kbd: shortcut ? formatKeys(keysFor(shortcut)) : undefined,
@@ -696,8 +716,8 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
       dot: ready,
       state: railState(tool),
       // `data-remote-changes`: the hook the Changes button had in the header.
-      data: { [`data-toggle-${tool}`]: true, ...(tool === 'changes' ? { 'data-remote-changes': true } : {}), ...(tool === 'web' && browserAway ? { 'data-browser-away': true } : {}) },
-      onClick: () => (tool === 'files' ? toggleFilesHere() : tool === 'changes' ? toggleChangesHere() : tool === 'ask' ? toggleAskHere() : tool === 'terminal' ? toggleTerminalPanel(rowId) : tool === 'agent-page' ? toggleAgentPageHere() : toggleWebHere()),
+      data: { [`data-toggle-${tool.startsWith('canvas:') ? 'canvas' : tool}`]: true, ...(tool === 'changes' ? { 'data-remote-changes': true } : {}), ...(tool === 'web' && browserAway ? { 'data-browser-away': true } : {}) },
+      onClick: () => (tool.startsWith('canvas:') ? toggleCanvasHere(tool) : tool === 'files' ? toggleFilesHere() : tool === 'changes' ? toggleChangesHere() : tool === 'ask' ? toggleAskHere() : tool === 'terminal' ? toggleTerminalPanel(rowId) : tool === 'agent-page' ? toggleAgentPageHere() : toggleWebHere()),
     };
   };
   const railItems = useRailItems(railEntries(railAvailable, railHidden, railOrder).map((entry): RailItem => (entry.kind === 'tool' ? railTool(entry.id) : 'divider')));
@@ -720,6 +740,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     useRightPanel.getState().setFull(rowId, false);
     setChangesOpen(false);
     setAgentPageAsked(false);
+    useCanvasPanels.getState().closeAll(rowId);
     if (ask.open) closeAsk(rowId);
     if (filesOpen) useFilesPanel.getState().setOpen(rowId, false);
     if (web) useWebPreview.getState().hide(rowId);
@@ -956,11 +977,15 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     ) : item.kind === 'visual' ? (
       <RemoteVisual key={item.key} id={item.tool.id} input={item.tool.input} truncated={item.tool.truncated === true} failed={item.tool.failed} sessionId={rowId} />
     ) : item.kind === 'change' ? (
-      // The canvas runs on that computer: the card only says what changed.
-      <CanvasChangeCard key={item.key} call={item.call} color={companion?.color ?? null} canvasName={companion?.canvasName ?? item.call.canvas} />
+      changeCard(item.call, item.key)
     ) : (
       <ToolRun key={item.key} openKey={item.key} tools={item.tools} />
     );
+  // Show and Undo run an action of the canvas, which is that computer's: here the card opens its page.
+  const changeCard = (call: CanvasChangeCall, key?: string): ReactNode => {
+    const canvas = canvases.find(call.canvas, call.project);
+    return <CanvasChangeCard key={key} call={call} color={companion?.color ?? null} canvasName={canvas?.name ?? companion?.canvasName ?? call.canvas} showLabel="Open" onShow={canvas ? async () => canvases.show(canvas.key) : undefined} />;
+  };
   /** A message of a companion's chat: the same row, without what Detailed says around it already. */
   const drawMessage = (row: RenderItem): ReactNode => {
     if (row.kind === 'companion-relay') return <RelayRow relay={row.relay} />;
@@ -982,6 +1007,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     </div>
   );
   const detailed = useRemoteDetailed({
+    canvases,
     client,
     computer,
     companion: hasPanel ? companion : null,
@@ -1045,6 +1071,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   };
   const simpleChat = useRemoteSimpleChat({
     on: simple,
+    changeCard,
     client,
     computer,
     session,
@@ -1287,6 +1314,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
               {away}
             </Notice>
           )}
+          {canvases.offer && canvasShown !== canvases.offer.canvas.key && <RemoteCanvasOffer canvas={canvases.offer.canvas} computer={name} onOpen={() => canvases.show(canvases.offer!.canvas.key)} onDismiss={canvases.offer.dismiss} />}
           {!simple && connected && tasks.length > 0 && (
             <div className="grid gap-1.5">
               <Pill
@@ -1382,6 +1410,9 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
             onClose={() => closeAsk(rowId)}
             disabledReason={connected ? null : `${name} is not connected`}
           />
+        )}
+        {canvasShown !== null && (
+          <RemoteCanvasPanel key={`${rowId}\n${canvasShown}`} client={client} computerId={id} computer={name} connected={connected} sessionId={session.id} rowId={rowId} canvasKey={canvasShown} canvas={canvases.list.find((c) => c.key === canvasShown) ?? null} width={panelWidth} onWidth={setRightWidth} full={sharedFull} onFull={setSharedFull} onClose={() => canvases.close(canvasShown)} />
         )}
         {rightShown === 'agent-page' && (
           <AgentPagePanel key={rowId} client={client} computerId={id} sessionId={session.id} name={name} ready={agentPageReady} connected={connected} width={panelWidth} onWidth={setRightWidth} full={sharedFull} onFull={setSharedFull} onClose={() => showAgentPage(false)} />

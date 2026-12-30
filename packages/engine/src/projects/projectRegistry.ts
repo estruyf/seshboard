@@ -65,6 +65,8 @@ function readDefaults(json: string | null): ProjectDefaults {
 export class ProjectRegistry {
   private readonly detected = new Map<string, { at: number; path: string | null }>();
   private readonly statements;
+  /** A folder became a project, or was taken off the list, from anywhere: you, a settings import, another device. */
+  onAdded: ((root: string, added: boolean) => void) | null = null;
 
   constructor(
     private readonly db: DatabaseSync,
@@ -143,11 +145,13 @@ export class ProjectRegistry {
   add(path: string): void {
     if (!existsSync(path) || !statSync(path).isDirectory()) throw new RpcError('NOT_FOUND', `Not a folder: ${path}`);
     this.statements.add.run(path, Date.now());
+    this.onAdded?.(path, true);
   }
 
   /** Takes a project off the list. Its icon and defaults are kept in case it is added again. */
   remove(root: string): void {
     this.statements.unadd.run(root);
+    this.onAdded?.(root, false);
   }
 
   /** Orders projects as given; added projects missing from `roots` keep their relative order after them. */

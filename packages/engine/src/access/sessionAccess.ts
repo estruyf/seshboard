@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { isAbsolute, join, normalize, posix, resolve, win32 } from 'node:path';
 import type { PermissionUpdate } from '@anthropic-ai/claude-agent-sdk';
-import { ANY_FOLDER, isSameOrInside, trimTrailingSeparators, type AccessFolder } from '@seshboard/protocol';
+import { ANY_FOLDER, isSameOrInside, trimTrailingSeparators, type AccessFolder, type AccessRule } from '@seshboard/protocol';
 import { repositoryOf } from '../host/folderMove.ts';
 
 /** Tools whose rule on a path opens that path, and what it lets them do. Claude Code applies an Edit rule to every tool that changes files, and a Read rule to every one that reads. */
@@ -66,6 +66,52 @@ function parseRule(rule: string): { toolName: string; ruleContent?: string } {
 
 type Rule = { toolName: string; ruleContent?: string };
 
+/** A rule as a settings file writes it. */
+const ruleText = ({ toolName, ruleContent }: Rule): string => (ruleContent === undefined ? toolName : `${toolName}(${ruleContent})`);
+
+/** Where Claude Code says a rule comes from (`SDKPermissionRuleEntry.source`). Any other source is Claude Code's own. */
+const LIVE_FROM = new Map<string, AccessRule['from']>([
+  ['userSettings', 'user'],
+  ['projectSettings', 'project'],
+  ['localSettings', 'local'],
+  ['policySettings', 'managed'],
+  ['session', 'session'],
+  ['command', 'session'],
+  // Seshboard starts Claude Code, so what is on its command line and in its flag settings is Seshboard's.
+  ['cliArg', 'seshboard'],
+  ['flagSettings', 'seshboard'],
+]);
+const BEHAVIORS = ['allow', 'ask', 'deny'] as const;
+
+/** What a running Claude Code says about its own permissions. */
+export interface LiveAccess {
+  rules: AccessRule[];
+  /** Directories your organisation's managed settings add. */
+  managedDirectories: string[];
+  /** Your organisation allows only its own rules: the settings files' and the cards' do nothing. */
+  managedOnly: boolean;
+  /** Settings files it couldn't read, and so left out whole. */
+  skipped: string[];
+}
+
+/** Claude Code's answer to `list_permission_rules`, which the SDK leaves out of its types: null when it isn't one. */
+export function parseLiveAccess(answer: unknown): LiveAccess | null {
+  const state = record(record(answer)?.state);
+  if (!state || !Array.isArray(state.rules)) return null;
+  const rules = state.rules.flatMap((entry: unknown): AccessRule[] => {
+    const { rule, behavior, source, notInEffect } = record(entry) ?? {};
+    const known = BEHAVIORS.find((b) => b === behavior);
+    return typeof rule === 'string' && known ? [{ rule, behavior: known, from: LIVE_FROM.get(String(source)) ?? 'claude', ignored: notInEffect === true }] : [];
+  });
+  const directories = Array.isArray(state.workspaceDirectories) ? state.workspaceDirectories.map(record) : [];
+  return {
+    rules,
+    managedDirectories: strings(directories.filter((d) => d?.source === 'policySettings').map((d) => d?.path)),
+    managedOnly: state.managedOnly === true,
+    skipped: Array.isArray(state.errors) ? strings(state.errors.map((e) => record(e)?.file)) : [],
+  };
+}
+
 /** The folders some rules on reading and editing are about. */
 function ruled(rules: readonly Rule[], from: AccessFolder['from'], base: RuleBase): AccessFolder[] {
   return rules.flatMap((rule): AccessFolder[] => {
@@ -96,12 +142,14 @@ const added = (directories: readonly string[], from: AccessFolder['from'], base:
 function afterBlocks(folder: AccessFolder, denied: readonly AccessFolder[], asks: readonly AccessFolder[]): AccessFolder[] {
   const covered = (can: AccessFolder['can'], rules: readonly AccessFolder[]) => rules.some((r) => r.can === can && (r.path === ANY_FOLDER || (folder.path !== ANY_FOLDER && isSameOrInside(folder.path, r.path))));
   const noEdits = covered('edit', denied) || covered('edit', asks);
-  if (covered('read', denied) || (folder.can === 'read' && covered('read', asks)) || (folder.can === 'edit' && noEdits)) return [];
+  // One you added keeps its row, so you see why the agent still can't use it, and can remove it.
+  const gone: AccessFolder[] = folder.added ? [{ ...folder, can: covered('read', denied) ? 'blocked' : 'asks' }] : [];
+  if (covered('read', denied) || (folder.can === 'read' && covered('read', asks)) || (folder.can === 'edit' && noEdits)) return gone;
   if (folder.can !== 'folder' || !noEdits) return [folder];
-  return covered('read', asks) ? [] : [{ ...folder, can: 'read' }];
+  return covered('read', asks) ? gone : [{ ...folder, can: 'read' }];
 }
 
-const MOST: Record<AccessFolder['can'], number> = { read: 0, folder: 1, edit: 2 };
+const MOST: Record<AccessFolder['can'], number> = { blocked: -2, asks: -1, read: 0, folder: 1, edit: 2 };
 
 /** Each folder once, with the most it allows, without the ones the session's own folder already covers. Any folder comes first. */
 function distinct(folders: readonly AccessFolder[], cwd: string): AccessFolder[] {
@@ -109,7 +157,9 @@ function distinct(folders: readonly AccessFolder[], cwd: string): AccessFolder[]
   for (const folder of folders) {
     if (folder.path !== ANY_FOLDER && isSameOrInside(folder.path, cwd)) continue;
     const seen = byPath.get(folder.path);
-    if (!seen || MOST[folder.can] > MOST[seen.can]) byPath.set(folder.path, folder);
+    const most = !seen || MOST[folder.can] > MOST[seen.can] ? folder : seen;
+    const added = seen?.added ?? folder.added;
+    byPath.set(folder.path, added ? { ...most, added } : most);
   }
   return [...byPath.values()].sort((a, b) => Number(b.path === ANY_FOLDER) - Number(a.path === ANY_FOLDER) || a.path.localeCompare(b.path));
 }
@@ -124,37 +174,53 @@ export interface FolderAccessInput {
   cwd: string;
   /** What you allowed on this session's cards for the session only (`SessionHost.granted`). */
   granted: readonly PermissionUpdate[];
+  /** What you added in the panel (`AddedFolders`). */
+  added?: { session: readonly string[]; project: readonly string[] };
+  /** What the running Claude Code says; without it the rules are the settings files' and the cards'. */
+  live?: LiveAccess | null;
   home?: string;
   platform?: string;
 }
 
 /**
- * The folders outside its own a Claude Code session may use, from the settings it reads and from what you
- * allowed for the session, and whether its sandbox is on. Read-only: Claude Code stays the one that decides. An
- * organisation's managed settings aren't read (the panel says so).
+ * The folders outside its own a Claude Code session may use, from the settings it reads, from what you allowed for the
+ * session and from what you added in the panel, its permission rules, and whether its sandbox is on. Read-only: Claude
+ * Code stays the one that decides. An organisation's managed settings come only from a running Claude Code (`live`).
  */
-export function readFolderAccess({ configDir, cwd, granted, home = homedir(), platform = process.platform }: FolderAccessInput): { folders: AccessFolder[]; sandbox: boolean } {
+export function readFolderAccess({ configDir, cwd, granted, added: own, live, home = homedir(), platform = process.platform }: FolderAccessInput): { folders: AccessFolder[]; rules: AccessRule[]; sandbox: boolean } {
   // Not on Windows, where Claude Code keeps to the session's folder. An older file in the session's own folder counts
   // too, before the main checkout's.
   const main = platform === 'win32' ? cwd : repositoryOf(cwd, home);
   const locals = main === home || main === resolve(cwd) ? [cwd] : [cwd, main];
+  const settingsIn = (path: string) => (live?.skipped.includes(path) ? null : readSettings(path));
   const sources = [
-    { from: 'user' as const, source: configDir, settings: readSettings(join(configDir, 'settings.json')) },
-    { from: 'project' as const, source: cwd, settings: readSettings(join(cwd, '.claude', 'settings.json')) },
+    { from: 'user' as const, source: configDir, settings: settingsIn(join(configDir, 'settings.json')) },
+    { from: 'project' as const, source: cwd, settings: settingsIn(join(cwd, '.claude', 'settings.json')) },
     // A rule with a single slash starts at the session's folder in both.
-    ...locals.map((dir) => ({ from: 'local' as const, source: cwd, settings: readSettings(join(dir, '.claude', 'settings.local.json')) })),
+    ...locals.map((dir) => ({ from: 'local' as const, source: cwd, settings: settingsIn(join(dir, '.claude', 'settings.local.json')) })),
   ];
   let sandbox = false;
-  const folders: AccessFolder[] = [];
+  // Yours first: with as much from two sources, the row is the one you can remove.
+  const mine = (paths: readonly string[] | undefined, scope: 'session' | 'project') => (paths ?? []).map((path): AccessFolder => ({ path: tidy(path), can: 'folder', from: 'added', added: scope }));
+  const folders: AccessFolder[] = [...mine(own?.project, 'project'), ...mine(own?.session, 'session')];
   const denied: AccessFolder[] = [];
   const asks: AccessFolder[] = [];
+  const rules: AccessRule[] = [];
+  const list = (texts: readonly string[], behavior: AccessRule['behavior'], from: AccessRule['from']) => rules.push(...texts.map((rule) => ({ rule, behavior, from, ignored: false })));
+  const allowed = (parsed: readonly Rule[], from: AccessFolder['from'], base: RuleBase) => [...ruled(parsed, from, base), ...anywhere(parsed, from)];
   for (const { from, source, settings } of sources) {
     const permissions = record(settings?.permissions);
     const base = { cwd, source, home, platform };
-    const allow = strings(permissions?.allow).map(parseRule);
-    folders.push(...added(strings(permissions?.additionalDirectories), from, base), ...ruled(allow, from, base), ...anywhere(allow, from));
-    denied.push(...ruled(strings(permissions?.deny).map(parseRule), from, base));
-    asks.push(...ruled(strings(permissions?.ask).map(parseRule), from, base));
+    folders.push(...added(strings(permissions?.additionalDirectories), from, base));
+    const [allow, ask, deny] = [strings(permissions?.allow), strings(permissions?.ask), strings(permissions?.deny)];
+    if (!live?.managedOnly) {
+      folders.push(...allowed(allow.map(parseRule), from, base));
+      denied.push(...ruled(deny.map(parseRule), from, base));
+      asks.push(...ruled(ask.map(parseRule), from, base));
+    }
+    list(allow, 'allow', from);
+    list(ask, 'ask', from);
+    list(deny, 'deny', from);
     // The later file wins, as in Claude Code.
     const enabled = record(settings?.sandbox)?.enabled;
     if (typeof enabled === 'boolean') sandbox = enabled;
@@ -162,9 +228,21 @@ export function readFolderAccess({ configDir, cwd, granted, home = homedir(), pl
   const base = { cwd, source: cwd, home, platform };
   for (const update of granted) {
     if (update.type === 'addDirectories') folders.push(...added(update.directories, 'session', base));
-    else if (update.type === 'addRules' && update.behavior === 'allow') folders.push(...ruled(update.rules, 'session', base), ...anywhere(update.rules, 'session'));
-    else if (update.type === 'addRules') (update.behavior === 'deny' ? denied : asks).push(...ruled(update.rules, 'session', base));
+    else if (update.type === 'addRules') {
+      list(update.rules.map(ruleText), update.behavior, 'session');
+      if (live?.managedOnly) continue;
+      if (update.behavior === 'allow') folders.push(...allowed(update.rules, 'session', base));
+      else (update.behavior === 'deny' ? denied : asks).push(...ruled(update.rules, 'session', base));
+    }
+  }
+  if (live) {
+    // shortcut: a managed rule with a single slash starts at the session's folder here, as Claude Code doesn't say where
+    // the managed settings file is.
+    const managed = (behavior: AccessRule['behavior']) => live.rules.filter((r) => r.from === 'managed' && r.behavior === behavior).map((r) => parseRule(r.rule));
+    folders.push(...added(live.managedDirectories, 'managed', base), ...allowed(managed('allow'), 'managed', base));
+    denied.push(...ruled(managed('deny'), 'managed', base));
+    asks.push(...ruled(managed('ask'), 'managed', base));
   }
   // Claude Code has no sandbox on Windows itself, whatever the settings say.
-  return { folders: distinct(folders.flatMap((folder) => afterBlocks(folder, denied, asks)), cwd), sandbox: sandbox && platform !== 'win32' };
+  return { folders: distinct(folders.flatMap((folder) => afterBlocks(folder, denied, asks)), cwd), rules: live?.rules ?? rules, sandbox: sandbox && platform !== 'win32' };
 }

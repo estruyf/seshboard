@@ -19,6 +19,7 @@ import { MidTurnRepliesContext, MidTurnReplyNote } from './MidTurnReplyNote.tsx'
 import { PhoneVisualContext, VisualResizedContext, type PhoneVisualHost } from './PhoneVisual.tsx';
 import { MessageRows, useShowFlash } from './PhoneRows.tsx';
 import { PhoneOverview } from './PhoneOverview.tsx';
+import { CanvasesButton, CanvasOffer, CanvasOverlays, PhoneCanvasesContext, usePhoneCanvases } from './PhoneCanvases.tsx';
 import { PhoneWriting } from './PhoneMessageRow.tsx';
 import { PhoneNews } from './PhoneNews.tsx';
 import { PhoneTabs, PhoneWorkingLine } from './PhoneTabs.tsx';
@@ -112,6 +113,7 @@ export function SessionView({
   onOpenSession,
   onMoved,
   onNewSession,
+  app = null,
 }: {
   client: Client;
   /** The paired computer it is on (drafts are kept per computer). */
@@ -140,6 +142,11 @@ export function SessionView({
   onMoved?: (sessionId: string) => void;
   /** New session from a selection: New session in `projectId`, with `prompt` in its box. */
   onNewSession?: (prompt: string, projectId: string | null) => void;
+  /**
+   * The view of a companion's own app: its name, and its menu's own rows. The computer refuses such an app everything
+   * but this chat (`appAccess.ts`), so the view neither asks for the rest nor shows a way to it.
+   */
+  app?: { name: string; menu: MenuItem[] } | null;
 }) {
   const session = sessions.sessions.find((s) => s.id === sessionId) ?? null;
   // Pipelines (#179): the run this session started, or the run and step it is a sub-session of.
@@ -149,7 +156,8 @@ export function SessionView({
   const [runSheet, setRunSheet] = useState(false);
   /** The file a path in Claude's text opened; paths are links only when the computer reads its sessions' files. */
   const [file, setFile] = useState<string | null>(null);
-  const readsFiles = features.includes(REMOTE_FEATURE_FILES);
+  const readsImages = features.includes(REMOTE_FEATURE_FILES);
+  const readsFiles = readsImages && !app;
   const fileResolver = useFileResolver(client, sessionId, features.includes(REMOTE_FEATURE_PROJECT_FILES));
   const fileOpener = useMemo(() => (readsFiles ? { open: setFile, resolver: fileResolver } : null), [readsFiles, fileResolver]);
   const [pipelineSheet, setPipelineSheet] = useState(false);
@@ -213,6 +221,8 @@ export function SessionView({
   const idlePlaceholder = ownCompanion ? `Message ${ownCompanion.name}` : runs.parent ? PARENT_PLACEHOLDER : runs.step && waitsOnStep(runs.step.state, runs.step.index, runs.step.round) ? replyToStepPlaceholder(stepName ?? 'the step') : undefined;
   const prompts = sessions.prompts.filter((p) => p.sessionId === sessionId);
   const [{ messages, hasMore }, setConversation] = useState(NO_CONVERSATION);
+  /** The canvases it reaches on its computer (docs/canvases.md, On a phone); null when that computer can't show them here. */
+  const canvases = usePhoneCanvases(client, features, sessionId, messages);
   /** The connection the conversation came over: until it is this one, what is here may end in a question answered since. */
   const [readFrom, setReadFrom] = useState<Client>(null);
   const [streaming, setStreaming] = useState<Streaming>(NOT_STREAMING);
@@ -225,7 +235,8 @@ export function SessionView({
   const [catchUp, setCatchUp] = useState<CatchUp | null>(null);
   // What you asked companions from here (`@Nova …`) and their answers, apart from the transcript.
   const [companionAsks, setCompanionAsks] = useState<RemoteCompanionAsk[]>([]);
-  const takesAsks = features.includes(REMOTE_FEATURE_COMPANIONS);
+  const takesCompanions = features.includes(REMOTE_FEATURE_COMPANIONS);
+  const takesAsks = takesCompanions && !app;
   // While the connection is away, what was there stays.
   useEffect(() => {
     if (!client || !takesAsks) return;
@@ -317,7 +328,7 @@ export function SessionView({
       client.on('limits.changed', (event) => event.sessionId === sessionId && setLimit(event.limit)),
       client.on('catchup.changed', (event) => event.sessionId === sessionId && setCatchUp(event.catchUp)),
     ];
-    void client.call('catchup.get', { sessionId }).then((r) => live && setCatchUp(r.catchUp), () => {});
+    if (!app) void client.call('catchup.get', { sessionId }).then((r) => live && setCatchUp(r.catchUp), () => {});
     return () => {
       live = false;
       offs.forEach((off) => off());
@@ -334,14 +345,14 @@ export function SessionView({
   // What changed in its checkout: again whenever a turn ends (the status leaves working) or a new catch-up comes.
   const status = session?.status;
   const loadChanges = () => {
-    if (!client) return;
+    if (!client || app) return;
     void client.call('changes.get', { sessionId }).then(setChanges, (e: Error) => setChanges({ files: [], branch: null, error: e.message }));
   };
   // A session running in Seshboard can change its model and mode from here: the chips need the lists.
   const running = session?.permissionMode != null;
   useEffect(() => {
     // Another provider's session too: what its provider can do there (Ask) is in its profiles.
-    if (client && (running || session?.provider) && !options) void client.call('options.get', {}).then(setOptions, () => {});
+    if (client && !app && (running || session?.provider) && !options) void client.call('options.get', {}).then(setOptions, () => {});
   }, [client, running, options, session?.provider]);
   const profile = session?.profile ?? null;
   // Another provider's model list (its profile's own order, hidden ones left out): asked once its session runs here.
@@ -395,7 +406,7 @@ export function SessionView({
   // What it asked companions, its messages to its sessions and its cards, put in by time.
   const rows = useMemo(() => (ownCompanion ? phoneRows(withCompanionAsks(items, companionAsks, new Map(messages.map((m) => [m.uuid, m.timestamp]))), relays, companionCards, timeOf, !hasMore) : []), [ownCompanion === null, items, companionAsks, messages, relays, companionCards, timeOf, hasMore]);
   // A companion's chat as its threads (boards 22 to 24); Simple chat reads its sessions from the same model.
-  const chat = usePhoneDetailed({ client, features, companion: takesAsks ? ownCompanion : null, sessions, rows, results, timeOf, loaded: messages.length > 0, working, cards: companionCards, now, simple, onOpenSession, hasMore, onOlder: loadOlder });
+  const chat = usePhoneDetailed({ client, features, companion: takesCompanions ? ownCompanion : null, sessions, rows, results, timeOf, loaded: messages.length > 0, working, cards: companionCards, now, simple, onOpenSession, hasMore, onOlder: loadOlder });
   const detail = simple ? null : chat;
   const root = chat?.root ?? null;
   openThread.current = root;
@@ -454,7 +465,7 @@ export function SessionView({
           reply: session?.readOnly || prompts.length > 0 ? null : (to) => (setReplyTo(to), setReplies((n) => n + 1)),
           answerQuestion: answerQuestion,
           // One the phone's list no longer has (Done) opens as its thread in this chat.
-          openJob: (job) => (chat.jobs.get(job)?.listed ? chat.openSession(job) : chat.openJobThread(job)),
+          openJob: app ? null : (job) => (chat.jobs.get(job)?.listed ? chat.openSession(job) : chat.openJobThread(job)),
           onRefresh,
           computer: computerName ?? undefined,
         }
@@ -618,7 +629,11 @@ export function SessionView({
    * A phone's `⋯`: Ask about this session and Changes (the header has no room for their buttons), Copy the last reply,
    * then Archive and the rest. Rename isn't here: the remote contract can't rename a session yet.
    */
-  const phoneMenu: MenuItem[] = [
+  const phoneMenu: MenuItem[] = app ? [
+    ...(working ? [{ label: 'Stop', icon: <Square aria-hidden />, disabled: !client, onSelect: () => stop(), hook: 'stop' }] : []),
+    { label: 'Copy the last reply', icon: <Copy aria-hidden />, disabled: !reply, onSelect: copyReply, hook: 'copy' },
+    ...app.menu,
+  ] : [
     // Ask forks the session in its own tool: another provider's when it can (Copilot can, on a recent computer).
     ...(!canAsk ? [] : [{ label: ask.ready ? 'Ask about this session, an answer is ready' : 'Ask about this session', icon: <MessageCircleQuestion aria-hidden />, hint: ask.ready ? 'Ready' : undefined, onSelect: () => openAsk(client, sessionId), hook: 'ask' } satisfies MenuItem]),
     ...(changes && !simple ? [{ label: 'Changes', icon: <FileDiff aria-hidden />, hint: `${files} ${files === 1 ? 'file' : 'files'}`, disabled: files === 0, onSelect: openChanges, hook: 'changes' }] : []),
@@ -630,7 +645,7 @@ export function SessionView({
   /** The header's title and the line under it: how it is, the project, the branch and the profile. */
   const titleLine = (
     <>
-      <h1 className="truncate text-title font-semibold">{session?.title ?? ownCompanion?.name ?? 'Session'}</h1>
+      <h1 className="truncate text-title font-semibold">{app?.name ?? session?.title ?? ownCompanion?.name ?? 'Session'}</h1>
       {!session && ownCompanion && (
         // Its computer's list isn't there yet.
         <p className="flex items-center gap-1.5 truncate text-meta text-muted">
@@ -643,7 +658,7 @@ export function SessionView({
           {computerName && <ComputerTag name={computerName} />}
           <StatusDot status={session.status} />
           {simple && ownCompanion ? (
-            <span className="min-w-0 truncate" data-simple-header>{companionLine({ ...ownCompanion, working: 0, needsYou: 0 })} · {ownCompanion.projects}</span>
+            <span className="min-w-0 truncate" data-simple-header>{companionLine({ ...ownCompanion, working: 0, needsYou: 0 })}{ownCompanion.projects && ` · ${ownCompanion.projects}`}</span>
           ) : (
             <>
           {/* A companion works in a folder of its own, named after it: no project or branch to say. */}
@@ -756,8 +771,9 @@ export function SessionView({
   const asked = card ? turnPrompt(messages, card.turnId) : null;
 
   return (
-    <SessionFiles client={client} computerId={computerId} sessionId={sessionId} opener={fileOpener}>
+    <SessionFiles client={client} computerId={computerId} sessionId={sessionId} opener={fileOpener} images={readsImages}>
     <PhoneVisualContext.Provider value={visualHost}>
+    <PhoneCanvasesContext.Provider value={canvases}>
     <MidTurnRepliesContext.Provider value={midTurnReplies}>
     <PhoneDetailedContext.Provider value={chat}>
     <LatestReplyContext.Provider value={latestReply}>
@@ -799,6 +815,7 @@ export function SessionView({
                   <span className="tabular-nums">{files}</span>
                 </Button>
               )}
+              <CanvasesButton canvases={canvases} />
               <MenuButton label="Session actions" items={menu} />
             </header>
           ) : (
@@ -806,9 +823,10 @@ export function SessionView({
             <header className="safe-top flex items-center gap-1 bg-bg px-2 pb-2">
               {lead}
               <div className="min-w-0 flex-1 pl-1">{titleLine}</div>
-              <AnchoredMenu label="Session actions" items={phoneMenu} align="right">
+              <CanvasesButton canvases={canvases} />
+              <AnchoredMenu label={app ? 'More' : 'Session actions'} items={phoneMenu} align="right">
                 {(trigger) => (
-                  <RoundButton {...trigger} aria-label={ask.ready ? 'Session actions, an answer is ready' : 'Session actions'} data-remote-session-more badge={ask.ready && <span aria-hidden className="absolute top-1 right-1 size-2.5 rounded-full bg-link ring-2 ring-bg" data-remote-ask-ready />}>
+                  <RoundButton {...trigger} aria-label={app ? 'More' : ask.ready ? 'Session actions, an answer is ready' : 'Session actions'} data-remote-session-more badge={ask.ready && <span aria-hidden className="absolute top-1 right-1 size-2.5 rounded-full bg-link ring-2 ring-bg" data-remote-ask-ready />}>
                     <MoreHorizontal aria-hidden />
                   </RoundButton>
                 )}
@@ -856,7 +874,7 @@ export function SessionView({
           )}
           {detail && <PhoneTabs />}
           {detail && tab === 'waiting' && <PhoneWaiting parts={parts} onRefresh={onRefresh} computer={computerName} />}
-          {detail && tab === 'overview' && <PhoneOverview changes={ownCompanion?.canvasName ? canvasChangesOf(items, results, ownCompanion.canvasName, timeOf) : []} />}
+          {detail && tab === 'overview' && <PhoneOverview changes={ownCompanion?.canvasName ? canvasChangesOf(items, results, ownCompanion.canvasName, timeOf) : []} computer={computerName ?? 'your computer'} />}
           <div className={tab === 'messages' ? 'contents' : 'hidden'}>
           <Transcript
             messages={messages}
@@ -911,6 +929,7 @@ export function SessionView({
               </p>
             ))}
           {detail && <PhoneWorkingLine working={working} />}
+          {canvases && <CanvasOffer canvases={canvases} />}
           {/* A job's own chat: the box sends to the session, or to its companion (board 16). */}
           {jobThread && starter && <PhoneSendTo name={starter.name} value={threadTarget} onChange={setThreadTarget} />}
           {session?.readOnly ? (
@@ -978,6 +997,7 @@ export function SessionView({
           />
         )}
         </div>
+        <CanvasOverlays canvases={canvases} client={client} sessionId={sessionId} computer={computerName ?? 'your computer'} chat={ownCompanion?.name ?? 'the session'} />
         {runSheet && runState && <RunSheet state={runState} client={client} canOpen={(id) => listed.has(id) && id !== sessionId} onOpenStep={(id) => onOpenSession?.(id)} onClose={() => setRunSheet(false)} />}
         {overviewSheet && overview && <OrchestratorSheet groups={overview} canOpen={(id) => listed.has(id) && id !== sessionId && Boolean(onOpenSession)} onOpenSession={(id) => onOpenSession?.(id)} onClose={() => setOverviewSheet(false)} />}
         {companionSheet === 'activity' && ownCompanion && activity && (
@@ -1037,6 +1057,7 @@ export function SessionView({
     </LatestReplyContext.Provider>
     </PhoneDetailedContext.Provider>
     </MidTurnRepliesContext.Provider>
+    </PhoneCanvasesContext.Provider>
     </PhoneVisualContext.Provider>
     </SessionFiles>
   );

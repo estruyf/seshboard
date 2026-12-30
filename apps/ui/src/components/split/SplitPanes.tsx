@@ -56,7 +56,7 @@ export function SplitPanes() {
   const boxes = new Map(panes.map((p) => [p.id, p.box]));
 
   return (
-    <div ref={area} className="relative min-h-0 min-w-0 flex-1 overflow-hidden" data-split={tiled ? true : undefined} data-pane-count={count} data-split-fallback={tiled && !roomy ? true : undefined}>
+    <div ref={area} className="relative min-h-0 min-w-0 flex-1 overflow-clip" data-split={tiled ? true : undefined} data-pane-count={count} data-split-fallback={tiled && !roomy ? true : undefined}>
       {tiled && !roomy && (
         // Its own strip above the pane, so it never covers the message box or a toast.
         <p className="absolute inset-x-0 top-0 z-20 flex h-7 items-center border-b border-border bg-card px-4 text-meta text-muted" data-pane-fallback-note>
