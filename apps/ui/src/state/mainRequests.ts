@@ -1,4 +1,5 @@
 import type { MainWindowRequest } from '@seshboard/protocol/bridge';
+import { openSetting } from '../components/settingsSearch/openSetting.ts';
 import { otherModalOpen } from '../lib/modalGuards.ts';
 import { useOverlay } from './overlayStore.ts';
 import { openUsage } from './usageViewStore.ts';
@@ -21,6 +22,7 @@ import { startFromSelection } from './startUnderStore.ts';
 export function runMainRequest(request: MainWindowRequest): void {
   switch (request.kind) {
     case 'settings':
+      if (request.setting) return openSetting(request.setting);
       useSessions.getState().openSettings((request.section as SettingsSection | null) ?? undefined);
       return;
     case 'usage':

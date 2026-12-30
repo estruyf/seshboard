@@ -8,7 +8,7 @@ import { vi } from 'vitest';
 import type { RawSessionMessage } from '../../claude/transcript.ts';
 import type { DriverEvents } from '../provider.ts';
 import { copilotCandidates, npmCopilot, parseCopilotVersion } from './copilotBinary.ts';
-import { copilotDriver, MCP_TOOLS_TIMEOUT_MS, premiumQuota, SESHBOARD_CLIENT, startProblem, TAKE_BACK_MS, type CopilotDriver, type CopilotSdkClient, type CopilotSdkSession, type CopilotSessionOptions, type CreateCopilotClient } from './copilotDriver.ts';
+import { copilotDriver, PICK_TIMEOUT_MS, MCP_TOOLS_TIMEOUT_MS, premiumQuota, SESHBOARD_CLIENT, startProblem, TAKE_BACK_MS, type CopilotDriver, type CopilotSdkClient, type CopilotSdkSession, type CopilotSessionOptions, type CreateCopilotClient } from './copilotDriver.ts';
 import type { CopilotTask } from './copilotActions.ts';
 import type { CopilotEvent } from './copilotEvents.ts';
 import type { CopilotAutoTier } from './copilotFusion.ts';
@@ -831,6 +831,51 @@ describe('copilotDriver', () => {
     await expect(session.setMode('plan')).rejects.toThrow('No such mode');
     sdk.emit({ type: 'session.mode_changed', data: { newMode: 'autopilot' } });
     expect(log.modes).toEqual([]);
+  });
+
+  it('counts a mode, a model or an effort as refused when Copilot does not answer in time', async () => {
+    const sdk = fakeSdk();
+    const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
+    const session = await driver.start({ cwd: '/work/demo', model: 'gpt-5-mini', permissionMode: 'default' }, recorder().events);
+    sdk.session.rpc.mode.set = () => new Promise(() => {});
+    sdk.session.setModel = () => new Promise(() => {});
+    vi.useFakeTimers();
+    try {
+      for (const pick of [() => session.setMode('plan'), () => session.setModel('gpt-5'), () => session.setEffort!('low')]) {
+        const refused = expect(pick()).rejects.toThrow("Copilot didn't answer within 30s.");
+        await vi.advanceTimersByTimeAsync(PICK_TIMEOUT_MS);
+        await refused;
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('sends the next mode also when it is the one from before, as Copilot can still take one it did not answer for', async () => {
+    const sdk = fakeSdk();
+    const driver = copilotDriver({ binary, env, createClient: sdk.createClient });
+    const { log, events } = recorder();
+    const session = await driver.start({ cwd: '/work/demo', model: null, permissionMode: 'acceptEdits' }, events);
+    const { set } = sdk.session.rpc.mode;
+    vi.useFakeTimers();
+    try {
+      sdk.session.rpc.mode.set = () => new Promise(() => {});
+      const refused = expect(session.setMode('auto')).rejects.toThrow("Copilot didn't answer within 30s.");
+      await vi.advanceTimersByTimeAsync(PICK_TIMEOUT_MS);
+      await refused;
+    } finally {
+      vi.useRealTimers();
+    }
+    // It takes the old one now, right before the new one.
+    sdk.session.rpc.mode.set = async (params) => (sdk.emit({ type: 'session.mode_changed', data: { newMode: 'autopilot' } }), set(params));
+    await session.setMode('acceptEdits');
+    expect(sdk.calls.filter((call) => call.startsWith('mode:'))).toEqual(['mode:interactive']);
+    expect(log.modes.at(-1)).toBe('default');
+    // In Accept edits again, not the Default that Copilot's `interactive` stands for: an edit gets no card.
+    await expect(sdk.options().onPermissionRequest({ kind: 'write', fileName: '/w/a.ts' }, { sessionId: 's' })).resolves.toEqual({ kind: 'approve-once' });
+    // Answered: the same mode once more sends nothing.
+    await session.setMode('default');
+    expect(sdk.calls.filter((call) => call.startsWith('mode:'))).toHaveLength(1);
   });
 
   it("keeps a mode Copilot moved to while a refused change was on its way", async () => {

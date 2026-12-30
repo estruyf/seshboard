@@ -1,4 +1,4 @@
-import type { PermissionDecision } from '@seshboard/protocol/client';
+import type { ChatRequest, PermissionDecision } from '@seshboard/protocol/client';
 
 /*
  * A companion's questions inline in its chat (#424, board 8): what an answered one folds to, and where the cards go.
@@ -19,6 +19,8 @@ export interface AnsweredQuestion {
   outcome: QuestionOutcome;
   title: string;
   context: string | null;
+  /** What it was about, in a companion's own chat: its line shows in that thread too. */
+  call?: ChatRequest | undefined;
 }
 
 /** What an answer was, from the decision sent: a question's answers count as answered. */

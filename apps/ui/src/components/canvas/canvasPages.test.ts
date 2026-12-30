@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { canvasPageKey, pagesToDrop } from './canvasPages.ts';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { canvasPageKey, dropCanvasPage, pagesToDrop, reloadCanvasPage, setCanvasPagesTheme, showCanvasPage } from './canvasPages.ts';
 import { canvasProjectKey, viewedCanvases } from '../../state/canvasPanelStore.ts';
 
 describe('pagesToDrop', () => {
@@ -10,6 +10,41 @@ describe('pagesToDrop', () => {
   it('drops the parked pages shown longest ago, never one on show', () => {
     expect(pagesToDrop([page('a', 1, true), page('b', 2), page('c', 3), page('d', 4)], 2)).toEqual(['b', 'c']);
     expect(pagesToDrop([page('a', 1, true), page('b', 2, true), page('c', 3, true)], 2)).toEqual([]);
+  });
+});
+
+describe('a page that is not attached yet', () => {
+  afterEach(() => {
+    dropCanvasPage('s1\nboard');
+    setCanvasPagesTheme('');
+    vi.unstubAllGlobals();
+  });
+  it('takes a reload and a new theme without a throw, and gets both once it is there', async () => {
+    let attached = false;
+    let ready = () => {};
+    // As Electron's own: every method throws at once before the guest is attached.
+    const method = <T>(result: T) => vi.fn(() => {
+      if (!attached) throw new Error('The WebView must be attached to the DOM');
+      return result;
+    });
+    const element = { dataset: {}, style: {}, setAttribute: () => {}, remove: () => {}, addEventListener: (_: string, on: () => void) => (ready = on), reload: method(undefined), insertCSS: method(Promise.resolve('k')), removeInsertedCSS: method(Promise.resolve()) };
+    vi.stubGlobal('document', { createElement: () => element, body: { append: () => {} } });
+    vi.stubGlobal('requestAnimationFrame', () => 1);
+    vi.stubGlobal('cancelAnimationFrame', () => {});
+    showCanvasPage('s1\nboard', 'board', 'http://127.0.0.1:1/', 'canvas-a', { isConnected: false } as HTMLElement);
+    expect(() => reloadCanvasPage('s1\nboard')).not.toThrow();
+    expect(() => setCanvasPagesTheme(':root {}')).not.toThrow();
+    await Promise.resolve();
+    attached = true;
+    ready();
+    await vi.waitFor(() => expect(element.insertCSS).toHaveLastReturnedWith(expect.any(Promise)));
+    reloadCanvasPage('s1\nboard');
+    expect(element.reload).toHaveBeenCalledTimes(2);
+    // Without its contents again (they crashed, or it is on its way out): the next theme does not throw either.
+    await new Promise((resolve) => setTimeout(resolve));
+    attached = false;
+    expect(() => setCanvasPagesTheme(':root { color: red }')).not.toThrow();
+    await vi.waitFor(() => expect(element.removeInsertedCSS).toHaveBeenCalledWith('k'));
   });
 });
 

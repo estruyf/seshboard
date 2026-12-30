@@ -85,6 +85,13 @@ function withinTime<T>(promise: Promise<T> | undefined, ms: number): Promise<T |
   return Promise.race([promise, new Promise<null>((resolve) => (timer = setTimeout(() => resolve(null), ms)))]).finally(() => clearTimeout(timer));
 }
 
+/** How long Copilot may take to answer for a mode, a model or an effort, as Codex and Vibe for any request: its SDK waits for ever. */
+export const PICK_TIMEOUT_MS = 30_000;
+
+async function inAnswerTime(answer: Promise<unknown>): Promise<void> {
+  if ((await withinTime(answer.then(() => true), PICK_TIMEOUT_MS)) === null) throw new Error(`Copilot didn't answer within ${PICK_TIMEOUT_MS / 1000}s.`);
+}
+
 type PermissionAnswer = ReturnType<typeof toCopilotDecision> | { kind: 'user-not-available' };
 
 export interface CopilotSessionOptions {
@@ -765,6 +772,8 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
         events.permissionDone(requestId);
       };
       let mode = config.permissionMode;
+      /** Copilot failed to answer for the last mode, and can still take it: the next one always goes to it, also the one it was in. */
+      let modeUnsure = false;
       /** The model it runs on (null: Copilot's `auto` before it picks one), which an effort change keeps. */
       let model = config.model;
       // A read-only step: Accept edits and Auto mode approve only reads by themselves; every other request is asked.
@@ -1008,7 +1017,13 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
           const before = mode;
           mode = next;
           try {
-            if (agentModeOf(next) !== agentModeOf(before)) await session.rpc.mode.set({ mode: agentModeOf(next) });
+            if (modeUnsure || agentModeOf(next) !== agentModeOf(before)) {
+              modeUnsure = true;
+              await inAnswerTime(session.rpc.mode.set({ mode: agentModeOf(next) }));
+              modeUnsure = false;
+              // It took the one before late, and then this one.
+              if (agentModeOf(mode) === agentModeOf(next)) mode = next;
+            }
           } catch (error) {
             // Unless Copilot moved the mode itself meanwhile (an approved plan): that one stays.
             if (mode === next) mode = before;
@@ -1031,15 +1046,15 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
           const { model: id, autoTier, fusionTier } = copilotModel(next ?? 'auto');
           // Leaving a Fusion tier for Auto takes Auto's default routing again; a runtime without tiers is never sent one.
           const tier = fusionTier ? { fusionTier } : autoTier ? { autoTier } : id === 'auto' && isTierModel(model) ? { autoTier: null } : null;
-          await session.setModel(id, tier ?? undefined);
+          await inAnswerTime(session.setModel(id, tier ?? undefined));
           model = next;
         },
         async setEffort(effort: Effort | null) {
           if (!model) throw new Error("Copilot's Auto model has no effort setting. Pick a model first.");
           if (isTierModel(model)) throw new Error('Copilot Fusion picks its own effort. Pick a model to set one.');
           // No effort: the model's own default level, which Copilot doesn't go back to by itself.
-          const level = effort ?? effortsOf([(await sdk.listModels()).find((m) => m.id === model)?.defaultReasoningEffort ?? ''])?.[0];
-          await session.setModel(model, level ? { reasoningEffort: level } : undefined);
+          const level = effort ?? effortsOf([(await withinTime(sdk.listModels(), PICK_TIMEOUT_MS))?.find((m) => m.id === model)?.defaultReasoningEffort ?? ''])?.[0];
+          await inAnswerTime(session.setModel(model, level ? { reasoningEffort: level } : undefined));
         },
         async rename(title: string) {
           await session.rpc.name.set({ name: sessionName(title) });

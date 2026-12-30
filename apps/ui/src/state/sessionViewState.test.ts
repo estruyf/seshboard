@@ -42,7 +42,7 @@ const busy: SessionViewState = {
   terminal: true,
   terminalMaximized: true,
   terminalTab: 'term-3',
-  web: { url: 'http://localhost:5173/', phone: true },
+  web: { url: 'http://localhost:5173/', phone: true, profileId: 'p1' },
 };
 
 describe('collecting a session view', () => {
@@ -61,7 +61,7 @@ describe('collecting a session view', () => {
       terminalOpen: new Set(['a']),
       terminalMaximized: new Set(['a']),
       terminalTab: new Map([['a', 'term-3']]),
-      web: new Map([['a', { url: 'http://localhost:5173/', phone: true, seq: 4 }]]),
+      web: new Map([['a', { url: 'http://localhost:5173/', phone: true, profileId: 'p1', seq: 4 }]]),
     };
     expect(collectView('a', slices)).toEqual(busy);
     expect(collectView('c', slices)).toEqual({ ...closed, tab: 'ask' });
@@ -159,10 +159,12 @@ describe('applying a session view', () => {
 
 describe('the web preview in a view', () => {
   it('loads the page again only when the address changed', () => {
-    const before = { ...none(), web: new Map([['a', { url: 'http://localhost:5173/', phone: false, seq: 4 }]]) };
-    expect(applyView('a', { ...closed, web: { url: 'http://localhost:5173/', phone: false } }, before).web).toBe(before.web);
-    const moved = applyView('a', { ...closed, web: { url: 'http://localhost:5173/about', phone: false } }, before).web.get('a');
-    expect(moved).toEqual({ url: 'http://localhost:5173/about', phone: false, seq: 5 });
+    const before = { ...none(), web: new Map([['a', { url: 'http://localhost:5173/', phone: false, profileId: null, seq: 4 }]]) };
+    expect(applyView('a', { ...closed, web: { url: 'http://localhost:5173/', phone: false, profileId: null } }, before).web).toBe(before.web);
+    const moved = applyView('a', { ...closed, web: { url: 'http://localhost:5173/about', phone: false, profileId: null } }, before).web.get('a');
+    expect(moved).toEqual({ url: 'http://localhost:5173/about', phone: false, profileId: null, seq: 5 });
+    // The same address in another browser profile is another login.
+    expect(applyView('a', { ...closed, web: { url: 'http://localhost:5173/', phone: false, profileId: 'p1' } }, before).web.get('a')).toMatchObject({ profileId: 'p1' });
     expect(applyView('a', closed, before).web.has('a')).toBe(false);
   });
 

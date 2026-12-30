@@ -14,6 +14,7 @@ import {
 } from '@seshboard/protocol/client';
 import { fuzzyScore } from '../../lib/fuzzy.ts';
 import { builtInInstructions } from './builtInPrompts.ts';
+import { trimText } from '../composer/tags.ts';
 
 /**
  * A prompt as the box edits it: runs of text with a blank between each two, so there is always text to type in
@@ -101,7 +102,7 @@ export function withoutBlank(state: FillState, index: number): FillState {
 export function fillMessage(state: Pick<FillState, 'text' | 'values'> & Partial<Pick<FillState, 'prompt'>>, extra: string): string {
   const prompt = fill(state.text, state.values);
   const steps = state.prompt ? builtInInstructions(state.prompt, state.values, prompt) : '';
-  return [prompt, extra.trim(), steps].filter(Boolean).join('\n\n');
+  return [prompt, trimText(extra), steps].filter(Boolean).join('\n\n');
 }
 
 /** The required blanks that are still empty. */

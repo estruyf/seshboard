@@ -1,15 +1,15 @@
 import { OVERLAY_SELECTOR } from '../session/permissionKeys.ts';
 import { AtSign, Camera, ClipboardPaste, Copy, CornerDownLeft, ImagePlus, ListEnd, MessageCircleQuestion, Paperclip, Plus, Scissors, Send, TextSelect, X } from 'lucide-react';
-import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { attachmentsAfterSend, blanksLeftText, blanksOf, githubUrl, joinPath, linkLabel, MAX_LINKS_PER_MESSAGE, MAX_SIDE_QUESTION_LENGTH, promptPreview, textAfterSend, uniqueLabel, type ContextItem, type GithubListItem, type GithubSearchResult, type ImageAttachment, type SavedPrompt, type SessionSummary, type SlashCommand } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { Button } from '../ui/Button.tsx';
 import { AttachmentThumbs, DropOverlay } from './Attachments.tsx';
-import { addChips, chipToken, isLongPaste, pastedItem, pasteTooLongReason, promptWithContext, tooLongReason, type ContextChip } from './contextItems.ts';
+import { addChips, chipToken, longText, promptWithContext, tooLongReason, withPasteTag, type ContextChip } from './contextItems.ts';
 import { ContextTray } from './ContextTray.tsx';
 import { PastedTextDialog } from './PastedTextDialog.tsx';
 import { useComposerTargets } from '../../state/composerTargets.ts';
-import { hasContent } from '../../state/drafts.ts';
+import { hasContent, ownDraft } from '../../state/drafts.ts';
 import { ComposerTray, type TrayUsage } from './ComposerTray.tsx';
 import { paletteRoom, type PaletteRoom } from './paletteRoom.ts';
 import { filled, registerModComposer } from '../mods/modComposer.ts';
@@ -28,7 +28,7 @@ import { tokenAtCaret, tokenSpan } from './tokens.ts';
 import { ultrathinkSend } from './ultrathink.ts';
 import { UltrathinkMirror } from './UltrathinkMirror.tsx';
 import { hasMarks, splitMarks } from './messageMarks.ts';
-import { padTag, removeTag, stripTagPads, tagBeforeCaret, tagIndex, type TagLook } from './tags.ts';
+import { outsideTags, padTag, removeTag, stripTagPads, tagBeforeCaret, tagIndex, tagsInText, trimText, type TagLook } from './tags.ts';
 import { useUltrathink } from '../../state/ultrathinkStore.ts';
 import { focusHeld } from '../../lib/focusHeld.ts';
 import { branchOf, linkableSessions } from './sessionLinks.ts';
@@ -303,7 +303,11 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   }, [minimal]);
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
-  const [saved] = useState(() => (props.draftKey === undefined ? undefined : useDrafts.getState().drafts[props.draftKey]));
+  const [saved] = useState(() => {
+    const draft = props.draftKey === undefined ? undefined : useDrafts.getState().drafts[props.draftKey];
+    // A box that goes as this one comes (a session beside a canvas, opened in the main view) hasn't left its earlier message yet.
+    return draft && (ownDraft(draft) ?? undefined);
+  });
   // A draft kept with the side question token comes back as the token and its question.
   const [initial] = useState(() => (props.ask ? splitSideToken(saved?.text ?? '') : { token: false, question: saved?.text ?? '' }));
   const [text, setText] = useState(initial.question);
@@ -369,7 +373,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     }),
     [chips, props.cwd],
   );
-  const chipTagsInText = useMemo(() => chipTags.filter((tag) => tagIndex(text, tag.token) >= 0), [chipTags, text]);
+  const chipTagsInText = useMemo(() => tagsInText(text, chipTags), [chipTags, text]);
   const trayChips = useMemo(() => (chipTagsInText.length ? chips.filter((chip) => !chipTagsInText.some((tag) => tag.id === chip.id)) : chips), [chips, chipTagsInText]);
   const tagTokens = useMemo(() => [...(tagToken ? [tagToken] : []), ...chipTagsInText.map((tag) => tag.token)], [tagToken, chipTagsInText]);
   const tagRoot = tagNow?.root ?? null;
@@ -417,7 +421,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
       onTagRemoved.current?.();
       return;
     }
-    const ids = chipTags.filter((tag) => tag.token === token).map((tag) => tag.id);
+    const ids = chipTagsInText.filter((tag) => tag.token === token).map((tag) => tag.id);
     for (const id of ids) chipsSeen.current.delete(id);
     dropChips(ids);
   };
@@ -433,7 +437,9 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   useEffect(() => {
     const gone: string[] = [];
     for (const tag of chipTags) {
-      if (tagIndex(text, tag.token) >= 0) chipsSeen.current.add(tag.id);
+      if (chipTagsInText.includes(tag)) chipsSeen.current.add(tag.id);
+      // Another chip has its tag now: this one is in the tray, and stays when the tag goes.
+      else if (tagIndex(text, tag.token) >= 0) chipsSeen.current.delete(tag.id);
       else if (chipsSeen.current.has(tag.id)) {
         chipsSeen.current.delete(tag.id);
         gone.push(tag.id);
@@ -490,33 +496,48 @@ export const Composer = memo(function Composer(props: ComposerProps) {
         ? (items: readonly ContextItem[]) => setLocalChips((current) => addChips(current, items))
         : undefined;
   const { attachments, setAttachments, addFiles, onPaste: pasteImages, drop } = useAttachments({ initial: saved?.attachments, rootRef, textareaRef: ref, cwd: props.cwd, disabledReason: props.disabledReason, setText, onNotice: setNotice, onContext: addContext });
-  /** Images are attached; a long text becomes a Pasted text tag where it was pasted (where the box keeps chips), so the box stays quick. */
+  /**
+   * A long text, pasted or dropped, goes in as a Pasted text tag from `start` over what is selected up to `end` (where the
+   * box keeps chips), so the box stays quick, or is refused with the reason (`longText`). False: the browser puts it in.
+   */
+  const takeLongText = (event: { preventDefault(): void; currentTarget: HTMLTextAreaElement }, added: string, start: number, end: number): boolean => {
+    const long = longText(added, addContext ? chips : null);
+    if (!long) return false;
+    event.preventDefault();
+    setNotice('refused' in long ? long.refused : null);
+    if ('refused' in long) return true;
+    const el = event.currentTarget;
+    const next = withPasteTag(el.value, start, end, long.item.label);
+    setText(next.text);
+    // Without scrolling: the caret is still where it was before a drop, which can be far from the pointer.
+    el.focus({ preventScroll: true });
+    requestAnimationFrame(() => {
+      el.setSelectionRange(next.caret, next.caret);
+      // The tag can wrap onto a row below the view, or stand where the box was scrolled away from.
+      revealCaret(el);
+    });
+    addContext?.([long.item]);
+    return true;
+  };
+  /** Images are attached; a long text becomes a tag where it was pasted. */
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
     pasteImages(event);
     if (event.defaultPrevented) return;
     const pasted = event.clipboardData.getData('text/plain');
-    const tooLong = pasteTooLongReason(pasted);
-    if (tooLong) {
-      event.preventDefault();
-      setNotice(tooLong);
-    } else if (addContext && isLongPaste(pasted)) {
-      event.preventDefault();
-      setNotice(null);
-      const item = pastedItem(pasted, chips);
-      // Its tag goes where the text would have, as a pill, with a space on each side so it reads as a tag.
-      const el = event.currentTarget;
-      const [start, end] = [el.selectionStart, el.selectionEnd];
-      const live = el.value;
-      const before = live.slice(0, start);
-      const tag = `${before && !/\s$/.test(before) ? ' ' : ''}${padTag(`@${item.label}`)} `;
-      setText(`${before}${tag}${live.slice(end).replace(/^ /, '')}`);
-      requestAnimationFrame(() => el.setSelectionRange(start + tag.length, start + tag.length));
-      addContext([item]);
-    } else {
-      // A link to an issue or pull request goes in as text; a hint offers to attach it, where gh can read it.
-      const link = addContext && githubRoot && client ? pastedGithubLink(pasted) : null;
-      if (link) void githubStatus(client!, githubRoot!).then((status) => status.available && ref.current?.value.includes(link.url) && setPasteOffer(link), () => {});
-    }
+    if (takeLongText(event, pasted, event.currentTarget.selectionStart, event.currentTarget.selectionEnd)) return;
+    // A link to an issue or pull request goes in as text; a hint offers to attach it, where gh can read it.
+    const link = addContext && githubRoot && client ? pastedGithubLink(pasted) : null;
+    if (link) void githubStatus(client!, githubRoot!).then((status) => status.available && ref.current?.value.includes(link.url) && setPasteOffer(link), () => {});
+  };
+  /** Text of the box itself is being dragged: dropped in the box, the browser moves it. */
+  const ownDrag = useRef(false);
+  /** A long text becomes a tag where it was dropped; what is selected stays, as for a short one. A drop with files is the drop zone's (`useDropTarget`). */
+  const onDrop = (event: DragEvent<HTMLTextAreaElement>) => {
+    if (event.defaultPrevented || ownDrag.current) return;
+    const el = event.currentTarget;
+    const point = document.caretPositionFromPoint(event.clientX, event.clientY);
+    const at = outsideTags(el.value, point?.offsetNode === el ? point.offset : el.value.length, tagTokens);
+    takeLongText(event, event.dataTransfer.getData('text/plain'), at, at);
   };
   /** Right-click (or Shift+F10) in the box: Electron has no menu of its own, so Cut, Copy, Paste and Select all are here. */
   const [menuAt, setMenuAt] = useState<ContextMenuPoint | null>(null);
@@ -581,10 +602,8 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     setFill(null);
     if (props.preset!.attachments) setAttachments(props.preset!.attachments);
     // A box with a draft keeps its chips in the drafts store (New session's link to a session); a queued item's live here.
-    if (props.preset!.context) {
-      if (draftKey !== undefined) useDrafts.getState().addContext(draftKey, props.preset!.context);
-      else setLocalChips(addChips([], props.preset!.context));
-    }
+    if (draftKey !== undefined) useDrafts.getState().replaceContext(draftKey, props.preset!.text, props.preset!.context ?? [], props.cwd ?? null);
+    else if (props.preset!.context) setLocalChips(addChips([], props.preset!.context));
     history.current!.reset();
     closePalette();
     requestAnimationFrame(() => {
@@ -621,17 +640,20 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   useEffect(() => {
     const store = useDrafts.getState();
     if (draftKey === lastKey.current) {
-      if (draftKey !== undefined) store.setDraft(draftKey, { text: joinSideToken(sideToken, text), attachments, fill: fillState });
+      if (draftKey === undefined) return;
+      const behind = history.current!.behind(text);
+      store.setDraft(draftKey, { text: joinSideToken(sideToken, text), attachments, fill: fillState, behind: behind && { ...behind, text: joinSideToken(sideToken, behind.text) } });
       return;
     }
     const previous = lastKey.current;
+    const leave = () => void (previous !== undefined && store.leaveHistory(previous));
     lastKey.current = draftKey;
     const fromPreset = presetApplied.current;
     presetApplied.current = false;
     const picked = carryToPicked.current;
     carryToPicked.current = false;
     // The preset's text is written under the new key on the next pass.
-    if (fromPreset || draftKey === undefined) return;
+    if (fromPreset || draftKey === undefined) return leave();
     const target = store.drafts[draftKey];
     if (picked && previous !== undefined) {
       // What is in the box goes along, over a prompt the project kept from before: the box is what you see and meant.
@@ -641,6 +663,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
       return;
     }
     if (target && hasContent(target)) {
+      leave();
       loadText(target.text);
       setAttachments(target.attachments);
       setFill(target.fill ?? null);
@@ -650,6 +673,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
       caretToEnd(false);
     } else if (props.carryOver && previous !== undefined && store.drafts[previous]) store.moveDraft(previous, draftKey);
     else if (!props.carryOver) {
+      leave();
       setText('');
       setSideToken(false);
       setAttachments([]);
@@ -659,6 +683,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   useEffect(() => {
     presetApplied.current = false;
   });
+  useEffect(() => () => void (lastKey.current !== undefined && useDrafts.getState().leaveHistory(lastKey.current)), []);
 
   // Opened from the Unsent list or ⌘P: focus, caret at the end.
   const focusRequest = useDrafts((s) => (draftKey !== undefined && s.focus?.key === draftKey ? s.focus.nonce : null));
@@ -970,7 +995,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
     // A saved prompt goes over the text, to be filled in; the / and what was typed after it go, the rest stays as what is sent after it.
     const prompt = item.prompt ?? item.builtIn;
     if (prompt) {
-      setText(`${text.slice(0, palette.start)}${text.slice(caret).replace(/^ /, '')}`.trim());
+      setText(trimText(`${text.slice(0, palette.start)}${text.slice(caret).replace(/^ /, '')}`));
       closePalette();
       startPrompt(prompt);
       return;
@@ -1125,7 +1150,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   const ask = async () => {
     if (!side || sending || props.disabledReason) return;
     const sentText = text;
-    const action = askFromBox(text);
+    const action = askFromBox(text, chips);
     if (action.kind === 'open') {
       if (sideToken) {
         setSideToken(false);
@@ -1165,6 +1190,8 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   /** Puts a recalled message (or the draft) in the box, caret where it says, and reads out where you are. */
   const applyRecall = (recall: Recall) => {
     const el = ref.current;
+    // The chips go and come back with the text their tags are in; those in the tray stay. A box without a draft has no history.
+    if (draftKey !== undefined) useDrafts.getState().replaceContext(draftKey, recall.text, recall.chips ?? [], props.cwd ?? null);
     setText(recall.text);
     // A trailing no-break space makes a repeated message a change, so it's read out again.
     const said = recallAnnouncement(recall);
@@ -1233,7 +1260,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
         el.setSelectionRange(caret, caret);
         return;
       }
-      const recall = history.current!.recall(route.direction, el.value, el.selectionStart);
+      const recall = history.current!.recall(route.direction, el.value, el.selectionStart, chips.filter((chip) => chipTagsInText.some((tag) => tag.id === chip.id)));
       // At the oldest message ↑ does nothing; with no history at all it moves the caret as usual.
       if (recall || history.current!.browsing) event.preventDefault();
       if (recall) applyRecall(recall);
@@ -1749,6 +1776,9 @@ export const Composer = memo(function Composer(props: ComposerProps) {
             onKeyDown={onKeyDown}
             {...deadKeyWrap(setText)}
             onPaste={onPaste}
+            onDrop={onDrop}
+            onDragStart={() => (ownDrag.current = true)}
+            onDragEnd={() => (ownDrag.current = false)}
             onClick={chipTagsInText.length ? openPastePill : undefined}
             onContextMenu={(e) => {
               e.preventDefault();

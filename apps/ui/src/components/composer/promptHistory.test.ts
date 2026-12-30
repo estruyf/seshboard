@@ -12,41 +12,67 @@ describe('PromptHistory', () => {
 
   it('goes back one message per ↑, with the caret at the end', () => {
     const history = new PromptHistory(entries);
-    expect(history.recall('older', '', 0)).toEqual({ text: 'third', caret: 5, index: 0, total: 3 });
-    expect(history.recall('older', 'third', 5)).toMatchObject({ text: 'second', index: 1 });
-    expect(history.recall('older', 'second', 6)).toMatchObject({ text: 'first', index: 2 });
+    expect(history.recall('older', '', 0, [])).toEqual({ text: 'third', caret: 5, index: 0, total: 3 });
+    expect(history.recall('older', 'third', 5, [])).toMatchObject({ text: 'second', index: 1 });
+    expect(history.recall('older', 'second', 6, [])).toMatchObject({ text: 'first', index: 2 });
     expect(history.browsing).toBe(true);
   });
 
   it('stops at the oldest message', () => {
     const history = new PromptHistory(['only']);
-    history.recall('older', '', 0);
-    expect(history.recall('older', 'only', 4)).toBeNull();
+    history.recall('older', '', 0, []);
+    expect(history.recall('older', 'only', 4, [])).toBeNull();
     expect(history.browsing).toBe(true);
   });
 
   it('goes forward with ↓ and brings the draft back past the newest, as you left it', () => {
     const history = new PromptHistory(entries);
-    history.recall('older', 'half a tho', 4);
-    history.recall('older', 'third', 5);
-    expect(history.recall('newer', 'second', 6)).toMatchObject({ text: 'third', index: 0 });
-    expect(history.recall('newer', 'third', 5)).toEqual({ text: 'half a tho', caret: 4, index: -1, total: 3 });
+    history.recall('older', 'half a tho', 4, []);
+    history.recall('older', 'third', 5, []);
+    expect(history.recall('newer', 'second', 6, [])).toMatchObject({ text: 'third', index: 0 });
+    expect(history.recall('newer', 'third', 5, [])).toEqual({ text: 'half a tho', caret: 4, index: -1, total: 3, chips: [] });
     expect(history.browsing).toBe(false);
     // Not browsing, ↓ has nowhere to go.
-    expect(history.recall('newer', 'half a tho', 4)).toBeNull();
+    expect(history.recall('newer', 'half a tho', 4, [])).toBeNull();
   });
 
   it('does nothing with no history', () => {
     const history = new PromptHistory([]);
-    expect(history.recall('older', 'draft', 5)).toBeNull();
+    expect(history.recall('older', 'draft', 5, [])).toBeNull();
     expect(history.browsing).toBe(false);
+  });
+
+  it('brings the draft back with the chips its text holds, past the newest and on Esc', () => {
+    const paste = { kind: 'text' as const, source: 'paste' as const, label: 'Pasted text', text: 'a log' };
+    const history = new PromptHistory(entries);
+    expect(history.recall('older', 'fix @Pasted text', 0, [paste])?.chips).toBeUndefined();
+    history.recall('older', 'third', 5, []);
+    history.recall('newer', 'second', 6, []);
+    expect(history.recall('newer', 'third', 5, [])).toMatchObject({ text: 'fix @Pasted text', chips: [paste] });
+    history.recall('older', 'fix @Pasted text', 0, [paste]);
+    expect(history.escape('third')).toMatchObject({ text: 'fix @Pasted text', chips: [paste] });
+    // An edited message is the draft from then on, with its own chips.
+    history.recall('older', 'fix @Pasted text', 0, [paste]);
+    history.recall('older', 'third, edited', 0, []);
+    history.recall('newer', 'second', 6, []);
+    expect(history.recall('newer', 'third', 5, [])).toMatchObject({ text: 'third, edited', chips: [] });
+  });
+
+  it('says what is behind an earlier message, until you edit that or come back', () => {
+    const history = new PromptHistory(entries);
+    expect(history.behind('my draft')).toBeNull();
+    history.recall('older', 'my draft', 8, []);
+    expect(history.behind('third')).toEqual({ text: 'my draft', context: [] });
+    expect(history.behind('third, edited')).toBeNull();
+    history.recall('newer', 'third', 5, []);
+    expect(history.behind('my draft')).toBeNull();
   });
 
   it('puts the draft back on Esc', () => {
     const history = new PromptHistory(entries);
-    history.recall('older', 'my draft', 8);
-    history.recall('older', 'third', 5);
-    expect(history.escape('second')).toEqual({ text: 'my draft', caret: 8, index: -1, total: 3 });
+    history.recall('older', 'my draft', 8, []);
+    history.recall('older', 'third', 5, []);
+    expect(history.escape('second')).toEqual({ text: 'my draft', caret: 8, index: -1, total: 3, chips: [] });
     expect(history.browsing).toBe(false);
     // Not browsing: Esc is left to stop Claude.
     expect(history.escape('my draft')).toBeNull();
@@ -54,34 +80,34 @@ describe('PromptHistory', () => {
 
   it('keeps an edited message as the new draft', () => {
     const history = new PromptHistory(entries);
-    history.recall('older', 'draft', 5);
+    history.recall('older', 'draft', 5, []);
     // You edit "third" and keep browsing: the edit is what comes back past the newest.
-    expect(history.recall('older', 'third, edited', 13)).toMatchObject({ text: 'second' });
-    expect(history.recall('newer', 'second', 6)).toMatchObject({ text: 'third' });
-    expect(history.recall('newer', 'third', 5)).toMatchObject({ text: 'third, edited', caret: 13, index: -1 });
+    expect(history.recall('older', 'third, edited', 13, [])).toMatchObject({ text: 'second' });
+    expect(history.recall('newer', 'second', 6, [])).toMatchObject({ text: 'third' });
+    expect(history.recall('newer', 'third', 5, [])).toMatchObject({ text: 'third, edited', caret: 13, index: -1 });
   });
 
   it('leaves Esc alone once a recalled message is edited', () => {
     const history = new PromptHistory(entries);
-    history.recall('older', 'draft', 5);
+    history.recall('older', 'draft', 5, []);
     expect(history.escape('third, edited')).toBeNull();
     expect(history.browsing).toBe(false);
   });
 
   it('starts over after a reset', () => {
     const history = new PromptHistory(entries);
-    history.recall('older', 'draft', 5);
+    history.recall('older', 'draft', 5, []);
     history.reset();
     expect(history.browsing).toBe(false);
-    expect(history.recall('older', '', 0)).toMatchObject({ text: 'third', index: 0 });
+    expect(history.recall('older', '', 0, [])).toMatchObject({ text: 'third', index: 0 });
   });
 
   it('stays on the message it shows when a new one arrives', () => {
     const history = new PromptHistory(entries);
-    history.recall('older', '', 0);
-    history.recall('older', 'third', 5);
+    history.recall('older', '', 0, []);
+    history.recall('older', 'third', 5, []);
     history.setEntries(['fourth', ...entries]);
-    expect(history.recall('older', 'second', 6)).toMatchObject({ text: 'first', index: 3, total: 4 });
+    expect(history.recall('older', 'second', 6, [])).toMatchObject({ text: 'first', index: 3, total: 4 });
   });
 
   it('takes the caret to the edge of your own text before a step', () => {
@@ -97,7 +123,7 @@ describe('PromptHistory', () => {
 
   it('steps at once through recalled messages, until you edit one', () => {
     const history = new PromptHistory(entries);
-    history.recall('older', '', 0);
+    history.recall('older', '', 0, []);
     expect(history.caretFirst('older', 'third', 5)).toBeNull();
     expect(history.caretFirst('newer', 'third', 2)).toBeNull();
     expect(history.caretFirst('older', 'third, edited', 13)).toBe(0);

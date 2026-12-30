@@ -13,10 +13,16 @@ export function padTag(token: string): string {
 }
 
 /** A space between words: not a tag's own padding. */
-const isSpace = (char: string) => /\s/.test(char) && char !== PAD && char !== PAD_END;
+export const isSpace = (char: string) => /\s/.test(char) && char !== PAD && char !== PAD_END;
 
 /** The text as it is sent: without the tags' padding. */
 export const stripTagPads = (text: string): string => text.replace(/[\u2004\u2005]/g, '');
+
+/** A box's text without the spaces and line breaks at its end. `trim()` takes a tag's padding too: then it is no tag any more, and its chip goes. */
+export const trimTextEnd = (text: string): string => text.replace(/[^\S\u2004\u2005]+$/, '');
+
+/** `trimTextEnd`, at both ends. */
+export const trimText = (text: string): string => trimTextEnd(text).replace(/^[^\S\u2004\u2005]+/, '');
 
 /**
  * Tags in the message box's text (`@acme-store`, the project New session works in): drawn as a pill by the copy under
@@ -36,6 +42,20 @@ export function tagIndex(text: string, token: string): number {
     if ((after === undefined || isSpace(after)) && (before === undefined || isSpace(before))) return at;
     from = at + 1;
   }
+}
+
+/** The chips whose tag is in the text. A tag two chips share (#148 in two repositories) is the last one's: the other stays in the tray, where you see it. */
+export function tagsInText<T extends { token: string }>(text: string, tags: readonly T[]): T[] {
+  return [...new Map(tags.map((tag) => [tag.token, tag])).values()].filter((tag) => tagIndex(text, tag.token) >= 0);
+}
+
+/** Where something dropped at `at` goes: after the tag it landed in, since a tag cut in two takes its chip along. */
+export function outsideTags(text: string, at: number, tokens: readonly string[]): number {
+  for (const token of tokens) {
+    const start = tagIndex(text, token);
+    if (start >= 0 && at > start && at < start + token.length) return start + token.length;
+  }
+  return at;
 }
 
 /** The text without the tag and one space after it (or before it, at the end). Returns the caret where it stood, or null when it is not there. */
