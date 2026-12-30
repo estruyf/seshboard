@@ -474,15 +474,18 @@ describe('vibeDriver', () => {
     const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
     await session.send('first', []);
     server.notify({ method: 'turn/started', params: { sessionId: S, turn: { id: 't-1' } } });
-    server.setHandler('turn/steer', () => Promise.reject(notActive()));
-    const id = await session.send('quick one', [], true);
-    expect(server.calls.at(-1)?.method).toBe('turn/start');
-    expect(id).toBe('t-1~e-1');
+    // Another turn runs by now, or none does.
+    for (const error of [new VibeServerError('Vibe turn/steer: stale', 'rpc', 'stale_turn'), notActive()]) {
+      server.setHandler('turn/steer', () => Promise.reject(error));
+      const id = await session.send('quick one', [], true);
+      expect(server.calls.at(-1)?.method).toBe('turn/start');
+      expect(id).toBe('t-1~e-1');
+    }
     await session.close();
   });
 
   it('starts no turn for a steer that Vibe may have taken: it timed out, or Vibe went or failed inside', async () => {
-    for (const error of [new VibeServerError('late', 'timeout'), new VibeServerError('gone', 'exited'), new VibeServerError('broke', 'rpc', 'internal_error')]) {
+    for (const error of [new VibeServerError('late', 'timeout'), new VibeServerError('gone', 'exited'), new VibeServerError('broke', 'rpc', 'internal_error'), new VibeServerError('odd', 'rpc', 'not_implemented')]) {
       const { server, driver, calls } = setup();
       const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
       await session.send('first', []);

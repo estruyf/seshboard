@@ -63,8 +63,11 @@ const vibeReason = (error: unknown): string | null => {
   return str(data.reason) ?? str(data.harnessCode) ?? str(obj(data.details).reason);
 };
 
-/** Vibe answered that it didn't take a message. Not after a timeout, a crash or an error inside Vibe: it can have taken it then. */
-const refused = (error: unknown): boolean => error instanceof VibeServerError && error.code === 'rpc' && error.rpcCode !== 'internal_error';
+/** The codes with which Vibe says it didn't take a steered message: its own list (`is_definite_steer_rejection`). A turn that is over is `conflict` or `stale_turn`. */
+const REFUSALS: ReadonlySet<unknown> = new Set(['conflict', 'invalid_params', 'not_found', 'stale_runtime_generation', 'stale_turn']);
+
+/** Vibe answered that it didn't take a message. Not after a timeout, a crash or any other error: it can have taken it then. */
+const refused = (error: unknown): boolean => error instanceof VibeServerError && error.code === 'rpc' && REFUSALS.has(error.rpcCode);
 
 /** What a rewind says when background processes run: Seshboard doesn't stop them (Claude Code's rewind doesn't either). */
 const BACKGROUND_RUNNING = 'Vibe is running background processes. Stop them first, then rewind.';
