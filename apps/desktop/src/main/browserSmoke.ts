@@ -1449,7 +1449,10 @@ export async function runBrowserProfilesStep(win: BrowserWindow, deps: BrowserSm
   await waitInPage(win, q('[data-new-browser-profile-name]'), 2_000);
   await setFieldValue(win, '[data-new-browser-profile-name]', 'smoke a');
   await js(`${q('[data-new-browser-profile-create]')}.click()`);
-  if (!(await waitInPage(win, `${q('[data-new-browser-profile-form] [role=alert]')}?.textContent.includes('already there')`, 3_000))) return 'a second profile called smoke a was not refused';
+  if (!(await waitInPage(win, `${q('[data-new-browser-profile-form] [role=alert]')}?.textContent.includes('already there')`, 3_000))) {
+    // Seen once, not again in 300 tries: say what the form showed.
+    return `a second profile called smoke a was not refused (the form: ${String(await js(`${q('[data-new-browser-profile-form]')}?.innerText ?? 'gone'`))})`;
+  }
   await js(`[...document.querySelectorAll('[data-new-browser-profile-form] button')].find((b) => b.textContent.trim() === 'Cancel').click()`);
   await deps.shot('browser-profiles-settings');
   await js(`${q('[data-close-settings]')}.click()`);
@@ -1562,7 +1565,8 @@ export async function runBrowserProfilesStep(win: BrowserWindow, deps: BrowserSm
     await js(`${q(`[data-browser-profile-delete="${id}"]`)}.click()`);
     if (!(await waitInPage(win, q(`[data-delete-browser-profile-dialog="${id}"] [data-confirm]`), 2_000))) return 'Delete profile did not ask first';
     await js(`${q(`[data-delete-browser-profile-dialog="${id}"] [data-confirm]`)}.click()`);
-    if (!(await waitInPage(win, `!${q(`[data-browser-profile="${id}"]`)}`, 8_000))) return 'a deleted profile stayed in the list';
+    // The list hears of it before the dialog, which would close the next one's in its place.
+    if (!(await waitInPage(win, `!${q(`[data-browser-profile="${id}"]`)} && !${q('[data-delete-browser-profile-dialog]')}`, 8_000))) return 'a deleted profile stayed in the list, or its dialog did';
   }
   await js(`${q('[data-close-settings]')}.click()`);
   if (!(await waitInPage(win, `!${q('[data-browser-tab-profile]')}`, 3_000))) return "a deleted profile's tab is still open";
