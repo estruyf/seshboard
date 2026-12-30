@@ -370,7 +370,8 @@ export interface BrowserAgentTarget {
  * doesn't know.
  */
 export type MainWindowRequest =
-  | { kind: "settings"; section: string | null }
+  /** `setting`: one setting on the page, by its id in Settings' search, brought into view. */
+  | { kind: "settings"; section: string | null; setting?: string }
   | { kind: "usage"; profileId: string | null }
   | { kind: "project"; root: string; tab: string | null }
   /** `current`: in `cwd` as it is, whatever the defaults say about a worktree (New session in this worktree). */
