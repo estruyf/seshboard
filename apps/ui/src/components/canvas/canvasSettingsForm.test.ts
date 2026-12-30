@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { canvasAgent, fieldValue, settingsFields } from './canvasSettingsForm.ts';
+import { agentChange, canvasAgent, offeredMode, fieldValue, settingsFields } from './canvasSettingsForm.ts';
 
 describe('a canvas\'s own settings form', () => {
   it('draws strings, numbers, switches and choices, and leaves the rest out', () => {
@@ -43,5 +43,27 @@ describe('canvasAgent', () => {
   it('is none when the projects run different tools, or the picked profile is not here', () => {
     expect(canvasAgent(null, ['v', null], profiles, 'me')).toBeNull();
     expect(canvasAgent('gone', ['v'], profiles, 'me')).toBeNull();
+  });
+});
+
+describe('a change of agent', () => {
+  const claude = { provider: 'claude' };
+  const vibe = { provider: 'vibe' };
+  const cleared = { model: null, effort: null, permissionMode: null };
+
+  it('takes the choices along only within one tool', () => {
+    expect(agentChange('a', claude, claude)).toEqual({});
+    expect(agentChange(null, null, claude)).toEqual({});
+    expect(agentChange('v', vibe, claude)).toEqual(cleared);
+    expect(agentChange(null, vibe, null)).toEqual(cleared);
+    // The saved agent isn't on this computer.
+    expect(agentChange('gone', null, claude)).toEqual(cleared);
+  });
+
+  it('drops a saved mode the agent lacks, once its modes are in', () => {
+    expect(offeredMode('plan', ['default', 'auto'])).toBeNull();
+    expect(offeredMode('auto', ['default', 'auto'])).toBe('auto');
+    expect(offeredMode('plan', [])).toBe('plan');
+    expect(offeredMode(undefined, ['default'])).toBeNull();
   });
 });

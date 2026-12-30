@@ -15,7 +15,7 @@ import { Radio, RadioGroup } from '../ui/Radio.tsx';
 import { Select } from '../ui/Select.tsx';
 import { Switch } from '../ui/Toggle.tsx';
 import { useMissingProfile } from '../sync/MissingProfile.tsx';
-import { fieldValue, settingsFields, canvasAgent } from './canvasSettingsForm.ts';
+import { fieldValue, settingsFields, agentChange, canvasAgent, offeredMode } from './canvasSettingsForm.ts';
 import { companionChoices, toggleCompanion } from './canvasCompanions.ts';
 import { useOrderedCompanions } from '../../state/companionOrder.ts';
 
@@ -78,7 +78,7 @@ export function CanvasSettingsEditor({ canvas, onDone, inDialog = false }: { can
   const ownModes = own?.modes.filter((m) => m.value !== 'bypassPermissions') ?? null;
   const modeValues: readonly PermissionMode[] = ownModes ? ownModes.map((m) => m.value) : MODES;
   // A mode saved for another tool isn't offered or saved again (once this one's modes are in).
-  const mode = session.permissionMode && modeValues.length && !modeValues.includes(session.permissionMode) ? null : session.permissionMode;
+  const mode = offeredMode(session.permissionMode, modeValues);
   const efforts = own?.models.find((m) => m.value === session.model)?.efforts ?? EFFORTS;
 
   const save = async () => {
@@ -145,7 +145,7 @@ export function CanvasSettingsEditor({ canvas, onDone, inDialog = false }: { can
             label="Agent for its sessions"
             value={session.profileId ?? DEFAULT}
             // Another tool has other models, efforts and modes: they start from the project's defaults.
-            onChange={(id) => set({ profileId: id || null, ...((agentOf(id || null)?.provider ?? 'claude') !== (agent?.provider ?? 'claude') ? { model: null, effort: null, permissionMode: null } : {}) })}
+            onChange={(id) => set({ profileId: id || null, ...agentChange(session.profileId ?? null, agent, agentOf(id || null)) })}
             options={[{ value: DEFAULT, label: "The project's default" }, ...profiles.map((p) => ({ value: p.id, label: p.name })), ...(missingProfile ? [{ value: session.profileId!, label: 'Not on this computer', disabled: true }] : [])]}
             menuWidth={220}
             className={`${FIELD} h-7 px-2.5 text-ui`}

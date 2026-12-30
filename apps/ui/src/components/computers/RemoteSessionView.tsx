@@ -1660,7 +1660,10 @@ function RemoteComposer({ client, computer, session, working, answering, onSent,
       : null;
   const setModel = (value: string) => void callComputer(client, computer.id, 'session.setModel', { sessionId: session.id, model: value || null }).catch(fail);
   const setEffort = (effort: Effort | '') => void callComputer(client, computer.id, 'session.setEffort', { sessionId: session.id, effort: effort || null }).catch(fail);
-  const setMode = (mode: PermissionMode) => void callComputer(client, computer.id, 'session.setPermissionMode', { sessionId: session.id, mode: mode as RemotePermissionMode }).catch(fail);
+  // Bypass or Don't ask shows when that computer set it, but only it can pick it.
+  const setMode = (mode: PermissionMode) => {
+    if ((options?.modes as PermissionMode[] | undefined)?.includes(mode)) void callComputer(client, computer.id, 'session.setPermissionMode', { sessionId: session.id, mode: mode as RemotePermissionMode }).catch(fail);
+  };
   const controls =
     running && options && (session.provider ? providerChips : model) ? (
       <ComposerChipRow
@@ -1679,13 +1682,7 @@ function RemoteComposer({ client, computer, session, working, answering, onSent,
                 session.effort !== undefined && options.efforts.length > 0 && remoteTakesEffort(options.models, session.model)
                   ? { value: session.effort ?? '', levels: options.efforts, onChange: setEffort }
                   : null,
-              mode: {
-                value: session.permissionMode!,
-                // Bypass shows when that computer set it, but only it can pick it.
-                onChange: (mode: PermissionMode) => {
-                  if ((options.modes as PermissionMode[]).includes(mode)) setMode(mode);
-                },
-              },
+              mode: { value: session.permissionMode!, onChange: setMode },
             })}
         disabled={!connected}
         names={REMOTE_CHIP_NAMES}

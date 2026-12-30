@@ -49,3 +49,16 @@ export function canvasAgent<P extends { id: string; provider: string }>(picked: 
   const first = found[0];
   return first && found.every((p) => p?.provider === first.provider) ? first : null;
 }
+
+/**
+ * What a change of Agent takes with it: another tool has other models, efforts and modes, so the ones picked go. `from`
+ * is null for "The project's default" (`picked` null) or for an agent that isn't here, which could be any tool's.
+ */
+export function agentChange(picked: string | null, from: { provider: string } | null, to: { provider: string } | null): { model?: null; effort?: null; permissionMode?: null } {
+  const same = !(picked && !from) && (from?.provider ?? 'claude') === (to?.provider ?? 'claude');
+  return same ? {} : { model: null, effort: null, permissionMode: null };
+}
+
+/** A saved mode the agent doesn't offer is neither listed nor saved again. `offered` is empty until its modes are in. */
+export const offeredMode = <M extends string>(saved: M | null | undefined, offered: readonly string[]): M | null =>
+  saved && (!offered.length || offered.includes(saved)) ? saved : null;
