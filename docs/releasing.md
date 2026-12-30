@@ -62,5 +62,5 @@ Cloudflare Pages (project `switchboard`, address `switchboard-3c7.pages.dev`) bu
 
 - `buildTarget` (`website/src/plugins/indexing.mjs`) tells them apart by `CF_PAGES_BRANCH`. When the production branch changes in Cloudflare, change `PRODUCTION_BRANCH` there too: otherwise the real site says `noindex`, and no build can see that.
 - Every build checks itself at the end (`indexingProblems`) and fails on `noindex` or another address in production, and on a preview without `noindex`. Cloudflare keeps the last good deployment when a build fails.
-- `.github/workflows/website.yml` still publishes `main` to GitHub Pages, at the old address `switchboard.struyfconsulting.com`. Its canonical links point to seshboard.app.
+- `.github/workflows/website.yml` only checks that the site builds, on pull requests and on `main`. It publishes nothing.
 - After a release, check the live site: `curl -s https://seshboard.app/ | grep -oE '<(meta name="robots"|link rel="canonical")[^>]*>'` shows the canonical link on seshboard.app and nothing else.
