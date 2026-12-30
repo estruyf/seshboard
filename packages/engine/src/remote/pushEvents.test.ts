@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { CatchUp } from '@seshboard/protocol';
-import { finishedLine, needsYouLine, promptAnswers, pushTargets, TurnEnds, withoutMuted } from './pushEvents.ts';
+import { finishedLine, needsYouLine, promptAnswers, pushTargets, replyLine, TurnEnds, withoutMuted } from './pushEvents.ts';
 
 const card = (signals: Partial<CatchUp['signals']> = {}, change: Partial<CatchUp> = {}): CatchUp => ({
   sessionId: 's',
@@ -33,6 +33,14 @@ describe('push wording', () => {
     expect(needsYouLine({ toolName: 'McpElicitation', input: {}, elicitation: { ...{ server: 'evil', message: 'Claude has a plan', mode: 'form' as const, fields: [], url: null, host: null, refused: null }, mode: 'url' } })).toBe('An MCP server asks you to open a page');
     expect(finishedLine(null, 'Codex')).toBe('Codex finished a turn.');
     expect(finishedLine(null)).toBe('Claude finished a turn.');
+  });
+
+  it("says a reply's first line without its marks, for a companion's app", () => {
+    expect(replyLine('## Good **morning**\n\nToday: an easy ride.')).toBe('Good morning');
+    expect(replyLine('![chart](/tmp/a.png)\n\n---\n- See [the plan](https://example.com)')).toBe('See the plan');
+    expect(replyLine('👍')).toBe('👍');
+    expect(replyLine('x'.repeat(400)).length).toBeLessThanOrEqual(160);
+    for (const empty of ['', '---', null, undefined]) expect(replyLine(empty)).toBe('Sent you a reply.');
   });
 
   it('lets a tool prompt be answered from the notification, but not a question or a plan', () => {

@@ -41,6 +41,8 @@ import { runCompanionOrderStep, type CompanionOrderSmoke } from './companionOrde
 import { runSectionsCompanionStep } from './sectionsCompanionSmoke.ts';
 import { hoverStaysClear, transcriptWriter } from './companionSmokeParts.ts';
 import { remoteSimpleChatCheck, runSimpleChatStep } from './simpleChatSmoke.ts';
+import { runCompanionAppStep, type RemoteSwitch } from './companionAppSmoke.ts';
+import { runRemoteCanvasStep } from './remoteCanvasSmoke.ts';
 import { runThreadsStep } from './threadsSmoke.ts';
 import { runCompanionNewsStep } from './companionNewsSmoke.ts';
 import { runSetupAgainStep, runSetupAgentsStep, runSetupLookStep, runSetupNotifyStep, runSetupReadyStep, runSetupSessionsStep, runSetupShellStep, type SetupSmoke } from './setupSmoke.ts';
@@ -49,7 +51,7 @@ import { runFieldsEdgeStep, runMinimalCodeHighlightingStep, runMinimalFieldsStep
 import { remoteFiles, remoteFilesAway, runFilesEditStep, runFilesFromLinkStep, runFilesIconsStep, runFilesIgnoredStep, runFilesQuickOpenStep, runFilesSearchStep, runFilesToMessageStep, runFilesTreeStep } from './filesSmoke.ts';
 import { remoteGit } from './remoteGitSmoke.ts';
 import { checkRemoteVisual, checkCodexMcpApp, runVisualizeServerStep, runVisualsStep } from './visualsSmoke.ts';
-import { closeRemotePhone, runPhoneApprovalStep, runPhoneBlockedStep, runPhoneCatchUpStep, runPhoneCompactedStep, runPhoneComposerStep, runPhoneSendTapStep, runPhoneDoneStep, runPhoneDrawerNewStep, runPhoneDrawerStep, runPhoneFileStep, runPhoneHighlightsStep, runPhoneMidTurnReplyStep, runPhoneMoreStep, runPhoneNewFromSelectionStep, runPhoneOptionsStep, runPhoneProviderStep, runPhoneQuoteStep, runPhoneRelayElsewhereStep, runPhoneSessionMoreStep, runPhoneSettingsThemeStep, runPhoneStartStep, runPhoneTriggerStep, runPhoneVisualStep, runPhoneOrchestratorStep, runPhoneCompanionsStep, runPhoneCompanionBackStep, runPhoneSimpleChatStep } from './remotePhoneSmoke.ts';
+import { closeRemotePhone, runPhoneApprovalStep, runPhoneBlockedStep, runPhoneCanvasStep, runPhoneCatchUpStep, runPhoneCompactedStep, runPhoneComposerStep, runPhoneSendTapStep, runPhoneDoneStep, runPhoneDrawerNewStep, runPhoneDrawerStep, runPhoneFileStep, runPhoneHighlightsStep, runPhoneMidTurnReplyStep, runPhoneMoreStep, runPhoneNewFromSelectionStep, runPhoneOptionsStep, runPhoneProviderStep, runPhoneQuoteStep, runPhoneRelayElsewhereStep, runPhoneSessionMoreStep, runPhoneSettingsThemeStep, runPhoneStartStep, runPhoneTriggerStep, runPhoneVisualStep, runPhoneOrchestratorStep, runPhoneCompanionsStep, runPhoneCompanionBackStep, runPhoneSimpleChatStep } from './remotePhoneSmoke.ts';
 import { PreferencesStore } from './preferences.ts';
 import { QuitGuard } from './quitGuard.ts';
 import { ReloadLimiter } from './reloadLimiter.ts';
@@ -2301,7 +2303,7 @@ ipcMain.handle(IpcChannel.pickFolder, async (event, defaultPath: unknown) => {
   }
   const win = BrowserWindow.fromWebContents(event.sender);
   const options: Electron.OpenDialogOptions = {
-    title: 'Choose a folder for the new session',
+    title: 'Choose a folder',
     properties: ['openDirectory', 'createDirectory'],
     ...(typeof defaultPath === 'string' ? { defaultPath } : {}),
   };
@@ -6698,19 +6700,10 @@ async function runRemoteSettingsStep(win: BrowserWindow): Promise<string> {
   return `ok: three steps, status card "${title}", Change… and Advanced (with Show log) opened, device renamed, Revoke asked and Escape cancelled, a computer’s Full access asked first and Sessions took it back, turned off`;
 }
 
-/**
- * The sidebar's Connected to this Mac: with Remote on (My own address, from the step before), a test phone paired in
- * the throwaway profile's cache connects for real (the engine's `testPhone.ts`, with the smoke run's throwaway key).
- * Its row shows with the toast, the details popover opens and Escape closes it, and Revoke asks first and then
- * disconnects it: the row goes, the socket closes and the quiet "nobody connected" line is left. Remote is turned off
- * again, and the section goes with it.
- */
-async function runConnectedDevicesStep(win: BrowserWindow): Promise<string> {
+/** Settings › Remote, switched on with my own address (no tunnel tool), and left open; what went wrong, or null. */
+async function turnRemoteOn(win: BrowserWindow): Promise<string | null> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const click = (selector: string) => js(`document.querySelector(${JSON.stringify(selector)})?.click()`);
-  const { generateKeyPair, keyPairFromSecret, toBase64Url, REMOTE_APP_URL } = await import('@seshboard/protocol');
-  const phone = await import('../../../../packages/engine/src/remote/testPhone.ts');
-
   if (!(await js("Boolean(document.querySelector('[data-settings]'))"))) await click('[data-open-settings]');
   if (!(await waitInPage(win, `document.querySelector('[data-settings-section="remote"]')`, 3_000))) return 'Settings has no Remote section';
   await click('[data-settings-section="remote"]');
@@ -6731,6 +6724,58 @@ async function runConnectedDevicesStep(win: BrowserWindow): Promise<string> {
   if (!(await waitInPage(win, "document.querySelector('[data-remote-status]')?.dataset.remoteStatus === 'ok'", 10_000))) {
     return `Remote did not run: ${await js("document.querySelector('[data-remote-status]')?.dataset.remoteStatusTitle ?? 'no status card'")}`;
   }
+  return null;
+}
+
+/** The port Remote listens on in this run, from the throwaway cache; 0: none. */
+function smokeRemotePort(): number {
+  const db = new DatabaseSync(join(app.getPath('userData'), 'cache.sqlite'));
+  try {
+    const row = db.prepare("SELECT value FROM app_state WHERE key = 'remote.settings'").get() as { value: string } | undefined;
+    return (JSON.parse(row?.value ?? '{}') as { port?: number }).port ?? 0;
+  } finally {
+    db.close();
+  }
+}
+
+/** For `runCompanionAppStep`. */
+const smokeRemoteSwitch = (win: BrowserWindow): RemoteSwitch => {
+  const closeSettings = async () => {
+    pressKey(win, 'Escape');
+    if (!(await waitInPage(win, "!document.querySelector('[data-settings]')", 3_000))) await win.webContents.executeJavaScript("document.querySelector('[data-open-settings]')?.click()");
+  };
+  return {
+    on: async () => {
+      const failed = await turnRemoteOn(win);
+      await closeSettings();
+      return failed ?? (smokeRemotePort() || 'Remote has no port in the cache');
+    },
+    off: async () => {
+      await win.webContents.executeJavaScript("document.querySelector('[data-settings]') || document.querySelector('[data-open-settings]')?.click()");
+      await waitInPage(win, `document.querySelector('[data-settings-section="remote"]')`, 3_000);
+      await win.webContents.executeJavaScript(`document.querySelector('[data-settings-section="remote"]')?.click()`);
+      if (await waitInPage(win, "document.querySelector('[data-remote-enabled]')?.getAttribute('aria-checked') === 'true'", 3_000)) await win.webContents.executeJavaScript("document.querySelector('[data-remote-enabled]').click()");
+      await waitInPage(win, "document.querySelector('[data-remote-enabled]')?.getAttribute('aria-checked') !== 'true'", 5_000);
+      await closeSettings();
+    },
+  };
+};
+
+/**
+ * The sidebar's Connected to this Mac: with Remote on (My own address, from the step before), a test phone paired in
+ * the throwaway profile's cache connects for real (the engine's `testPhone.ts`, with the smoke run's throwaway key).
+ * Its row shows with the toast, the details popover opens and Escape closes it, and Revoke asks first and then
+ * disconnects it: the row goes, the socket closes and the quiet "nobody connected" line is left. Remote is turned off
+ * again, and the section goes with it.
+ */
+async function runConnectedDevicesStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const click = (selector: string) => js(`document.querySelector(${JSON.stringify(selector)})?.click()`);
+  const { generateKeyPair, keyPairFromSecret, toBase64Url, REMOTE_APP_URL } = await import('@seshboard/protocol');
+  const phone = await import('../../../../packages/engine/src/remote/testPhone.ts');
+
+  const failed = await turnRemoteOn(win);
+  if (failed) return failed;
   if (!(await js("document.querySelector('[data-remote-idle-line]')?.getAttribute('aria-checked') === 'true'"))) return '"Show in the sidebar when nobody is connected" is not on by default';
   pressKey(win, 'Escape');
   // The Settings button closes Settings too.
@@ -22624,6 +22669,92 @@ async function runMyCanvasesStep(win: BrowserWindow): Promise<string> {
  * session's rail shows there too, with the project picker of one that works on any project. Only in the demo home.
  */
 /** Picks an entry of a canvas panel's ⋯ menu (the `data-canvas-…` hook on it), as a click would. False when it is not there. */
+/**
+ * canvas: a canvas of this computer, asked for by a test phone over the real channel (docs/canvases.md, On another
+ * device). It is refused until it is trusted here, then the phone gets its page and only its page, and Stop here holds
+ * for the phone too. In the demo home, as `runCanvasStep`.
+ */
+async function runCanvasForPhoneStep(win: BrowserWindow): Promise<string> {
+  const fixture = process.env.SESHBOARD_SMOKE_CANVAS;
+  if (!process.env.SESHBOARD_SMOKE_DEMO || !fixture || !existsSync(fixture)) return 'ok: skipped, it writes a canvas into the session\'s folder, so only in the demo home (npm run smoke:demo)';
+  if (!smokeSessionId) return 'failed: no session to open';
+  const sessionId = smokeSessionId;
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const { generateKeyPair, keyPairFromSecret, toBase64Url, REMOTE_APP_URL } = await import('@seshboard/protocol');
+  const phone = await import('../../../../packages/engine/src/remote/testPhone.ts');
+  const remote = smokeRemoteSwitch(win);
+  const panel = '[data-current-session] [data-canvas-panel="phone-canvas"]';
+  let dir = '';
+  let close = () => {};
+  try {
+    const port = await remote.on();
+    if (typeof port === 'string') return `failed: ${port}`;
+    openSession(sessionId);
+    if (!(await waitInPage(win, `document.querySelector('[data-current-session]')?.dataset.currentSession === ${JSON.stringify(sessionId)}`, 5_000))) return 'failed: the session did not open';
+    const cwd = (await js("document.querySelector('[data-current-session]')?.dataset.cwd ?? ''")) as string;
+    if (!isAbsolutePath(cwd) || !existsSync(cwd)) return `failed: the session's folder is not on this computer: ${cwd}`;
+    dir = join(cwd, '.seshboard', 'canvases', 'phone-canvas');
+    mkdirSync(dir, { recursive: true });
+    copyFileSync(fixture, join(dir, 'canvas.mjs'));
+
+    const keys = generateKeyPair();
+    const db = new DatabaseSync(join(app.getPath('userData'), 'cache.sqlite'));
+    try {
+      db.prepare('INSERT OR REPLACE INTO remote_devices (id, name, kind, public_key, created_at, last_seen_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, NULL)').run('smoke-canvas-phone', 'Smoke canvas phone', 'phone', toBase64Url(keys.publicKey), Date.now(), Date.now());
+    } finally {
+      db.close();
+    }
+    const engineKey = keyPairFromSecret(new Uint8Array(Buffer.from(throwawayRemoteKey('identity'), 'base64'))).publicKey;
+    const socket = await phone.handshake(port, 'connect', keys, engineKey, undefined, new URL(process.env.SESHBOARD_REMOTE_APP_URL ?? REMOTE_APP_URL).origin);
+    if (!socket.session) return `failed: the test phone was refused (close code ${socket.code})`;
+    const client = phone.client<RemoteContract>(socket.frames, socket.session);
+    close = () => (client.dispose(), socket.ws.close());
+    const why = (ask: Promise<unknown>) => ask.then(() => 'answered', (e: { code?: string }) => e.code ?? 'failed');
+    const { features } = await client.call('hello', { client: { version: 'smoke' } });
+    if (!features?.includes('canvases')) return 'failed: this computer does not say it shows canvases on other devices';
+    const listed = async () => (await client.call('canvases.list', { sessionId })).canvases.find((c) => c.id === 'phone-canvas');
+    const canvas = await listed();
+    if (!canvas || canvas.trusted || canvas.state !== 'stopped') return `failed: the phone does not see the canvas as untrusted: ${JSON.stringify(canvas)}`;
+    const refused = await why(client.call('canvases.open', { sessionId, canvas: canvas.key }));
+    if (refused !== 'UNTRUSTED') return `failed: an untrusted canvas was ${refused} for the phone`;
+    if ((await listed())?.state !== 'stopped') return 'failed: the phone’s question started an untrusted canvas';
+
+    // Trusted here, by hand.
+    await js("window.dispatchEvent(new Event('focus'))");
+    const button = '[data-current-session] [data-rail-tool="canvas:phone-canvas"]';
+    if (!(await waitInPage(win, `!!document.querySelector('${button}')`, 5_000))) return 'failed: the canvas has no button on the rail';
+    await js(`document.querySelector('${button}').click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('${panel} [data-canvas-trust]')`, 5_000))) return 'failed: the panel did not ask for trust';
+    await js(`document.querySelector('${panel} [data-canvas-trust]').click()`);
+    if (!(await waitInPage(win, `document.querySelector('${panel}')?.dataset.canvasView === 'page'`, 20_000))) return 'failed: the canvas did not start here';
+
+    const opened = await client.call('canvases.open', { sessionId, canvas: canvas.key });
+    const ask = (path: string) => client.call('canvases.request', { handle: opened.handle, method: 'GET', path });
+    const page = await ask(opened.path);
+    if (page.status !== 200 || !Buffer.from(page.body, 'base64').toString().includes('Smoke canvas page')) return `failed: the phone did not get the page (${page.status})`;
+    for (const path of [`http://127.0.0.1:${port}/`, '\\\\127.0.0.1/', 'file:///etc/hosts']) {
+      const answer = await why(ask(path));
+      if (answer !== 'INVALID_PARAMS') return `failed: ${path} through the canvas was ${answer}, not refused`;
+    }
+    if ((await why(client.call('canvases.open', { sessionId, canvas: 'somebody-elses' }))) !== 'NOT_FOUND') return 'failed: a canvas this session does not have was opened';
+
+    // Stopped here, it stays stopped for the phone.
+    if (!(await canvasMenuItem(win, panel, 'data-canvas-stop'))) return 'failed: the ⋯ menu has no Stop';
+    if (!(await waitInPage(win, `document.querySelector('${panel}')?.dataset.canvasView === 'stopped'`, 8_000))) return 'failed: Stop did not stop it';
+    const held = await why(client.call('canvases.open', { sessionId, canvas: canvas.key }));
+    if (held !== 'HELD') return `failed: a canvas stopped here was ${held} for the phone`;
+    return 'ok: refused until it was trusted here, then its page and no other address came through, and Stop held for the phone too';
+  } finally {
+    close();
+    await js(`document.querySelector('${panel} [data-canvas-close]')?.click()`).catch(() => {});
+    if (dir) rmSync(dir, { recursive: true, force: true });
+    const db = new DatabaseSync(join(app.getPath('userData'), 'cache.sqlite'));
+    db.prepare("DELETE FROM remote_devices WHERE id = 'smoke-canvas-phone'").run();
+    db.close();
+    await remote.off();
+  }
+}
+
 async function canvasMenuItem(win: BrowserWindow, panel: string, item: string): Promise<boolean> {
   await win.webContents.executeJavaScript(`document.querySelector(${JSON.stringify(`${panel} [data-canvas-more]`)})?.click()`);
   const entry = JSON.stringify(`[data-popover] [${item}]`);
@@ -23689,7 +23820,16 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('sync: restart banner on a running session', () => runSyncRestartStep(win), { timeoutMs: 120_000 });
   await step('settings › remote: the three steps, the status card, Change… and Advanced, renaming a device, a computer’s access', () => runRemoteSettingsStep(win), { timeoutMs: 45_000 });
   await step('connected to this Mac: a test phone connects, its row, toast and details, Revoke disconnects it', () => runConnectedDevicesStep(win), { timeoutMs: 45_000 });
+  await step('companions: Use as an app on your phone, the code, Allow, only its chat, Turn off', () => runCompanionAppStep(win, companionsDeps, smokeRemoteSwitch(win)), { timeoutMs: 120_000 });
   await step('other computers: a remote session in the sidebar with its chip, the violet line and "on …", its page from Open, its rail of tools, New session runs there', () => runOtherComputerStep(win), { timeoutMs: 90_000 });
+  await step('other computers: a canvas of a session there opens beside its chat, offered first, and reaches nothing else here', async () => {
+    const paired = await pairSmokeComputer(win);
+    if (paired === null) return 'ok: skipped, no second computer (run through npm run smoke)';
+    if (typeof paired === 'string') return paired;
+    const result = await runRemoteCanvasStep(win, paired.id, { open: openSession, shotBoth }).catch((error: unknown) => `failed: ${error instanceof Error ? error.message : String(error)}`);
+    await forgetSmokeComputers(win, '[data-saved-prompt-row="smoke-remote-prompt"]');
+    return result;
+  }, { timeoutMs: 120_000 });
   await step('other computers: Settings › Remote updates an older computer, asks with sessions working, waits for idle, checks for updates', () => runComputerUpdateStep(win), { timeoutMs: 45_000 });
   await step('agents across computers: the switch, and Read in a computer’s Agents menu, Off while the switch is off, Starts and Approves without asking', () => runAgentsAcrossComputersStep(win), { timeoutMs: 45_000 });
   await step('other computers: Done on a remote session shows it under this Done, Reopen in its menu, a click reopens and opens it', () => runRemoteDoneStep(win), { timeoutMs: 60_000 });
@@ -23730,6 +23870,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('remote app on a phone: what Claude answered while it worked is under your message, as text, and in Up next', () => runPhoneMidTurnReplyStep(shot), { timeoutMs: 75_000 });
   await step('remote app on a phone: a compaction is one line with its summary behind a tap, not a message of yours', () => runPhoneCompactedStep(phoneBoth), { timeoutMs: 75_000 });
   await step('remote app on a phone: a chart Claude drew shows in the conversation, cut off from the app', () => runPhoneVisualStep(shot), { timeoutMs: 75_000 });
+  await step('remote app on a phone: a canvas is offered, opens full screen cut off from the app, Back returns to the chat', () => runPhoneCanvasStep(phoneBoth), { timeoutMs: 75_000 });
   await step('remote app on a phone: a path to a file Claude wrote and one of the project open in a sheet, and the images in the reply show', () => runPhoneFileStep(shot), { timeoutMs: 75_000 });
   await step('remote app on a phone: ⇧↵ continues a list, a suggested reply, an image alone can be sent', runPhoneComposerStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: one tap on Send while typing sends, and the box keeps its focus', runPhoneSendTapStep, { timeoutMs: 75_000 });
@@ -23746,6 +23887,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('settings › theme › app icon: Show when Claude is working animates the Dock (Light, Smooth) and stops when off', () => runDockActivityStep(win));
   await step('diagnostics', () => runDiagnosticsStep(win));
   await step('canvas: rail button, trust, page, log, stop, the agent\'s tools, the message box', () => runCanvasStep(win), { timeoutMs: 60_000 });
+  await step('canvas: a paired phone gets a canvas once it is trusted here, and nothing else through it', () => runCanvasForPhoneStep(win), { timeoutMs: 60_000 });
   await step('canvas: your canvases in Settings, on the rail, off, and copied from a project', () => runMyCanvasesStep(win), { timeoutMs: 60_000 });
   await step('canvas: your canvases on the activity bar, across the main area', () => runCanvasBarStep(win), { timeoutMs: 60_000 });
   await step('Claude Code mods: band, pane, status, toast, press, Show mods off', () => runModsStep(win), { timeoutMs: 120_000 });

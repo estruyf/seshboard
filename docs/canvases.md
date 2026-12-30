@@ -104,6 +104,29 @@ Every canvas has a log of its last 200 lines (`CanvasLogLine`: time, level, who 
 
 The page runs in a `<webview>` in a partition of its own per canvas and project, with no Node, no `window.seshboard` and no preload. It stays on this computer: other links open in the system browser, and `host.openUrl` opens one in Seshboard's. Its `prefers-color-scheme` follows Seshboard's light or dark. It gets the theme's colours as CSS variables: `useCanvasSync` turns the active theme into a style sheet (`canvasThemeCss` in `packages/protocol/src/canvasTheme.ts`: `CANVAS_THEME_VARS`, the light colours on `:root` and the dark ones under `prefers-color-scheme: dark`, plus `--sb-font-sans` and `--sb-font-mono`), and `canvasPages.ts` inserts it into every page on `dom-ready` (`insertCSS`), and again in place of the old one when the theme changes. It holds variables only, so a page that doesn't use them looks the same. `canvas_guide` lists the same names and tells the agent to use them, with fallbacks, unless you ask for other colours. The page lives outside the panel (`canvasPages.ts`), at the end of the window's body, drawn over the panel's slot and parked off screen while the panel is behind another one or its session is not on screen, as the browser's pages are. So it is as you left it when you come back. A window keeps six pages; the one shown longest ago goes first. A page goes when its canvas is closed in the session, stops or changes.
 
+### On another device
+
+A canvas always runs on its own computer. A paired phone, a companion's app and another computer show its page; nothing of it runs there, and nothing of it goes through the website's server or in an address that reaches it.
+
+**Which ones.** `canvases.list` gives a device the canvases of one session it lists: the project's, yours that work on it, and in a companion's chat its own canvas, the ones of its projects and the ones it opened there (`companions.sharedCanvases`). A key (`canvasKey`, a hash of the folder and id) names one, so no folder leaves the computer. `canvases.changed` follows them. `hello` says `canvases` (`REMOTE_FEATURE_CANVASES`); without it a device shows no canvases, or that the computer needs an update where the companion has one.
+
+**Trust stays on the computer.** `canvases.open` starts a canvas that is trusted and not stopped. One that isn't is refused (`UNTRUSTED`, `HELD`, `NEEDS_PROJECT`), and the device says what to do on that computer. No device trusts one, stops one, or starts one somebody stopped. It needs no Full access: the canvas already runs with the computer's rights, and a device reaches only its page.
+
+**One canvas per handle.** Opening gives a handle, which only that connection can use (`packages/engine/src/remote/canvasPages.ts`). The computer builds every request itself, to that canvas's own address: a path can't name another host or port, a redirect that leaves the canvas isn't followed, and the headers that say who asks are set here. Whether the device may still see the canvas is checked again for each request (at most 2 seconds old).
+
+**On a phone** the page can't come from an address, so `/remote/canvas.html` (`apps/remote/canvasPage.ts`, `src/canvasFrame/`) stands in for it:
+
+- The app shows it in an `<iframe sandbox="allow-scripts allow-forms">`, never `allow-same-origin`. Its origin is opaque: no pairing keys, no storage, no other canvas, no way to the page around it. The canvas itself is a second sandboxed `srcdoc` frame inside, which inherits the policy (`canvasPageCsp`): `connect-src 'none'`, and no image, frame, form or script from any site.
+- Every request (scripts, styles, pictures, `fetch`, `XMLHttpRequest`, `EventSource`, a form, a link to another page of the canvas) is a message to the app, which passes it on for that one canvas (`CanvasLine`, 32 at once) as `canvases.request` and `canvases.read`. Modules are rewritten to `blob:` addresses (`modules.ts`).
+- It has no WebSocket, workers, dialogs, downloads, frames of its own or data from other sites, and what it keeps in `localStorage` lasts while it is open. The app says so when a page asks for one.
+- A link to a web page is offered, and opens after a tap. A link to the remote app's own site is never offered: it could be a pairing link.
+
+**On another computer** the engine opens a port on `127.0.0.1` for each canvas on show (`remoteCanvasViews.ts`), whose connections go over a `stream` socket to that canvas's page. The page is a `<webview>` in a partition of its own (`persist:remote-canvas-…`). Main cancels every request of that partition but the ones to its own port and to public `https:` sites (`remoteCanvasRequest`), so it reaches no other server of this computer or its network. `useCanvasPanels` has which ones a session has open, by key, and `remoteCanvasStore.ts` their ports: a port goes when its tab closes, and opens again when the computer is back.
+
+**An agent that opens one** (`open_canvas`), or names one in a reply, gets it offered above the message box of the other device (`offeredCanvas`, read from the conversation). It never opens by itself there.
+
+To try it: the made-up computer of `scripts/remote-demo.ts` has canvases (`scripts/demo-canvases.ts`), and "show me the week" in Coach's chat or in Tidy up the release notes has the agent open one.
+
 ## The agent and the canvas
 
 The canvas tools are part of Seshboard's `seshboard` MCP server ([seshboard-tools.md](seshboard-tools.md)), which every session that isn't read-only already gets, whatever its agent. They are among the core tools, so a project that gives its sessions only Start sessions has them too. A server of their own was the first plan; one server keeps one place where a session's tools are decided.
@@ -191,7 +214,7 @@ Test it on a branch: the agent edits real posts.
 4. **Making canvases (built).** `canvas_guide`.
 5. **Running them well (built).** Stop and Start, stopping a canvas nobody has open, the page kept alive behind other panels, the log in the panel and `canvas_log`. The packaged app runs canvases (`npm run smoke:packaged -- --demo --only "canvas"`, on an unsigned macOS build).
 6. **Later.**
-   - Apps in the Activity panel, phones and other computers. Your canvases sync between devices with device sync ([device-sync.md](device-sync.md#your-canvases)).
+   - Apps in the Activity panel. Phones and other computers show them too ([On another device](#on-another-device)). Your canvases sync between devices with device sync ([device-sync.md](device-sync.md#your-canvases)).
    - The log in Settings › Diagnostics.
    - `@seshboard/canvas` on npm. A canvas doesn't need it: Seshboard hands the module to the canvas when it starts it. npm would only give an editor the types, so the package stays private until someone asks for them.
 

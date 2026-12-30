@@ -15,10 +15,12 @@
  * a fresh one is written there every minute. New session there adds a session with the prompt as its title.
  * `SESHBOARD_DEMO_APPROVAL=1` has "Publish the beta" also ask to save a schedule, on Seshboard's approval card.
  * `SESHBOARD_DEMO_NO_ACCOUNT=1` answers that no profile here signs in to the account the app's Usage view asks about.
- * `SESHBOARD_DEMO_SIMPLE=1` adds Coach, a companion in Simple chat (`demo-coach.ts`).
+ * `SESHBOARD_DEMO_SIMPLE=1` adds Coach, a companion in Simple chat (`demo-coach.ts`). With `SESHBOARD_DEMO_APP=demo-coach`
+ * the link is the one that makes Coach an app of its own, called `SESHBOARD_DEMO_APP_NAME`.
  * A file `elsewhere` in its folder, with the path of another demo computer's link file in it, pairs this one with that
  * one and adds Vega, a companion with a session there (`demo-vega.ts`). With a link file, what a computer's sessions
  * are sent goes to `<link file>.sent`, one JSON line each; a message with "refuse this" in it is refused.
+ * Coach and "Tidy up the release notes" have canvases (`demo-canvases.ts`); "show me" in a message there has the agent open one, and "go away" in Tidy up takes the computer out of reach for a moment.
  * `SESHBOARD_DEMO_THEME` names the built-in theme it shows (`catppuccin`, `nord`…; Demo Time without it).
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -37,6 +39,7 @@ import { RemoteHub, type RemotePipelines, type SharedGit, type SharedGitMethod }
 import { SessionOrigins } from '../packages/engine/src/remote/sessionOrigins.ts';
 import { CODEX_MODES } from '../packages/engine/src/providers/codex/codexModes.ts';
 import { COACH, COACH_CHAT, COACH_PROMPT, coach, coachProject, coachPrompt, coachSessions, coachTranscript } from './demo-coach.ts';
+import { demoCanvases, showsCanvas } from './demo-canvases.ts';
 import { NOVA_QUESTION, NOVA_ROOT, novaTranscript } from './demo-nova.ts';
 import { VEGA, VEGA_CHAT, vega, vegaSession, vegaTranscript } from './demo-vega.ts';
 import { demoTerminals } from './demo-terminals.ts';
@@ -799,11 +802,13 @@ const deliver = (sessionId: string, message: string): string => {
   suggestions.delete(sessionId);
   // Coach's chat keeps what you send, so a reply shows with its quote.
   if (sessionId === COACH_CHAT) {
-    coachSays({ ...text(uuid, 'user', message, 0), timestamp: Date.now() }, { ...text(`${uuid}-reply`, 'assistant', 'Noted.', 0), timestamp: Date.now() });
+    coachSays({ ...text(uuid, 'user', message, 0), timestamp: Date.now() }, ...(/show me/i.test(message) ? showsCanvas(Date.now()) : [{ ...text(`${uuid}-reply`, 'assistant', 'Noted.', 0), timestamp: Date.now() }]));
     return uuid;
   }
   for (const listener of watchers.get(sessionId) ?? []) listener({ sessionId, mode: 'append', messages: [text(uuid, 'user', message, 0)], error: null } as TranscriptUpdate);
-  streamReply(sessionId);
+  if (sessionId === CANVAS_SESSION && /go away/i.test(message)) setTimeout(goAway, 200);
+  if (sessionId === CANVAS_SESSION && /show me/i.test(message)) for (const listener of watchers.get(sessionId) ?? []) listener({ sessionId, mode: 'append', messages: showsCanvas(Date.now()), error: null } as TranscriptUpdate);
+  else streamReply(sessionId);
   return uuid;
 };
 
@@ -871,7 +876,11 @@ const coachAnswered = (choice: string) => {
 let elsewhereId: string | null = null;
 const demoSeen: Record<string, number> = {};
 const demoRelays: import('@seshboard/protocol').CompanionRelay[] = [];
-const terminals = demoTerminals({ cwd: projectDir, site: SITE_URL, sessions: () => SESSIONS.map((s) => s.id), log: process.env.SESHBOARD_DEMO_LINK_FILE ? `${process.env.SESHBOARD_DEMO_LINK_FILE}.typed` : null, onChange: () => hub.terminalsChanged(), onDrop: () => void hub.configure({ enabled: false }).then(() => setTimeout(() => void hub.configure({ enabled: true }), 2_500)), onSessionsOnly: () => hub.status().devices.forEach((device) => device.kind === 'computer' && hub.setAccess(device.id, 'sessions')) });
+/** Out of reach for a moment, then back. */
+function goAway(): void {
+  void hub.configure({ enabled: false }).then(() => setTimeout(() => void hub.configure({ enabled: true }), 2_500));
+}
+const terminals = demoTerminals({ cwd: projectDir, site: SITE_URL, sessions: () => SESSIONS.map((s) => s.id), log: process.env.SESHBOARD_DEMO_LINK_FILE ? `${process.env.SESHBOARD_DEMO_LINK_FILE}.typed` : null, onChange: () => hub.terminalsChanged(), onDrop: goAway, onSessionsOnly: () => hub.status().devices.forEach((device) => device.kind === 'computer' && hub.setAccess(device.id, 'sessions')) });
 /** The git button of every session there: one commit to pull, two to push, and a pull request with a failing check once it is made. */
 const demoGit = { behind: 1, ahead: 2, pr: false };
 const DEMO_PR = { number: 214, url: 'https://github.com/acme/harbor-api/pull/214' };
@@ -919,6 +928,9 @@ const demoAgentPage = (sessionId: string) =>
 const agentPageActs: string[] = [];
 let agentPageDone = () => {};
 
+/** The session with canvases, next to Coach's chat. */
+const CANVAS_SESSION = 'a0000000-0000-4000-8000-000000000006';
+const canvases = demoCanvases(dir, COACH_CHAT, [COACH_CHAT, CANVAS_SESSION], () => hub.canvasesChanged());
 const hub: RemoteHub = new RemoteHub({
   db: cache.db,
   appState,
@@ -936,6 +948,7 @@ const hub: RemoteHub = new RemoteHub({
   // `native`, as the engine resolves paths: on Windows the other one keeps a short name (`RUNNER~1`) in the temp folder.
   scratchpadRoots: async () => [realpathSync.native(dir)],
   terminals,
+  canvases: canvases.shared,
   sessionFolder: () => projectDir,
   watchTranscript: (sessionId, listener) => {
     const set = watchers.get(sessionId) ?? new Set();
@@ -1264,7 +1277,12 @@ const modeOf = (mode: ThemeModeFile | undefined) => (mode ? { ...(mode.canvas ? 
 hub.setTheme({ name: themeFile.name, light: modeOf(themeFile.light), dark: modeOf(themeFile.dark) });
 
 await hub.configure({ enabled: true, port: PORT });
-const { url } = hub.startPairing();
+// `SESHBOARD_DEMO_APP=demo-coach` (with SESHBOARD_DEMO_SIMPLE=1): links to that companion as its own app, in place of the
+// whole remote app.
+const appOf = process.env.SESHBOARD_DEMO_APP;
+if (appOf && existsSync(coachFile) && !coachThere()) setCoach(true);
+const newLink = () => (appOf ? hub.startAppPairing(appOf, process.env.SESHBOARD_DEMO_APP_NAME ?? 'Coach') : hub.startPairing()).url;
+const url = newLink();
 console.log(`\nA browser paired before connects by itself at ${APP_URL}. To pair one, open this link (good for two minutes):\n\n  ${url}\n`);
 // For scripts (the smoke test pairs the app with it).
 console.log(`pairing-link: ${url}`);
@@ -1279,7 +1297,7 @@ const writeLink = (link: string) => {
 const tryRenew = () => {
   // Not while a pairing waits for Allow, nor while the connection is dropped (the terminal's `drop`).
   if (hub.status().pairing.request || !hub.status().address) renew = setTimeout(tryRenew, 1_000);
-  else writeLink(hub.startPairing().url);
+  else writeLink(newLink());
 };
 if (linkFile) writeLink(url);
 
@@ -1302,7 +1320,7 @@ const allow = setInterval(() => {
     hub.decidePairing(asked.id, true);
     console.log(`Paired ${asked.name}. Press Ctrl+C to stop.`);
     // A link is good for one pairing: the next device (a later smoke step) gets a fresh one, once this one is done.
-    if (linkFile) setTimeout(() => writeLink(hub.startPairing().url), 500);
+    if (linkFile) setTimeout(() => writeLink(newLink()), 500);
   }
 }, 200);
 
@@ -1312,7 +1330,7 @@ const stop = () => {
   computers.stop();
   hub.stop();
   cache.close();
-  process.exit(0);
+  void canvases.stop().finally(() => process.exit(0));
 };
 process.on('SIGINT', stop);
 process.on('SIGTERM', stop);

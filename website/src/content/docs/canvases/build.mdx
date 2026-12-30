@@ -55,6 +55,10 @@ Nothing is sent until you press Send. If the canvas failed, its error and log go
 
 Because it runs on your computer, a canvas can also read files and call tools such as `gh`, as any script can.
 
+## On a phone
+
+A canvas can be opened [on a phone](/remote-access/#canvases) too. Ask the agent to make it fit a narrow screen. These don't work there: WebSockets, web workers, `alert` and `confirm` dialogs, downloads, frames, and scripts or data from other sites. Have the canvas read that data itself, on your computer, and use normal requests or server-sent events. What a page keeps in the browser's storage is gone when you close it.
+
 ## The files
 
 A canvas is a folder with a `canvas.mjs` in it. The folder's name is its ID: lowercase letters, digits and dashes.

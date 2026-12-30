@@ -1,9 +1,9 @@
-import type { PermissionRequest } from '@seshboard/protocol/client';
+import type { AccessRule, PermissionRequest } from '@seshboard/protocol/client';
 import { describe, expect, it } from 'vitest';
 import type { AgentRun } from '../transcript/agentRuns.ts';
 import type { CommandRun } from '../transcript/commandRuns.ts';
 import type { DisplayItem } from '../transcript/displayItems.ts';
-import { accessLimit, folderDetail, folderText, notListed, siteDetail, siteRows, siteText, usingNow } from './accessModel.ts';
+import { accessLimit, folderDetail, folderText, notListed, ruleGroups, ruleText, siteDetail, siteRows, siteText, usingNow } from './accessModel.ts';
 
 const call = (id: string, name: string, input: unknown, done = false): DisplayItem => ({ kind: 'tool', key: id, id, at: 1, name, input, inputTruncated: false, result: done ? { text: 'ok', isError: false, truncated: false, images: [], at: 2 } as never : null, subagent: false });
 const run = (over: Partial<CommandRun>): CommandRun => ({ item: null, startedAt: 1, taskId: 't1', kind: 'shell', command: 'npm run dev', what: 'Start the dev server', outputFile: null, state: 'running', exitCode: null, summary: null, endedAt: null, ...over });
@@ -99,8 +99,70 @@ describe('sites and folders', () => {
   it('says what a folder allows and who gave it', () => {
     expect(folderDetail({ path: '/docs', can: 'read', from: 'session' })).toBe('Reads without asking · This session only');
     expect(folderDetail({ path: '/docs', can: 'folder', from: 'project' })).toBe("Like its own folder · The project's settings");
+    expect(folderDetail({ path: '/docs', can: 'folder', from: 'added', added: 'project' })).toBe('Like its own folder · Added here for this project');
+    expect(folderDetail({ path: '/docs', can: 'blocked', from: 'added', added: 'session' })).toBe('A rule blocks it · Added here for this session');
     expect(folderText({ path: '/docs', can: 'read', from: 'user' })).toBe('/docs');
     expect(folderText({ path: '*', can: 'read', from: 'user' })).toBe('Any folder');
+  });
+});
+
+describe('ruleText', () => {
+  it('says each rule in words, for what it is about', () => {
+    const said = (rule: string) => Object.values(ruleText(rule, 'user'));
+    expect(said('Bash(npm test:*)')).toEqual(['command', 'Commands that start with npm test']);
+    expect(said('Bash(git push *)')).toEqual(['command', 'Commands that start with git push']);
+    expect(said('Bash(git * main)')).toEqual(['command', 'Commands like git * main']);
+    expect(said('Bash(ls (a))')).toEqual(['command', 'The command ls (a)']);
+    expect(said('Bash')).toEqual(['command', 'Any command']);
+    expect(said('PowerShell(*)')).toEqual(['command', 'Any command']);
+    expect(said('Read(//Users/me/docs/**)')).toEqual(['file', 'Reading /Users/me/docs']);
+    expect(said('Edit(src/*.ts)')).toEqual(['file', 'Changing src/*.ts']);
+    expect(said('Read(//**)')).toEqual(['file', 'Reading any file']);
+    expect(said('Edit')).toEqual(['file', 'Changing any file']);
+    // Only that tool: Edit still changes files with Write blocked.
+    expect(said('Write')).toEqual(['file', 'Writing whole files']);
+    expect(said('Grep')).toEqual(['file', 'Searching in files']);
+    expect(said('WebFetch(domain:*)')).toEqual(['web', 'Fetching any site']);
+    expect(said('Bash(git * main:*)')).toEqual(['command', 'Commands like git * main:*']);
+    expect(said('WebFetch(domain:example.com)')).toEqual(['web', 'Fetching from example.com']);
+    expect(said('WebFetch')).toEqual(['web', 'Fetching any site']);
+    expect(said('WebSearch')).toEqual(['web', 'Searching the web']);
+    expect(said('mcp__github__create_issue')).toEqual(['tool', 'github · create_issue']);
+    for (const all of ['mcp__claude_ai_Slack', 'mcp__claude_ai_Slack__*']) expect(said(all)).toEqual(['tool', 'Slack · every tool']);
+  });
+
+  it('shows a rule it has no words for as it is written, and characters that hide as their code', () => {
+    for (const rule of ['Write(/tmp/x)', 'Skill(review)']) expect(ruleText(rule, 'user').text).toBe(rule);
+    // A single slash starts at the session's folder or at the settings file's, never at the disk's root.
+    expect(['/etc/**', '/', '/**', '**', '//etc/**'].map((path) => ruleText(`Edit(${path})`, 'project').text)).toEqual(['Changing etc', 'Changing any file in its folder', 'Changing any file in its folder', 'Changing any file in its folder', 'Changing /etc']);
+    for (const from of ['local', 'session'] as const) expect(ruleText('Edit(/etc/**)', from).text).toBe('Changing etc');
+    expect(ruleText('Edit(/etc/**)', 'user').text).toBe('Edit(/etc/**)');
+    expect(ruleText('Bash(rm \u202e x)', 'user').text).toBe('The command rm \\u{202e} x');
+    expect(ruleText('Bash(ls\u3164\u00a0x)', 'user').text).toBe('The command ls\\u{3164}\\u{a0}x');
+    expect(folderText({ path: '/a\u202e', can: 'folder', from: 'project' })).toBe('/a\\u{202e}');
+  });
+});
+
+describe('ruleGroups', () => {
+  const rule = (text: string, behavior: AccessRule['behavior'], from: AccessRule['from'] = 'user', ignored = false): AccessRule => ({ rule: text, behavior, from, ignored });
+
+  it('puts what is blocked first, then what asks, and leaves an empty group out', () => {
+    expect(ruleGroups([rule('a', 'allow'), rule('b', 'ask'), rule('c', 'deny')]).map((g) => g.title)).toEqual(['Blocked', 'Asks first', 'Goes without asking']);
+    const groups = ruleGroups([rule('Bash(ls)', 'allow'), rule('WebFetch', 'deny', 'managed'), rule('Bash(ls)', 'allow', 'local'), rule('Bash(ls)', 'allow')]);
+    expect(groups.map((g) => [g.title, g.rows.map((r) => r.detail)])).toEqual([
+      ['Blocked', ['Your organisation']],
+      ['Goes without asking', ['Your settings', 'Your settings for this project']],
+    ]);
+  });
+
+  it("makes one row per server of Seshboard's own tools, and says when a rule does nothing", () => {
+    const [allow] = ruleGroups([rule('mcp__browser__open', 'allow', 'seshboard'), rule('mcp__browser__read', 'allow', 'seshboard'), rule('mcp__browser__open', 'allow'), rule('Bash', 'allow', 'project', true)]);
+    expect(allow!.rows.map((r) => [r.text, r.detail])).toEqual([
+      ['browser · 2 tools', 'Seshboard, for its own tools'],
+      ['browser · open', 'Your settings'],
+      ['Any command', "Not used, only your organisation's rules count · The project's settings"],
+    ]);
+    expect(allow!.rows[0]!.rules).toBe('mcp__browser__open\nmcp__browser__read');
   });
 });
 
@@ -118,8 +180,8 @@ describe('accessLimit', () => {
   });
 
   it('says what the panel leaves out', () => {
-    expect(notListed({ runsHere: true, folders: true })).toMatch(/managed settings.*other sessions.*other computers/);
-    expect(notListed({ runsHere: false, folders: true })).not.toContain('other sessions');
-    expect(notListed({ runsHere: false, folders: false })).toBeNull();
+    expect(notListed({ runsHere: true, files: true })).toMatch(/managed settings.*other sessions.*other computers/);
+    expect(notListed({ runsHere: false, files: true })).not.toContain('other sessions');
+    expect(notListed({ runsHere: false, files: false })).toBeNull();
   });
 });

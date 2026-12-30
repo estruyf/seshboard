@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useState, type ReactNode, type RefObject } from 'react';
 import { blockedNotices } from '@seshboard/protocol/bridge';
-import { doneKey, REMOTE_FEATURE_COMPANION_OWN_ANSWER, REMOTE_FEATURE_COMPANION_RELAY, REMOTE_FEATURE_COMPANION_RELAY_MODE, REMOTE_FEATURE_COMPANION_SEEN, REMOTE_FEATURE_COMPANION_THREADS, REMOTE_FEATURE_THREAD_RELAY, type CompanionCard, type CompanionQuestion, type Computer, type Contract, type DecisionCard, type HandledQuestion, type QuestionAction, type QuestionReply, type QueuedMessage, type RemoteCompanion, type RemoteCompanionRelay, type RemoteMessage, type RemotePrompt, type RemoteSession, type RpcClient, type ThreadJob, type WaitingItem, type WaitingLater } from '@seshboard/protocol/client';
+import { doneKey, REMOTE_FEATURE_CANVASES, REMOTE_FEATURE_COMPANION_OWN_ANSWER, REMOTE_FEATURE_COMPANION_RELAY, REMOTE_FEATURE_COMPANION_RELAY_MODE, REMOTE_FEATURE_COMPANION_SEEN, REMOTE_FEATURE_COMPANION_THREADS, REMOTE_FEATURE_THREAD_RELAY, type CompanionCard, type CompanionQuestion, type Computer, type Contract, type DecisionCard, type HandledQuestion, type QuestionAction, type QuestionReply, type QueuedMessage, type RemoteCompanion, type RemoteCompanionRelay, type RemoteMessage, type RemotePrompt, type RemoteSession, type RpcClient, type ThreadJob, type WaitingItem, type WaitingLater } from '@seshboard/protocol/client';
 import { useStableCallback } from '../../lib/useStableCallback.ts';
 import { useCompanionThread } from '../../state/companionThreadStore.ts';
 import { useComputers } from '../../state/computersStore.ts';
@@ -29,6 +29,7 @@ import { callComputer, onComputerEvent } from './callComputer.ts';
 import { cardCompanionOf } from './RemoteCompanionCards.tsx';
 import { remoteFlow, remoteJobs, remoteRelays, type RemoteJobs } from './remoteJobs.ts';
 import { respondRemote } from './remoteActions.ts';
+import type { RemoteCanvasesHere } from './useRemoteCanvases.ts';
 import { RemoteUpNext } from './RemoteUpNext.tsx';
 
 /** The box of a thread: its own draft, and who it writes to. */
@@ -63,7 +64,9 @@ const NO_PROMPTS: readonly RemotePrompt[] = [];
  * Overview as here, on the same model. Its answers go to that computer. One from before `companion.later` keeps no
  * times and no Following. Null for a session that isn't a companion's chat.
  */
-export function useRemoteDetailed({ client, computer, companion, chat, session, messages, items, loaded, complete, cards, prompts, working, active, room, scroller, simple, streaming, composer, message, prompt, loadEarlier }: {
+export function useRemoteDetailed({ canvases, client, computer, companion, chat, session, messages, items, loaded, complete, cards, prompts, working, active, room, scroller, simple, streaming, composer, message, prompt, loadEarlier }: {
+  /** The canvases of its chat, and how to show one here. */
+  canvases: RemoteCanvasesHere;
   client: RpcClient<Contract>;
   computer: Computer;
   companion: RemoteCompanion | null;
@@ -273,9 +276,11 @@ export function useRemoteDetailed({ client, computer, companion, chat, session, 
 
   if (!companion || !known || !model || !owner) return null;
   const canvasName = companion.canvasName;
-  // The canvas runs on that computer: what changed shows here, without Open, Show and Undo.
+  // The canvas runs on that computer: its page opens here, but Show and Undo run its actions, which stay there.
+  const itsCanvas = canvases.list.find((c) => c.own) ?? null;
+  const old = !computer.features.includes(REMOTE_FEATURE_CANVASES);
   const canvas: CanvasOverview | null = canvasName
-    ? { icon: <CanvasIcon name={canvasName} icon={null} size={16} />, name: canvasName, changes: canvasChangesOf(items, { id: canvasName, name: canvasName }), onOpen: null, onShow: null }
+    ? { icon: <CanvasIcon name={canvasName} icon={itsCanvas?.icon ?? null} size={16} />, name: canvasName, changes: canvasChangesOf(items, { id: itsCanvas?.id ?? canvasName, name: canvasName }), onOpen: itsCanvas ? () => (detailed.setTab('messages'), canvases.show(itsCanvas.key)) : null, onShow: null, note: old ? `Update Seshboard on ${computer.name} to open it here.` : null }
     : null;
   const simpleJobs: RemoteSimpleJobs = { model: known, queued: model.asks.queued, openSession };
   const out = {

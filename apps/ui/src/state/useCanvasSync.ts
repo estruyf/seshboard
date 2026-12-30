@@ -5,6 +5,8 @@ import { canvasPageKey, keepCanvasPages, setCanvasPagesTheme } from '../componen
 import { useEngineConnection } from '../engine/useEngine.ts';
 import { useCanvasPanels, viewedCanvases } from './canvasPanelStore.ts';
 import { useCanvasView } from './canvasViewStore.ts';
+import { useComputers } from './computersStore.ts';
+import { endRemoteCanvases, keepRemoteCanvases } from './remoteCanvasStore.ts';
 import { useSessions } from './sessionsStore.ts';
 import { useRightPanel } from './rightPanelStore.ts';
 import { useThemes } from './themeStore.ts';
@@ -14,6 +16,7 @@ import { useThemes } from './themeStore.ts';
  * - when a session's agent opens a canvas (`open_canvas`), the session's side panel shows it, in front;
  * - the engine hears which canvases this window has open, so one that no window has open stops after a while;
  * - a canvas closed in a session loses its page there (an open one keeps it behind other panels);
+ * - a canvas of another computer closed here gives up its port, and opens again once that computer is back;
  * - every canvas page gets the theme's colours as `--sb-*` variables, again when the theme changes.
  */
 export function useCanvasSync(): void {
@@ -60,9 +63,19 @@ export function useCanvasSync(): void {
       // The view's pages stay alive while you work elsewhere.
       for (const key of useCanvasView.getState().pages) keep.add(key);
       keepCanvasPages(keep);
+      keepRemoteCanvases(client, keep);
     };
     tell();
     const stops = [useCanvasPanels.subscribe(tell), useSessions.subscribe((s, before) => s.view !== before.view && tell()), useCanvasView.subscribe(tell)];
-    return () => stops.forEach((stop) => stop());
+    // A computer that went away took its canvases' ports with it, and so does an engine that stopped.
+    const away = () => {
+      const connected = new Set(useComputers.getState().status?.computers.flatMap((c) => (c.state === 'connected' ? [c.id] : [])));
+      endRemoteCanvases((id) => !connected.has(id));
+    };
+    stops.push(useComputers.subscribe((s, before) => s.status !== before.status && away()));
+    return () => {
+      stops.forEach((stop) => stop());
+      endRemoteCanvases();
+    };
   }, [client]);
 }
