@@ -92,6 +92,8 @@ interface PaletteBusState {
   /** New session takes the hand-off once. */
   takeHandoff(): NewSessionHandoff | null;
   showDialog(dialog: PaletteDialog | null): void;
+  /** Closes this dialog, not the one shown since: a slow save can end after you closed its dialog and opened another. */
+  closeDialog(dialog: PaletteDialog): void;
 }
 
 let nonce = 0;
@@ -113,6 +115,7 @@ export const usePaletteBus = create<PaletteBusState>()((set, get) => ({
     return handoff;
   },
   showDialog: (dialog) => set({ dialog }),
+  closeDialog: (dialog) => get().dialog === dialog && set({ dialog: null }),
 }));
 
 export type SessionRequestMessage = NonNullable<PaletteBusState['sessionRequest']>;

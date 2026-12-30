@@ -1,5 +1,5 @@
 import { create } from 'zustand';
-import type { LiveSession, SessionHostInfo, SessionsChanged, SessionsSnapshot, SessionSummary } from '@seshboard/protocol/client';
+import type { Contract, LiveSession, SessionHostInfo, SessionsChanged, SessionsSnapshot, SessionSummary, RpcClient } from '@seshboard/protocol/client';
 import { hostAsLive, isActiveHost } from './hostsStore.ts';
 import { mergeSessionChanges, patchedSessions } from './sessionChanges.ts';
 import * as panes from './paneState.ts';
@@ -69,6 +69,8 @@ export interface SessionsState {
    * focus counter and the sidebar follow the click right away. The engine's next update replaces it.
    */
   patchSummary(id: string, patch: Partial<Pick<SessionSummary, 'unread' | 'viewedAt' | 'archivedAt' | 'note'>>): void;
+  /** Marks a session read or unread here at once, then in the engine. What the engine sent before it took the mark doesn't take it back. */
+  markUnread(client: Pick<RpcClient<Contract>, 'call'> | null, id: string, unread: boolean): void;
   /** Shows a session in the active pane (or focuses the pane already showing it). */
   select(id: string | null): void;
   /** Opens a session in a new pane next to the active one (`planOpen`); with no room, says so in a toast instead. */
@@ -125,7 +127,10 @@ function showElsewhere(id: string): boolean {
 /** Claude Code records `HEAD` when there is no branch (e.g. before the first commit); that is not a name worth showing. */
 export const realBranch = (branch: string | null) => (branch && branch !== 'HEAD' ? branch : null);
 
-export const useSessions = create<SessionsState>()((set) => ({
+/** The marks on their way to the engine (`markUnread`). It sends a session's new summary before it answers, so its answer ends one. */
+const marks = new Map<string, { unread: boolean }>();
+
+export const useSessions = create<SessionsState>()((set, get) => ({
   sessions: new Map(),
   live: new Map(),
   complete: false,
@@ -147,7 +152,7 @@ export const useSessions = create<SessionsState>()((set) => ({
       loaded: true,
     }),
   applyChanged: (changes) => {
-    if (changes.length > 0) set((state) => mergeSessionChanges(state, changes));
+    if (changes.length > 0) set((state) => mergeSessionChanges(state, changes, marks));
   },
   setLive: (live) =>
     set((state) => {
@@ -156,6 +161,15 @@ export const useSessions = create<SessionsState>()((set) => ({
       return next === state.live ? state : { live: next };
     }),
   patchSummary: (id, patch) => set((state) => ({ sessions: patchedSessions(state.sessions, id, patch) })),
+  markUnread: (client, id, unread) => {
+    get().patchSummary(id, unread ? { unread } : { unread, viewedAt: Date.now() });
+    if (!client) return;
+    const mark = { unread };
+    marks.set(id, mark);
+    // Not when you marked it again meanwhile: that one still stands.
+    const taken = () => void (marks.get(id) === mark && marks.delete(id));
+    client.call(unread ? 'sessions.markUnviewed' : 'sessions.markViewed', { sessionId: id }).then(taken, taken);
+  },
   select: (id) => {
     if (id && showElsewhere(id)) return;
     set((s) => ({ ...apply(s, panes.showSession(now(s), id)), view: 'session' }));
