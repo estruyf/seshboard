@@ -23551,6 +23551,8 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
     exitApp(0);
     return;
   }
+  // A step that reloads twice in a row can leave a report that never came, which would hide the one after the restart.
+  smokeReloads = 0;
   crashedAt = performance.now();
   engine.crash();
   // The second ready finishes the run; if it never comes, say so instead of waiting for the watchdog.
