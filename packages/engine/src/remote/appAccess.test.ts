@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { remoteContract, RpcError, type HandlerContext, type RemoteCompanion, type RemoteContract, type RemotePrompt, type RemoteSession, type RemoteSessions, type TranscriptMessage } from '@seshboard/protocol';
-import { APP_REQUESTS, appEvents, appHandlers, appScope, appSessions, namesImage, type AppScope } from './appAccess.ts';
+import { APP_REQUESTS, appCanvases, appEvents, appHandlers, appScope, appSessions, namesImage, type AppScope } from './appAccess.ts';
 
 const row = (id: string, rest: Partial<RemoteSession> = {}): RemoteSession => ({ id, title: `Title of ${id}`, projectId: 'a'.repeat(16), projectName: 'Secret project', branch: 'secret-branch', status: 'idle', updatedAt: 5, unread: false, pinned: true, model: 'opus', permissionMode: 'default', profile: { name: 'Work', color: 'blue' }, note: 'secret note', looseEnds: ['secret loose end'], ...rest }) as RemoteSession;
 const prompt = (requestId: string, sessionId: string): RemotePrompt => ({ requestId, sessionId, toolName: 'Bash', input: { command: `run ${requestId}` }, title: null, description: null, alwaysLabel: null, createdAt: 1 });
@@ -39,7 +39,9 @@ describe('what a companion’s app may ask', () => {
     const { ran, call } = setup();
     // Everything a request can name, pointing at something that isn't the app's.
     const elsewhere = { sessionId: 'other', id: 'tax', requestId: 'r-other', projectId: 'p1', runId: 'other', path: '/scratch/week one.png', proposal: JSON.stringify(DUTY), chat: 'other', cardId: 'c' };
-    const open = new Set(['sessions.list', 'transcript.unwatch', 'push.key', 'push.subscribe', 'push.unsubscribe', 'device.visibility']);
+    const open = new Set(['sessions.list', 'transcript.unwatch', 'push.key', 'push.subscribe', 'push.unsubscribe', 'device.visibility',
+      // They take a handle only `canvases.open` gives, which the hub checks (remoteHub.test.ts).
+      'canvases.request', 'canvases.read', 'canvases.cancel', 'canvases.close']);
     for (const method of Object.keys(remoteContract.requests)) {
       if (method === 'hello' || open.has(method)) continue;
       await expect(call(method, elsewhere), method).rejects.toMatchObject(forbidden);
@@ -91,6 +93,31 @@ describe('what a companion’s app may ask', () => {
   it('gets nothing at all once its companion is gone', async () => {
     const { call } = setup(() => null);
     for (const method of ['sessions.list', 'push.key', 'transcript.unwatch']) await expect(call(method, { sessionId: 'chat' })).rejects.toBeInstanceOf(RpcError);
+  });
+});
+
+describe('the canvases a companion’s app has', () => {
+  const canvas = (id: string, rest: Partial<{ name: string; source: 'project' | 'user'; project: string | null; own: boolean }> = {}) => ({ id, name: id, source: 'project' as 'project' | 'user', project: 'Diary' as string | null, own: false, ...rest });
+  const all = [canvas('week', { own: true, source: 'user', project: null }), canvas('routes'), canvas('money', { project: 'Taxes' }), canvas('~private', { source: 'user', project: null })];
+  const opens = (input: object, isError = false): TranscriptMessage[] => [
+    { ...reply(''), blocks: [{ type: 'tool_use', id: 't', name: 'mcp__seshboard__open_canvas', input, truncated: false }] } as TranscriptMessage,
+    { ...reply('', 'user'), blocks: [{ type: 'tool_result', toolUseId: 't', isError, text: '', truncated: false }] } as TranscriptMessage,
+  ];
+  const ids = (scope: AppScope, messages: TranscriptMessage[] = []) => appCanvases(all, scope, messages).map((c) => c.id);
+
+  it('are its own and those of the projects you picked for it, never your others', () => {
+    expect(ids(SCOPE)).toEqual(['week', 'routes', 'money']);
+    expect(ids({ ...SCOPE, ownProjects: false })).toEqual(['week']);
+  });
+
+  it('are also one it opened in this chat itself, from the project it named', () => {
+    const wide = { ...SCOPE, ownProjects: false };
+    expect(ids(wide, opens({ canvas: 'routes' }))).toEqual(['week', 'routes']);
+    expect(ids(wide, opens({ canvas: 'routes', project: 'Taxes' }))).toEqual(['week']);
+    expect(ids(wide, opens({ canvas: '~private' }))).toEqual(['week', '~private']);
+    // Refused or failed: it opened nothing. And a name you typed opens nothing either.
+    expect(ids(wide, opens({ canvas: 'routes' }, true))).toEqual(['week']);
+    expect(ids(wide, [reply('open_canvas routes', 'user')])).toEqual(['week']);
   });
 });
 
