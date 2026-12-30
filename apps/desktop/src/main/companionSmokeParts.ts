@@ -86,6 +86,8 @@ export async function makePersonal(win: BrowserWindow, deps: CompanionsSmoke, ma
   if (!(await next(6))) return 'Next did not go to how it works for you';
   await js(win, `${dialog}.querySelector('[data-companion-wizard-mode="on-demand"]').click()`);
   await js(win, `${dialog}.querySelector('[data-companion-save]').click()`);
+  // An earlier step closes every section at once (⌥-click) and can't open this one again while it has no companion to show.
+  if (await waitInPage(win, `!${dialog} && !!document.querySelector('[data-sidebar-companions]')`, 8_000)) await js(win, "document.querySelector('[data-sidebar-companions] [data-companions-toggle][aria-expanded=\"false\"]')?.click()");
   if (!(await waitInPage(win, `!${dialog} && !!${row}`, 8_000))) return 'Create did not show the companion in the sidebar';
   if (!(await until(() => starts().some((l) => l.kind === 'companion'), 5_000))) return 'the companion’s session did not start';
   const own = starts().find((l) => l.kind === 'companion')!;
