@@ -4,7 +4,6 @@ import { useMemo, useState, type ComponentProps, type KeyboardEvent, type MouseE
 import type { Computer } from '@seshboard/protocol/client';
 import { companionProjectsLine, inCompanionOrder, railPinCount, railPinKeys, railPinned, type NamedCompanion } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
-import { useCanvasPanels } from '../../state/canvasPanelStore.ts';
 import { companionAvatarState, companionRowState, companionsFoldSummary, type CompanionsFoldSummary } from '../../state/companions.ts';
 import { useSidebarSections } from '../../state/sidebarSectionsStore.ts';
 import { formatKeys, matches, shortcutById } from '../../lib/shortcuts.ts';
@@ -430,8 +429,6 @@ function CompanionRow({ companion, statusOf, place }: { companion: NamedCompanio
           onConfirm={async () => {
             if (!client) throw new Error('Not connected to the engine');
             await client.call('companions.remove', { id: companion.id });
-            // Its canvas ran beside its chat: with the companion gone, nothing shows it any more.
-            if (companion.sessionId) useCanvasPanels.getState().closeAll(companion.sessionId);
           }}
         />
       )}

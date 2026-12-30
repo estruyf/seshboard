@@ -5,7 +5,9 @@ import { moveRailPin, pinToRail, railPinKeys, railPinned, reconcileRemotePins, r
 import { useEngineConnection } from '../engine/useEngine.ts';
 import { engineConnection } from '../engine/connection.ts';
 import { useComputers } from './computersStore.ts';
-import { useDrafts } from './draftsStore.ts';
+import { useCanvasPanels } from './canvasPanelStore.ts';
+import { fillBox } from './fillBox.ts';
+import { showInMain } from './popoutsStore.ts';
 import { usePreferences } from './preferencesStore.ts';
 import { pinComputers } from './remoteCompanions.ts';
 import { useProjects } from './projectsStore.ts';
@@ -89,7 +91,11 @@ export function useCompanionsSync(): void {
   const client = connection.status === 'connected' ? connection.client : null;
   useEffect(() => {
     if (!client) return;
-    const off = client.on('companions.changed', ({ companions }) => useCompanions.getState().set(companions));
+    const off = client.on('companions.changed', ({ companions }) => {
+      // A deleted one's canvas ran beside its chat: nothing shows it any more, in any window.
+      for (const gone of useCompanions.getState().companions) if (gone.sessionId && !companions.some((c) => c.id === gone.id)) useCanvasPanels.getState().closeAll(gone.sessionId);
+      useCompanions.getState().set(companions);
+    });
     void client.call('companions.list', {}).then(({ companions }) => useCompanions.getState().set(companions), () => {});
     return off;
   }, [client]);
@@ -144,11 +150,13 @@ export async function openCompanion(id: string, focus = false): Promise<void> {
   if (!sessionId) return;
   useSessions.getState().select(sessionId);
   useSidebarList.getState().setList('sessions');
-  if (focus) useDrafts.getState().requestFocus(sessionId, { soft: true });
+  // In a window of its own, that window's box takes the cursor.
+  if (focus) fillBox(sessionId, { text: '', items: [] }, true);
 }
 
-/** Edit…: Settings › Companions, on this companion. */
+/** Edit…: Settings › Companions, on this companion. From its own window, in the main one. */
 export function editCompanion(id: string): void {
+  if (showInMain({ kind: 'settings', section: 'companions', companion: id })) return;
   useCompanions.getState().setFocus(id);
   useSessions.getState().openSettings('companions');
 }

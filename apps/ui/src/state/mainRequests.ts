@@ -1,5 +1,7 @@
 import type { MainWindowRequest } from '@seshboard/protocol/bridge';
 import { openSetting } from '../components/settingsSearch/openSetting.ts';
+import { openApprovalEditor } from './approvalEditorStore.ts';
+import { editCompanion } from './companionsStore.ts';
 import { otherModalOpen } from '../lib/modalGuards.ts';
 import { useOverlay } from './overlayStore.ts';
 import { openUsage } from './usageViewStore.ts';
@@ -23,6 +25,7 @@ export function runMainRequest(request: MainWindowRequest): void {
   switch (request.kind) {
     case 'settings':
       if (request.setting) return openSetting(request.setting);
+      if (request.companion) return editCompanion(request.companion);
       useSessions.getState().openSettings((request.section as SettingsSection | null) ?? undefined);
       return;
     case 'usage':
@@ -37,6 +40,9 @@ export function runMainRequest(request: MainWindowRequest): void {
       return;
     case 'new-session-from':
       startFromSelection(request.text, request.origin);
+      return;
+    case 'approval-editor':
+      openApprovalEditor(request.request);
       return;
     case 'go-to': {
       // Opens Go to, never closes it, and waits behind another dialog as the shortcut does.

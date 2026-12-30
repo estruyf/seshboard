@@ -299,6 +299,8 @@ const PREFIX_PLANS: ReadonlyArray<readonly [string, Plan]> = [
   ['show-only:', 'hide'],
   ['go-to-companion:', 'hide'],
   ['message-companion:', 'hide'],
+  // The dialog is in every window that shows a session.
+  ['companion-phone-app:', 'here'],
   ['show-computer:', 'hide'],
 ];
 

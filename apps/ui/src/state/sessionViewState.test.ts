@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { EMPTY_ASK } from './ask.ts';
-import { applyView, collectView, parseView, sameView, type SessionViewState, type ViewSlices } from './sessionViewState.ts';
+import { applyView, collectView, NO_CANVASES, NO_CHAT_VIEW, parseView, sameView, type SessionViewState, type ViewSlices } from './sessionViewState.ts';
 
 const none = (): ViewSlices => ({
   changes: new Set(),
@@ -13,6 +13,8 @@ const none = (): ViewSlices => ({
   terminalMaximized: new Set(),
   terminalTab: new Map(),
   web: new Map(),
+  chat: new Map(),
+  canvases: new Map(),
 });
 
 const closed: SessionViewState = {
@@ -28,7 +30,12 @@ const closed: SessionViewState = {
   terminalMaximized: false,
   terminalTab: null,
   web: null,
+  chat: NO_CHAT_VIEW,
+  canvases: NO_CANVASES,
 };
+
+const chat: SessionViewState['chat'] = { thread: 'root-1', threadSession: 'job-1', threadFull: true, waiting: 'ask-1', replyTo: null, details: true, answers: [] };
+const canvases: SessionViewState['canvases'] = { folder: '/tmp/nova', open: [{ id: 'nova:board', project: null }] };
 
 const busy: SessionViewState = {
   changes: true,
@@ -43,6 +50,8 @@ const busy: SessionViewState = {
   terminalMaximized: true,
   terminalTab: 'term-3',
   web: { url: 'http://localhost:5173/', phone: true, profileId: 'p1' },
+  chat,
+  canvases,
 };
 
 describe('collecting a session view', () => {
@@ -62,6 +71,8 @@ describe('collecting a session view', () => {
       terminalMaximized: new Set(['a']),
       terminalTab: new Map([['a', 'term-3']]),
       web: new Map([['a', { url: 'http://localhost:5173/', phone: true, profileId: 'p1', seq: 4 }]]),
+      chat: new Map([['a', chat]]),
+      canvases: new Map([['a', canvases]]),
     };
     expect(collectView('a', slices)).toEqual(busy);
     expect(collectView('c', slices)).toEqual({ ...closed, tab: 'ask' });
@@ -172,6 +183,28 @@ describe('the web preview in a view', () => {
     const { web: _, ...older } = busy;
     expect(parseView(JSON.parse(JSON.stringify(older)))?.web).toBeNull();
     expect(parseView({ ...busy, web: { url: 7, phone: true } })?.web).toBeNull();
+  });
+});
+
+describe("a companion's chat and canvases in a view", () => {
+  it('reads a view without them as nothing open', () => {
+    const { chat: _chat, canvases: _canvases, ...older } = busy;
+    expect(parseView(older)).toMatchObject({ chat: NO_CHAT_VIEW, canvases: NO_CANVASES });
+    expect(parseView({ ...busy, chat: { thread: 4 }, canvases: { open: 'all' } })).toMatchObject({ chat: NO_CHAT_VIEW, canvases: NO_CANVASES });
+  });
+
+  it('leaves the stores alone when they stand so already', () => {
+    const before = applyView('a', busy, none());
+    const after = applyView('a', busy, before);
+    expect(after.chat).toBe(before.chat);
+    expect(after.canvases).toBe(before.canvases);
+    const empty = none();
+    expect(applyView('a', closed, empty).chat).toBe(empty.chat);
+  });
+
+  it('closes the thread and the canvases that were closed in the other window', () => {
+    const after = applyView('a', closed, applyView('a', busy, none()));
+    expect(collectView('a', after)).toMatchObject({ chat: NO_CHAT_VIEW, canvases: NO_CANVASES });
   });
 });
 

@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import type { EngineClient } from '../engine/connection.ts';
 import { useEngineConnection } from '../engine/useEngine.ts';
 import { changedDrafts, ownDraft, parseDrafts, parseFirstPrompts, serializeDrafts } from './drafts.ts';
@@ -138,8 +138,11 @@ function useDraftsRelay(): void {
       others = popout || ids.length > 0;
     });
     const offRequested = bridge.onDraftsRequested(() => {
-      flush();
-      relay(useDrafts.getState().drafts);
+      // In one message, so the pop-out has them all at once (`usePopoutDraftsReady`).
+      clearTimeout(timer);
+      timer = undefined;
+      relay({ ...pending, ...useDrafts.getState().drafts });
+      pending = {};
     });
     if (popout) bridge.requestDrafts();
     window.addEventListener('pagehide', flush);
@@ -152,4 +155,22 @@ function useDraftsRelay(): void {
       window.removeEventListener('pagehide', flush);
     };
   }, []);
+}
+
+/** How long a pop-out waits for the main window's drafts; with no main window to answer, it opens without them. */
+const DRAFTS_WAIT_MS = 800;
+
+/**
+ * In a pop-out: whether the main window's unsent messages are here. A message box reads its draft once, when it opens,
+ * so the session shows after they came: text typed a moment before, and pictures, which are never saved, come only this way.
+ */
+export function usePopoutDraftsReady(): boolean {
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const done = () => setReady(true);
+    const timer = setTimeout(done, DRAFTS_WAIT_MS);
+    const off = window.seshboard?.onDraftsRelayed(done);
+    return () => (clearTimeout(timer), off?.());
+  }, []);
+  return ready;
 }

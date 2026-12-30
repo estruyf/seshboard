@@ -5,6 +5,7 @@ import { useEngineConnection } from '../../engine/useEngine.ts';
 import { useComputers } from '../../state/computersStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { PaneClose } from '../split/PaneClose.tsx';
+import { TrafficLightRoom } from '../popout/WindowButtons.tsx';
 import { Button } from '../ui/Button.tsx';
 import { PANE_HEADER } from '../ui/paneHeader.ts';
 import { computerTint } from './computerColor.ts';
@@ -74,6 +75,7 @@ export function ComputerView({ computerId, missing = false, starting = false, co
     return (
       <div className="flex h-full flex-col">
         <header className={PANE_HEADER} {...paneHeader(pane)}>
+          <TrafficLightRoom />
           <div className={`min-w-0 flex-1 self-stretch ${handle.className}`} data-pane-handle={handle['data-pane-handle']} />
           {pane && <PaneClose id={pane.id} tiled={pane.tiled} closeTooltip="Close and go Home" />}
         </header>
@@ -88,6 +90,7 @@ export function ComputerView({ computerId, missing = false, starting = false, co
   return (
     <div className="@container flex h-full min-h-0 flex-col" style={computerTint(computer.color)} data-computer-view={computer.id}>
       <header className={`${PANE_HEADER} ${remoteLine(pane)}`} {...paneHeader(pane)}>
+        <TrafficLightRoom />
         <Monitor size={16} aria-hidden className="shrink-0 text-remote" />
         <div className={`min-w-0 flex-1 ${handle.className}`} data-pane-handle={handle['data-pane-handle']}>
           <h1 className="truncate text-title font-semibold">{computer.name}</h1>

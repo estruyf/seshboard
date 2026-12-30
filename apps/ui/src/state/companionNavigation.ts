@@ -1,11 +1,18 @@
 import { useCompanionThread } from './companionThreadStore.ts';
 import { ensureCompanionSession } from './companionsStore.ts';
+import { shownElsewhere } from './popoutsStore.ts';
 import { useSessions } from './sessionsStore.ts';
+
+/** A chat in another window opens its own thread there: which one is open is that window's state. */
+function openThread(chat: string, job: string, ask: boolean): void {
+  if (shownElsewhere(chat)) return window.seshboard?.openThread({ chat, job, ask });
+  useSessions.getState().select(chat);
+  useCompanionThread.getState().want(chat, job, ask);
+}
 
 /** Select the chat and open the thread that holds this session, at its latest message about it. */
 export function openJobThread(chatSessionId: string, job: string): void {
-  useSessions.getState().select(chatSessionId);
-  useCompanionThread.getState().want(chatSessionId, job);
+  openThread(chatSessionId, job, false);
 }
 
 /**
@@ -13,8 +20,7 @@ export function openJobThread(chatSessionId: string, job: string): void {
  * question card scrolled into view and focused, never the session itself.
  */
 export function openJobAtQuestion(chatSessionId: string, job: string): void {
-  useSessions.getState().select(chatSessionId);
-  useCompanionThread.getState().want(chatSessionId, job, true);
+  openThread(chatSessionId, job, true);
 }
 
 /** Open a waiting job from its companion's sidebar row. */

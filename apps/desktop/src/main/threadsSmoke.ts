@@ -418,7 +418,7 @@ export async function runThreadsStep(win: BrowserWindow, deps: CompanionsSmoke):
  * Browser panel, ⌘-click leaves it to the system browser, and a right-click offers both. Off: a click leaves it to the
  * system browser and no panel opens. Leaves the browser off, as a scripted run starts. Null, or what went wrong.
  */
-async function checkLinks(win: BrowserWindow, deps: CompanionsSmoke, chat: string, link: string, url: string, shot?: () => Promise<void>): Promise<string | null> {
+export async function checkLinks(win: BrowserWindow, deps: CompanionsSmoke, chat: string, link: string, url: string, shot?: () => Promise<void>): Promise<string | null> {
   const web = `${chat}?.querySelector('[data-web-preview]')`;
   const click = (type: string, init = '') => js(win, `${link}.dispatchEvent(new MouseEvent('${type}', { bubbles: true, cancelable: true, view: window, clientX: 200, clientY: 200${init} }))`);
   const wentOut = async (from: number) => (await until(() => deps.outside.length > from, 3_000)) && deps.outside.at(-1) === url;

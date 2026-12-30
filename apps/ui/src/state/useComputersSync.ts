@@ -2,6 +2,7 @@ import { useEffect, useRef } from 'react';
 import { REMOTE_FEATURE_ARCHIVED, type ComputersStatus, type RemoteSessions } from '@seshboard/protocol/client';
 import { callComputer } from '../components/computers/callComputer.ts';
 import { newProblems } from '../components/computers/computerSessions.ts';
+import { secondaryWindow } from './popoutsStore.ts';
 import { toast } from './toastStore.ts';
 import { useEngineConnection } from '../engine/useEngine.ts';
 import { useComputers } from './computersStore.ts';
@@ -31,8 +32,8 @@ export function useComputersSync(): void {
     const store = () => useComputers.getState();
     fetched.current.clear();
     const setStatus = (status: ComputersStatus) => {
-      // A computer that sent what this version can't read says so once; its page and its chip keep saying it.
-      for (const computer of newProblems(store().status?.computers, status.computers)) {
+      // A computer that sent what this version can't read says so once; its page and its chip keep saying it. The main window says it.
+      for (const computer of secondaryWindow ? [] : newProblems(store().status?.computers, status.computers)) {
         toast(`Can’t read what ${computer.name} sent`, {
           icon: 'computer',
           tone: 'error',
