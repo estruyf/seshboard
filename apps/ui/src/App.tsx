@@ -344,6 +344,7 @@ export function App() {
       <>
       {/* The title bar spans the window; under it, the nav rail, the panel and the view. */}
       <TitleBar inert={reading} />
+      <CacheResetNotice />
       <div className="flex min-h-0 flex-1">
       <NavRail inert={reading} />
       <SidebarShell inert={reading} />
@@ -386,7 +387,6 @@ export function App() {
       )}
       <QuitPrompt />
       <WebPreviewHost />
-      <CacheResetNotice />
       <LinkError />
       {overlay === 'search' && <SearchDialog />}
       {overlay === 'palette' && <CommandPalette />}

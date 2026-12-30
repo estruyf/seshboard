@@ -744,8 +744,8 @@ export function createEngine(options: EngineOptions): Engine {
     cache.started();
     return engine;
   } catch (error) {
-    // The process ends here and main starts it again, so the next one can open a new cache with nothing left of this one.
-    cache.startFailed(error);
+    // The process ends here and main starts it again. If the cache was the reason, that start makes a new one.
+    cache.close();
     throw error;
   }
 }
@@ -1354,6 +1354,30 @@ function startEngine(options: EngineOptions, cache: CacheDatabase): Engine {
     const { file, lost } = appState.get(CACHE_RESET_KEY) as unknown as CacheReset;
     log('warn', `Cache database was corrupt; a new one was made with what could be read from ${file}${lost.length ? ` (not all of: ${lost.join(', ')})` : ''}`);
   }
+  /** The cache turned out damaged while this engine runs. */
+  let damaged = false;
+  cache.onDamaged(() => {
+    damaged = true;
+    log('error', 'Cache database is damaged; the next start makes a new one with what can be read from it');
+    broadcast('cache.damaged', {});
+    // For windows that open later. Not now: the query that failed may be in a transaction, which takes this back with it.
+    setImmediate(() => {
+      try {
+        const before = appState.get(CACHE_RESET_KEY) as unknown as CacheReset | null;
+        appState.set(CACHE_RESET_KEY, { file: cache.path, kept: true, lost: [], off: [], ...before, state: 'restart' });
+      } catch {
+        // It can't be stored: open windows heard it.
+      }
+    });
+  });
+  /** Nothing is removed by itself while pins and other reasons to keep it may be missing. */
+  const holdsRemoval = (): boolean => {
+    try {
+      return damaged || cache.fallback !== null || holdsDeletion(appState.get(CACHE_RESET_KEY) as unknown as CacheReset | null);
+    } catch {
+      return true;
+    }
+  };
   if (cache.fallback) log('warn', `Cache database left untouched (${cache.fallback.reason}); this run uses ${cache.path}`);
 
   // Found again by the Claude Code updater (after an update, and on each check), so new sessions use the version installed now.
@@ -4596,6 +4620,7 @@ function startEngine(options: EngineOptions, cache: CacheDatabase): Engine {
       worktreeFacts.invalidate(results.map((r) => r.path));
       filesChanged(root);
     },
+    held: holdsRemoval,
     changed: () => broadcast('worktreeCleanup.changed', cleanup.state()),
     finished: (run) => broadcast('worktreeCleanup.finished', { run }),
     log,
@@ -5772,8 +5797,8 @@ function startEngine(options: EngineOptions, cache: CacheDatabase): Engine {
       log('warn', 'Not deleting archived sessions: nothing here can move them to the Trash');
       return null;
     }
-    if (holdsDeletion(appState.get(CACHE_RESET_KEY) as unknown as CacheReset | null)) {
-      log('info', 'Not deleting archived sessions: pins may be lost with the damaged cache, and its notice is still open');
+    if (holdsRemoval()) {
+      log('info', 'Not deleting archived sessions: pins may be missing after a damaged cache');
       return null;
     }
     const { due, kept } = dueForDeletion(retentionCandidatesNow(), { now: Date.now(), archiveAfterDays, afterDays: setting.afterDays });

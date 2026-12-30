@@ -10,6 +10,11 @@ const SETTINGS_KEY = 'clone.settings';
 const OFF: CloneSettings = { enabled: false, folder: null };
 /** The cloned repositories whose trust question isn't answered yet (see `CloneService.trustNeeded`). */
 const UNTRUSTED_KEY = 'clone.untrusted';
+/**
+ * Set when that list may be lost with a damaged cache: every folder that brings something is asked about, clone or not,
+ * except the ones in this list, which were since.
+ */
+export const ASK_TRUST_KEY = 'clone.askTrust';
 
 /** A cloned repository Claude Code may not start in yet, and what it brings (for the question). */
 export interface TrustNeeded {
@@ -79,8 +84,12 @@ export class CloneService {
   }
 
   private untrusted(): string[] {
-    const saved = z.array(z.string()).safeParse(this.options.appState.get(UNTRUSTED_KEY));
-    return saved.success ? saved.data : [];
+    return this.list(UNTRUSTED_KEY) ?? [];
+  }
+
+  private list(key: string): string[] | null {
+    const saved = z.array(z.string()).safeParse(this.options.appState.get(key));
+    return saved.success ? saved.data : null;
   }
 
   /**
@@ -92,7 +101,9 @@ export class CloneService {
    */
   trustNeeded(cwd: string, main: string = cwd): TrustNeeded | null {
     const roots = this.untrusted();
-    const root = roots.find((r) => isSameOrInside(cwd, r) || isSameOrInside(main, r));
+    const inside = (r: string) => isSameOrInside(cwd, r) || isSameOrInside(main, r);
+    const answered = this.list(ASK_TRUST_KEY);
+    const root = roots.find(inside) ?? (answered && !answered.some(inside) ? main : undefined);
     if (!root) return null;
     const brings = readRepoBrings(root);
     if (bringsAnything(brings)) return { root, brings };
@@ -105,6 +116,8 @@ export class CloneService {
     const roots = this.untrusted();
     const rest = roots.filter((r) => !(isSameOrInside(r, root) && isSameOrInside(root, r)));
     if (rest.length !== roots.length) this.options.appState.set(UNTRUSTED_KEY, rest);
+    const answered = this.list(ASK_TRUST_KEY);
+    if (answered && !answered.includes(root)) this.options.appState.set(ASK_TRUST_KEY, [...answered, root]);
   }
 
   /** The repository a URL names, or INVALID with why. */

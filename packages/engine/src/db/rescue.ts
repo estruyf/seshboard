@@ -1,8 +1,8 @@
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
-import type { AutomationSwitch } from '@seshboard/protocol';
+import { changesWhatRuns, type AutomationSwitch } from '@seshboard/protocol';
 import { AgentAccess } from '../remote/agentAccess.ts';
 import { AutomationSettingsStore } from '../triggers/automationSettings.ts';
-import { CleanupStore } from '../worktreeCleanup/cleanupStore.ts';
+import { ASK_TRUST_KEY } from '../projects/cloneService.ts';
 import { createAppStateStore } from './appState.ts';
 
 /**
@@ -40,20 +40,25 @@ export const RESCUED: Record<string, readonly string[]> = {
 /** How long looking for readable rows behind damage may take in all: the window waits for it. What isn't damaged is always read to its end. */
 const SEARCH_MS = 10_000;
 
-/** SQLite's own verdict that the file is damaged or not a database (SQLITE_CORRUPT, SQLITE_NOTADB), as opposed to busy, read-only or a failed migration. */
+/** What the disk says about a page it can't read: SQLITE_IOERR_READ, _SHORT_READ, _DATA and _CORRUPTFS. */
+const UNREADABLE = [266, 522, 8202, 8458];
+
+/** The file is damaged, can't be read from the disk or is not a database (SQLITE_CORRUPT, SQLITE_NOTADB), as opposed to busy, read-only or a failed migration. */
 export function isCorruptionError(error: unknown): boolean {
   const { errcode, message } = (error ?? {}) as { errcode?: unknown; message?: unknown };
   // Extended result codes keep the primary code in the low byte.
-  if (typeof errcode === 'number' && ((errcode & 0xff) === 11 || (errcode & 0xff) === 26)) return true;
+  if (typeof errcode === 'number' && ((errcode & 0xff) === 11 || (errcode & 0xff) === 26 || UNREADABLE.includes(errcode))) return true;
   return typeof message === 'string' && /file is not a database|database disk image is malformed/i.test(message);
 }
 
 /**
- * Whether trying again would fail the same way: damage, or rows the schema or a migration refuses (SQLITE_ERROR,
- * SQLITE_CONSTRAINT, SQLITE_MISMATCH). Anything else (a full disk, a file in use) may pass, so it must not cost a row.
+ * Whether trying again would fail the same way: damage, a number Node can't hold, or rows the schema or a migration
+ * refuses (SQLITE_ERROR, SQLITE_CONSTRAINT, SQLITE_MISMATCH). Anything else (a full disk, a file in use) may pass, so
+ * it doesn't cost a row at once (`RESCUE_TRIES`).
  */
 export function failsForGood(error: unknown): boolean {
-  return isCorruptionError(error) || [1, 19, 20].includes(Number((error as { errcode?: unknown } | null)?.errcode) & 0xff);
+  const { errcode, code } = (error ?? {}) as { errcode?: unknown; code?: unknown };
+  return isCorruptionError(error) || code === 'ERR_OUT_OF_RANGE' || [1, 19, 20].includes(Number(errcode) & 0xff);
 }
 
 /** Opens a damaged cache to read from. Without `writable_schema`, one bad entry in its list of tables hides them all. */
@@ -73,7 +78,7 @@ export function openDamaged(file: string): DatabaseSync {
 /**
  * Throws a corruption error when a table of your choices is damaged, its indexes and long values too. Opening the cache
  * reads none of them, so without this it only shows when something asks for them. Not the rebuilt tables, which are the
- * big ones: damage there stops the start at most once (`CacheDatabase.startFailed`).
+ * big ones: damage there shows when it is hit (`CacheDatabase.onDamaged`).
  */
 export function checkChoices(db: DatabaseSync): void {
   for (const table of Object.values(RESCUED).flat()) {
@@ -106,15 +111,15 @@ function fits({ name, type }: Column, value: unknown): boolean {
   return typeof value === 'string' && (!/^(.*_json|json|value|ids)$/.test(name) || isJson(value));
 }
 
-/** Hands each row of a table that can be read to `take`, around the damage. False when some couldn't be. `timeLeft`: whether it may still look behind damage. */
-function readRows(old: DatabaseSync, table: string, columns: string, timeLeft: () => boolean, take: (row: Row) => void): boolean {
+/** Hands each row of a table that can be read to `take`, around the damage. False when some couldn't be. `timeLeft`: whether it may still look behind damage; `skips`: whether an error costs a row, or ends the rescue. */
+function readRows(old: DatabaseSync, table: string, columns: string, timeLeft: () => boolean, skips: (error: unknown) => boolean, take: (row: Row) => void): boolean {
   const from = old.prepare(`SELECT rowid AS _row, ${columns} FROM "${table}" NOT INDEXED WHERE rowid >= ? ORDER BY rowid`);
   const attempt = (read: () => void): boolean => {
     try {
       read();
       return true;
     } catch (error) {
-      if (!failsForGood(error)) throw error;
+      if (!skips(error)) throw error;
       return false;
     }
   };
@@ -156,8 +161,9 @@ export interface Copied {
   tables: string[];
 }
 
-/** Copies what can be read of your choices from a damaged cache into a new one at the same schema version. */
-export function copyChoices(old: DatabaseSync, db: DatabaseSync): Copied {
+/** Copies what can be read of your choices from a damaged cache into a new one at the same schema version. `lastTry`: an error that may pass costs its row too. */
+export function copyChoices(old: DatabaseSync, db: DatabaseSync, lastTry = false): Copied {
+  const skips = (error: unknown) => lastTry || failsForGood(error);
   const until = Date.now() + SEARCH_MS;
   let kept = false;
   const copy = (table: string): boolean => {
@@ -167,7 +173,7 @@ export function copyChoices(old: DatabaseSync, db: DatabaseSync): Copied {
       const columns = columnsOf(db, table).filter((c) => there.has(c.name));
       const names = columns.map((c) => `"${c.name}"`).join(', ');
       const insert = db.prepare(`INSERT INTO "${table}" (${names}) VALUES (${columns.map(() => '?').join(', ')})`);
-      const read = readRows(old, table, names, () => Date.now() <= until, (row) => {
+      const read = readRows(old, table, names, () => Date.now() <= until, skips, (row) => {
         if (!columns.every((c) => fits(c, row[c.name]))) {
           skipped = true;
           return;
@@ -176,13 +182,13 @@ export function copyChoices(old: DatabaseSync, db: DatabaseSync): Copied {
           insert.run(...columns.map((c) => row[c.name] as SQLInputValue));
           kept = true;
         } catch (error) {
-          if (!failsForGood(error)) throw error;
+          if (!skips(error)) throw error;
           skipped = true;
         }
       });
       return read && !skipped;
     } catch (error) {
-      if (!failsForGood(error)) throw error;
+      if (!skips(error)) throw error;
       // The table itself is gone from the old file.
       return false;
     }
@@ -204,17 +210,16 @@ export function copyChoices(old: DatabaseSync, db: DatabaseSync): Copied {
   return { kept, lost, tables };
 }
 
-/** Losing some of these changes nothing about what may run. */
-const HARMLESS = ['saved prompts', 'browser tabs, bookmarks and history', 'activity history'];
-
 /**
  * Ends each choice that may be lost on its strict side, where a missing row means "allowed" or "on": a switch you
- * turned off, a limit, a pin that keeps a worktree, a trust question you never answered. Returns what it turned off, in
- * the words of the notice.
+ * turned off, a limit, a trust question you never answered. Returns what it turned off, in the words of the notice.
+ * Removing sessions and worktrees isn't turned off here but held (`holdsDeletion`): sync would turn it on again.
  */
 export function turnOffAfterLoss(db: DatabaseSync, { kept, lost, tables }: Copied): string[] {
+  // Which clones still wait for the trust question isn't known any more, so every folder is asked about once.
+  if (!kept || tables.includes('app_state')) createAppStateStore(db).set(ASK_TRUST_KEY, []);
   // With nothing kept, nothing is there to run either.
-  if (!kept || lost.every((label) => HARMLESS.includes(label))) return [];
+  if (!kept || !changesWhatRuns(lost)) return [];
   const off: string[] = [];
   const some = (sql: string) => db.prepare(`SELECT 1 FROM ${sql} LIMIT 1`).get() !== undefined;
   const synced = tables.includes('sync_settings') || some("sync_settings WHERE key = 'backend'");
@@ -237,23 +242,12 @@ export function turnOffAfterLoss(db: DatabaseSync, { kept, lost, tables }: Copie
   // Without a row, a companion works in all of your projects.
   if (tables.includes('companion_projects')) db.exec('UPDATE companions SET no_projects = 1 WHERE id NOT IN (SELECT companion_id FROM companion_projects)');
   if (db.prepare('UPDATE companions SET paused = 1 WHERE paused = 0').run().changes) off.push('companions');
-  const cleanup = new CleanupStore(db);
-  if (cleanup.settings().enabled) {
-    cleanup.save({ enabled: false });
-    off.push('worktree clean-up');
-  }
   if (tables.includes('agent_access')) {
     const access = new AgentAccess(db);
     const peers = db.prepare(`SELECT 'in' AS direction, id FROM remote_devices WHERE kind = 'computer' UNION ALL SELECT 'out', id FROM remote_computers
       EXCEPT SELECT direction, peer_id FROM agent_access`).all() as Array<{ direction: 'in' | 'out'; id: string }>;
     for (const { direction, id } of peers) access.set(direction, id, { level: 'off', projects: [], modeCap: 'default' });
     if (peers.length) off.push('agents across computers');
-  }
-  const appState = createAppStateStore(db);
-  if (tables.includes('app_state') && appState.get('clone.untrusted') === null) {
-    // Which clones still wait for the trust question isn't known any more: each project is asked about once more, and one
-    // without hooks, MCP servers or settings of its own never is (`CloneService.trustNeeded`).
-    appState.set('clone.untrusted', (db.prepare('SELECT root FROM project_settings').all() as Array<{ root: string }>).map((row) => row.root));
   }
   return off;
 }

@@ -23,7 +23,7 @@ export async function runCacheResetStep(win: BrowserWindow, deps: CacheResetSmok
     if (!(await waitInPage(win, NOTICE, 15_000))) return 'the notice did not show';
     if (!(await loaded())) return 'the sessions did not load';
     const text = String(await js(win, `${NOTICE}.innerText`));
-    if (!text.includes('profiles, triggers') || !text.includes('off or paused: triggers, schedules') || !text.includes(file)) return `the notice says ${JSON.stringify(text)}`;
+    if (!text.includes('profiles, triggers') || !text.includes('triggers (Settings › Triggers), schedules') || !text.includes(file)) return `the notice says ${JSON.stringify(text)}`;
     await settle(win);
     await deps.shot('cache-reset.png');
     await js(win, `${NOTICE}.querySelector('[aria-label="Dismiss"]').click()`);

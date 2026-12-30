@@ -342,6 +342,20 @@ describe('when it runs', () => {
     expect(w.cleanup.state().next?.at).toBe(NINE + 7 * DAY);
   });
 
+  it('waits while nothing may go by itself, also when sync turns it on again', async () => {
+    const w = idle();
+    let held = true;
+    w.set({ held: () => held });
+    w.cleanup.save({ enabled: true });
+    w.clock.now = NINE + 500;
+    w.cleanup.check();
+    expect([w.store.runs(), w.cleanup.nextDue()]).toEqual([[], null]);
+    held = false;
+    w.cleanup.check();
+    await settled(w);
+    expect(w.store.runs()).toHaveLength(1);
+  });
+
   it('turned on after its time, waits for the next one; another time counts from now too', () => {
     const w = idle(NINE + MINUTE);
     w.cleanup.save({ enabled: true });

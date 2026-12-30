@@ -9,7 +9,6 @@ import { openCacheDatabase, schemaVersion, type CacheDatabase } from './database
 import { migrations } from './migrations.ts';
 import { AgentAccess } from '../remote/agentAccess.ts';
 import { AutomationSettingsStore } from '../triggers/automationSettings.ts';
-import { CleanupStore } from '../worktreeCleanup/cleanupStore.ts';
 import { copyChoices, RESCUED } from './rescue.ts';
 
 const dirs: string[] = [];
@@ -167,42 +166,93 @@ describe('a damaged cache', () => {
     expect(rows(cache, 'SELECT root FROM project_settings')).toEqual([{ root: '/repo' }]);
   });
 
-  it('makes a new one once when the engine can’t start on a cache that is damaged elsewhere', () => {
+  it('makes a new one on the next open after a query met damage, and never a second one before the engine started on it', () => {
     const path = tempPath();
-    const fill = (db: DatabaseSync) => {
-      choices(db);
-      db.exec("INSERT INTO loose_ends (owner, root, ends_json, at) VALUES ('s1', '/repo', '{}', 1)");
-    };
-    const corrupt = new Error('database disk image is malformed');
+    cacheWith(path, choices);
     const breakLooseEnds = () => {
       const db = new DatabaseSync(path);
       const { rootpage } = db.prepare("SELECT rootpage FROM sqlite_master WHERE name = 'loose_ends'").get() as { rootpage: number };
       db.close();
       breakPages(path, () => [rootpage]);
     };
-    /** Opens it as an engine that can't start would: whether a new one was made. */
-    const failedStart = (error: Error) => {
+    /** One run of an engine that reads loose ends, `before` it says it started or after: whether its cache was new, and how often it heard of damage. */
+    const run = (before: boolean, starts = !before) => {
       const cache = openCacheDatabase(path);
-      cache.startFailed(error);
-      return cache.recovered;
+      let heard = 0;
+      cache.onDamaged(() => heard++);
+      const read = () => {
+        for (const sql of ['SELECT * FROM loose_ends', "INSERT INTO loose_ends (owner, root, ends_json, at) VALUES ('a', '/r', '{}', 1)"]) {
+          try {
+            cache.db.prepare(sql).run();
+          } catch {
+            // Whoever catches it: the cache has seen it.
+          }
+        }
+      };
+      if (before) read();
+      if (starts) cache.started();
+      if (!before) read();
+      cache.close();
+      return [cache.recovered, heard];
     };
-    cacheWith(path, fill);
-    // The file is fine: another program's database gave the error, or it was another error.
-    expect([failedStart(corrupt), failedStart(corrupt)]).toEqual([false, false]);
+    expect([run(true), run(false)]).toEqual([[false, 0], [false, 0]]);
     breakLooseEnds();
-    expect([failedStart(new Error('no such folder')), failedStart(corrupt)]).toEqual([false, false]);
-    // One new cache with your choices, and never another when that one can't start the engine either.
-    expect(failedStart(corrupt)).toBe(true);
+    expect(run(true)).toEqual([false, 1]);
+    // Damaged again before the engine started on the new one: it stays.
+    expect(run(true)).toEqual([true, 0]);
     breakLooseEnds();
-    expect([failedStart(corrupt), failedStart(corrupt)]).toEqual([false, false]);
+    expect([run(true), run(true)]).toEqual([[false, 0], [false, 0]]);
     expect(asides(path)).toHaveLength(1);
+    // It started on it: damage from later on gets its own new cache.
+    expect(run(false)).toEqual([false, 1]);
+    expect(run(false)).toEqual([true, 0]);
+    expect(asides(path)).toHaveLength(2);
+    // Met on the way, by something that goes on without it.
+    breakLooseEnds();
+    expect([run(true, true), run(true, true)]).toEqual([[false, 1], [true, 0]]);
+    expect(rows(reopen(path), 'SELECT id FROM session_flags')).toEqual([{ id: 's1' }]);
+  });
+
+  it('keeps what an earlier notice named until you dismiss it', () => {
+    const path = tempPath();
+    const roots = cacheWith(path, choices);
+    breakPages(path, () => [roots.session_flags!]);
+    const first = openCacheDatabase(path);
+    first.started();
+    const { rootpage } = first.db.prepare("SELECT rootpage FROM sqlite_master WHERE name = 'browser_visits'").get() as { rootpage: number };
+    first.close();
+    breakPages(path, () => [rootpage]);
     const cache = reopen(path);
-    expect(rows(cache, 'SELECT id FROM session_flags')).toEqual([{ id: 's1' }]);
-    // It did start on it: damage from later on gets its own new cache.
-    cache.started();
-    cache.close();
-    open.pop();
-    expect([failedStart(corrupt), failedStart(corrupt)]).toEqual([false, true]);
+    expect(asides(path)).toHaveLength(2);
+    expect(reset(cache)).toEqual({ file: asides(path).sort()[1], kept: true, lost: ['pins and session details', 'browser tabs, bookmarks and history'], off: ['triggers'] });
+  });
+
+  it('skips a row with a number Node can’t hold', () => {
+    const path = tempPath();
+    cacheWith(path, (db) => {
+      choices(db);
+      db.exec("INSERT INTO session_flags (id, viewed_at) VALUES ('s2', 9007199254740993), ('s3', 1)");
+    });
+    damage(path);
+    const cache = reopen(path);
+    expect(rows(cache, 'SELECT id FROM session_flags')).toEqual([{ id: 's1' }, { id: 's3' }]);
+    expect(reset(cache).lost).toEqual(['pins and session details']);
+  });
+
+  it('reads no row twice when damaged links lead back to an earlier page', () => {
+    const path = tempPath();
+    const roots = cacheWith(path, (db) => {
+      const add = db.prepare("INSERT INTO plan_usage (scope, at, kind, percent, source) VALUES (?, 1, 'five_hour', 1.5, 'usage')");
+      for (let i = 0; i < 600; i++) add.run(`${i}-${'y'.repeat(60)}`);
+    });
+    const file = readFileSync(path);
+    const root = (roots.plan_usage! - 1) * PAGE;
+    const cell = (i: number) => root + file.readUInt16BE(root + 12 + i * 2);
+    file.writeUInt32BE(file.readUInt32BE(cell(1)), cell(4));
+    writeFileSync(path, file);
+    const [{ n, different }] = rows(reopen(path), 'SELECT count(*) AS n, count(DISTINCT scope) AS different FROM plan_usage') as [{ n: number; different: number }];
+    expect(n).toBeGreaterThan(400);
+    expect(n).toBe(different);
   });
 
   it('starts from a cache cut off to nothing, and says so', () => {
@@ -269,20 +319,28 @@ describe('a damaged cache', () => {
       db.exec("INSERT INTO sync_projects (project_id, path, how, linked_at) VALUES ('p', '/repo', 'local-only', 1)");
       db.exec("INSERT INTO companions (id, name, created_at) VALUES ('c', 'Nova', 1), ('d', 'Milo', 1)");
       db.exec("INSERT INTO companion_projects (companion_id, project_root) VALUES ('c', '/repo')");
-      db.exec(`INSERT INTO worktree_cleanup_settings (key, value) VALUES ('settings', '{"enabled":true}')`);
-      db.exec(`INSERT INTO app_state (key, value) VALUES ('clone.untrusted', '["/repo"]')`);
     });
     breakPages(path, () => ['agent_access', 'sync_projects', 'companion_projects', 'app_state'].map((table) => roots[table]!));
     const cache = reopen(path);
-    expect(reset(cache).off).toEqual(['sync', 'triggers', 'schedules', 'companions', 'worktree clean-up', 'agents across computers']);
+    expect(reset(cache).off).toEqual(['sync', 'triggers', 'schedules', 'companions', 'agents across computers']);
     const access = new AgentAccess(cache.db);
     const none = { level: 'off', projects: [], modeCap: 'default', companionWork: false, relayApprovals: false };
     expect([access.get('in', 'd1'), access.get('out', 'c1')]).toEqual([none, none]);
     expect(rows(cache, 'SELECT peer_id FROM agent_access')).toHaveLength(2);
     expect(rows(cache, 'SELECT * FROM sync_settings')).toEqual([]);
     expect(rows(cache, 'SELECT paused, no_projects FROM companions')).toEqual([{ paused: 1, no_projects: 1 }, { paused: 1, no_projects: 1 }]);
-    expect(new CleanupStore(cache.db).settings().enabled).toBe(false);
-    expect(createAppStateStore(cache.db).get('clone.untrusted')).toEqual(['/repo']);
+    expect(createAppStateStore(cache.db).get('clone.askTrust')).toEqual([]);
+  });
+
+  it('keeps the agents’ limits that did come over', () => {
+    const path = tempPath();
+    cacheWith(path, (db) => {
+      db.exec("INSERT INTO remote_computers (id, name, engine_key, address, device_id, paired_at) VALUES ('c1', 'Mac', 'k', 'a', 'd', 1), ('c2', 'PC', 'k2', 'a', 'd', 1)");
+      db.exec(`INSERT INTO agent_access (direction, peer_id, level, projects_json, mode_cap) VALUES ('out', 'c1', 'read', '"all"', 'none'), ('out', 'c2', 'read', '"al', 'none')`);
+    });
+    damage(path);
+    const access = new AgentAccess(reopen(path).db);
+    expect([access.get('out', 'c1').level, access.get('out', 'c2').level]).toEqual(['read', 'off']);
   });
 
   it.each(['triggers', 'schedules', 'project_settings', 'session_flags', 'trigger_project_switches'])('turns off what starts by itself when %s is damaged', (table) => {
@@ -310,10 +368,15 @@ describe('a damaged cache', () => {
     const roots = cacheWith(path, (db) => {
       choices(db);
       new AutomationSettingsStore(db).setGlobalSwitch(false);
+      // Off until a set time goes on by itself, so that one is turned off for good.
+      new AutomationSettingsStore(db).setSchedulesSwitch(false, 5);
+      db.exec("INSERT INTO schedules (id, name, draft_json, rule_json, checked_at, created_at, updated_at) VALUES ('d', 'Daily', '{}', '{}', 1, 1, 1)");
       db.exec("INSERT INTO companions (id, name, paused, created_at) VALUES ('c', 'Nova', 1, 1)");
     });
     breakPages(path, () => [roots.session_flags!]);
-    expect(reset(reopen(path))).toMatchObject({ lost: ['pins and session details'], off: [] });
+    const other = reopen(path);
+    expect(reset(other)).toMatchObject({ lost: ['pins and session details'], off: ['schedules'] });
+    expect(new AutomationSettingsStore(other.db).schedulesSwitch()).toMatchObject({ on: false, offUntil: null });
   });
 
   it('drops what sync last saw when only a part of it can be read', () => {
@@ -329,25 +392,43 @@ describe('a damaged cache', () => {
     expect(rows(cache, 'SELECT * FROM sync_base')).toEqual([]);
   });
 
-  it('tries again on the next start after an error that may pass, such as a file in use', () => {
+  it('works on an empty cache that isn’t kept after an error that may pass, and tries again on the next starts, but not without end', () => {
     const path = tempPath();
     cacheWith(path, choices);
     damage(path);
     const aside = `${path}.broken-5`;
     renameSync(path, aside);
     writeFileSync(`${path}.damaged`, 'cache.sqlite.broken-5');
-    const holder = new DatabaseSync(aside, { defensive: false } as object);
-    holder.exec('PRAGMA writable_schema = ON; PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT');
-    const now = openCacheDatabase(path);
-    // This run works on a side file; nothing takes the cache's place.
-    expect([now.path, existsSync(path)]).toEqual([`${path}.v${migrations.length}`, false]);
-    now.started();
-    now.close();
-    holder.close();
-    const cache = reopen(path);
-    expect([cache.path, cache.recovered]).toEqual([path, true]);
-    expect(rows(cache, 'SELECT id FROM session_flags')).toEqual([{ id: 's1' }]);
-  });
+    const locked = <T>(run: () => T): T => {
+      const holder = new DatabaseSync(aside, { defensive: false } as object);
+      holder.exec('PRAGMA writable_schema = ON; PRAGMA locking_mode = EXCLUSIVE; BEGIN EXCLUSIVE; COMMIT');
+      try {
+        return run();
+      } finally {
+        holder.close();
+      }
+    };
+    const start = () => {
+      const cache = openCacheDatabase(path);
+      cache.started();
+      const found = { path: cache.path, fallback: cache.fallback !== null, notice: reset(cache), flags: rows(cache, 'SELECT id FROM session_flags') };
+      cache.db.exec("INSERT INTO session_flags (id) VALUES ('not kept')");
+      cache.close();
+      return found;
+    };
+    const without = { path: `${path}.temporary`, fallback: true, notice: { file: aside, kept: false, state: 'temporary' }, flags: [] };
+    expect(locked(start)).toMatchObject(without);
+    expect(existsSync(path)).toBe(false);
+    // Nothing of that run is in the next one.
+    expect(locked(start)).toMatchObject(without);
+    expect(start()).toMatchObject({ path, fallback: false, notice: { kept: true, lost: [] }, flags: [{ id: 's1' }] });
+    expect(existsSync(`${path}.temporary`)).toBe(false);
+
+    // Still in use on the third start: what can't be read is given up, and the notice says so.
+    rmSync(path);
+    writeFileSync(`${path}.damaged`, 'cache.sqlite.broken-5\n2');
+    expect(locked(start)).toMatchObject({ path, fallback: false, notice: { file: aside, kept: false, lost: Object.keys(RESCUED) } });
+  }, 40_000);
 
   it('doesn’t take a full disk for rows that can’t be read', () => {
     const path = tempPath();
@@ -357,6 +438,27 @@ describe('a damaged cache', () => {
     for (const migration of migrations) full.exec(migration);
     full.exec(`PRAGMA max_page_count = ${(full.prepare('PRAGMA page_count').get() as { page_count: number }).page_count + 5}`);
     expect(() => copyChoices(old, full)).toThrow(/full/);
+  });
+
+  it('gives up only the row on the last try when an error it doesn’t know keeps coming back', () => {
+    const path = tempPath();
+    cacheWith(path, choices);
+    const made = () => {
+      const db = new DatabaseSync(':memory:');
+      open.push(db);
+      for (const migration of migrations) db.exec(migration);
+      db.function('odd', () => {
+        throw new Error('odd');
+      });
+      db.exec('CREATE TRIGGER odd BEFORE INSERT ON session_flags BEGIN SELECT odd(); END');
+      return db;
+    };
+    const old = new DatabaseSync(path);
+    open.push(old);
+    expect(() => copyChoices(old, made())).toThrow(/odd/);
+    const db = made();
+    expect(copyChoices(old, db, true)).toMatchObject({ kept: true, lost: ['pins and session details'] });
+    expect(db.prepare('SELECT count(*) AS n FROM project_settings').get()).toMatchObject({ n: 1 });
   });
 
   it('skips a row that reads as something its column can’t hold, which would stop the app later', () => {
@@ -474,27 +576,22 @@ describe('a damaged cache', () => {
   });
 
   // Only Windows refuses to move a file another process has open.
-  it.runIf(process.platform === 'win32')('works on a side file with your choices while another program holds the damaged one', () => {
+  it.runIf(process.platform === 'win32')('works on an empty cache while another program holds the damaged one, and rescues it after', () => {
     const path = tempPath();
     cacheWith(path, choices);
-    const before = damage(path);
+    // Damage only a query met, in the run before.
+    writeFileSync(`${path}.damaged`, '');
+    const before = readFileSync(path);
     const holder = new DatabaseSync(path, { readOnly: true });
     const cache = reopen(path);
-    expect(cache.path).toBe(`${path}.v${migrations.length}`);
-    expect(rows(cache, 'SELECT id FROM session_flags')).toEqual([{ id: 's1' }]);
-    expect(reset(cache)).toMatchObject({ file: path, lost: [] });
+    expect(cache.path).toBe(`${path}.temporary`);
+    expect(rows(cache, 'SELECT id FROM session_flags')).toEqual([]);
+    expect(reset(cache)).toMatchObject({ file: path, state: 'temporary' });
     expect(readFileSync(path).equals(before)).toBe(true);
     expect(readdirSync(join(path, '..')).filter((f) => f.includes('broken') || f.includes('.new'))).toEqual([]);
-    // The side file has choices of its own by now, so a second start leaves it as it is.
-    cache.db.exec("UPDATE session_flags SET note = 'since then'");
+    holder.close();
     cache.close();
     open.pop();
-    const second = reopen(path);
-    expect(second.path).toBe(`${path}.v${migrations.length}`);
-    expect(rows(second, 'SELECT note FROM session_flags')).toEqual([{ note: 'since then' }]);
-    second.close();
-    open.pop();
-    holder.close();
     const next = reopen(path);
     expect([next.path, next.recovered]).toEqual([path, true]);
     expect(rows(next, 'SELECT id FROM session_flags')).toEqual([{ id: 's1' }]);

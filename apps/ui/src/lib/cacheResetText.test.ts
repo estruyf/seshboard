@@ -1,16 +1,21 @@
 import { expect, it } from 'vitest';
+import type { CacheReset } from '@seshboard/protocol/client';
 import { cacheResetText } from './cacheResetText.ts';
 
-const reset = { file: '/data/cache.sqlite.broken-1', kept: true, lost: [] as string[], off: [] as string[] };
+const text = (reset: Partial<CacheReset>) => cacheResetText({ file: '/data/cache.sqlite.broken-1', kept: true, lost: [], off: [], ...reset }).text;
 
-it('says what came back from a damaged cache, and what didn’t', () => {
-  expect(cacheResetText(reset, true)).toBe('Your projects, profiles, pins and other choices came back.');
-  expect(cacheResetText({ ...reset, lost: ['profiles', 'browser tabs, bookmarks and history'] }, true)).toBe('Most of your choices came back, but not all of these: profiles, browser tabs, bookmarks and history.');
-  expect(cacheResetText({ ...reset, lost: ['triggers'], off: ['triggers', 'companions'] }, true)).toMatch(/not all of these: triggers\. To be safe, these are off or paused: triggers, companions\./);
-  expect(cacheResetText({ ...reset, lost: ['app settings'] }, false)).toMatch(/ask once more whether you trust them\.$/);
-  // Nothing came back, so no project is there to ask about.
-  expect(cacheResetText({ ...reset, kept: false, lost: ['app settings'] }, false)).toMatch(/all still there\.$/);
-  // A lost pin no longer keeps a session from the Trash.
-  expect(cacheResetText({ ...reset, lost: ['pins and session details'] }, true)).toMatch(/until you dismiss this\.$/);
-  expect(cacheResetText({ ...reset, lost: ['profiles'] }, true)).not.toMatch(/Trash/);
+it('says what came back from a damaged cache, what didn’t, and where to turn on what is off', () => {
+  expect(text({})).toBe('Your projects, profiles, pins and other choices came back.');
+  expect(text({ lost: ['browser tabs, bookmarks and history'] })).toBe('Most of your choices came back, but not all of these: browser tabs, bookmarks and history.');
+  expect(text({ lost: ['triggers'], off: ['triggers', 'companions'] })).toMatch(/turn them on again: triggers \(Settings › Triggers\), companions \(Settings › Companions\)\./);
+  expect(text({ lost: ['sync'], off: ['sync'] })).toMatch(/every project syncs/);
+  expect(text({ lost: ['app settings'] })).toMatch(/ask once whether you trust them\./);
+  // A lost pin no longer keeps a session.
+  expect(text({ lost: ['pins and session details'] })).toMatch(/until you dismiss this\.$/);
+  expect(text({ kept: false, lost: ['projects'] })).toMatch(/could not be read/);
+});
+
+it('asks for a restart when nothing was made yet', () => {
+  expect(text({ state: 'restart' })).toMatch(/^Quit Seshboard and open it again\./);
+  expect(text({ state: 'temporary', kept: false, lost: ['projects'] })).toMatch(/what you change now is not kept/);
 });

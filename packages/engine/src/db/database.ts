@@ -17,17 +17,18 @@ export interface CacheDatabase {
   readonly recovered: boolean;
   /**
    * Set when the cache file could be read but not used, and was left untouched: it was written by a newer
-   * build (`newerSchema` holds its version), or opening or migrating it failed for another reason. This run
+   * build (`newerSchema` holds its version), opening or migrating it failed for another reason, or it is damaged and
+   * your choices couldn't be copied now (`CacheReset.state` `temporary`: this file is not kept). This run
    * uses a side file instead, so the user's choices in the cache are still there for the next build that can open it.
    */
   readonly fallback: { reason: string; newerSchema: number | null } | null;
-  /** The engine started on it: whatever was damaged is dealt with. */
+  /** The engine started on it: whatever was damaged before is dealt with. */
   started(): void;
   /**
-   * The engine couldn't start on it. Closes it; when the file turns out to be damaged in a place opening it doesn't look
-   * at, the next open makes a new one. Once: if that one fails too, it stays.
+   * Hears once when a query finds the file damaged in a place opening it doesn't look at. The next open then makes a new
+   * one; when that one is damaged too before the engine started on it, it stays, so a start never goes round.
    */
-  startFailed(error: unknown): void;
+  onDamaged(listener: () => void): void;
   close(): void;
 }
 
@@ -43,7 +44,7 @@ class NewerSchemaError extends Error {
   }
 }
 
-/** SQLite says the file is damaged. `aside` is where it is now; null when it couldn't be moved (on Windows, another program has it open). */
+/** Damaged. `aside` is where it is now; null when it couldn't be moved (on Windows, another program has it open). */
 class DamagedError extends Error {
   constructor(cause: unknown, readonly aside: string | null) {
     super((cause as Error).message, { cause });
@@ -106,7 +107,8 @@ function setAside(path: string, db: DatabaseSync | null): string | null {
   }
   if (db?.isOpen) db.close();
   if (existsSync(aside)) return aside;
-  remove(noteName(path), ...SIDE_FILES.map((suffix) => `${aside}${suffix}`));
+  remove(...SIDE_FILES.map((suffix) => `${aside}${suffix}`));
+  markDamaged(path);
   return null;
 }
 
@@ -134,12 +136,29 @@ const replacementName = (path: string) => `${path}.new`;
 /** What `readNote` reads. */
 const noteName = (path: string) => `${path}.damaged`;
 
-/** What an earlier start left to do: nothing (null), make a new cache because the engine couldn't start on this one (''), or finish the rescue from the file named. */
-function readNote(path: string): string | null {
+/** What an earlier start left to do: make a new cache because this one is damaged (`aside` empty), or finish the rescue from that file, tried `tries` times. Null: nothing. */
+function readNote(path: string): { aside: string; tries: number } | null {
   try {
-    return readFileSync(noteName(path), 'utf8');
+    const [aside = '', tries] = readFileSync(noteName(path), 'utf8').split('\n');
+    return { aside, tries: Number(tries) || 0 };
   } catch {
     return null;
+  }
+}
+
+/** The damaged file an earlier start moved aside to make a new cache from; null when there is none. */
+function pendingAside(path: string): string | null {
+  const name = readNote(path)?.aside;
+  const aside = name ? join(dirname(path), name) : null;
+  return aside && existsSync(aside) ? aside : null;
+}
+
+/** The next open makes a new cache. */
+function markDamaged(path: string): void {
+  try {
+    writeFileSync(noteName(path), '');
+  } catch {
+    // A full disk: the damage shows again on the next start.
   }
 }
 
@@ -155,75 +174,119 @@ function moveIntoPlace(made: string, path: string): void {
   }
 }
 
+/** How many starts try a rescue that fails for a reason that may pass, before what can't be read then is given up. */
+const RESCUE_TRIES = 3;
+
 /**
  * Makes a new cache at `path` with what can be read of your choices in the `damaged` one, which is kept. It is made next
  * to it and moved into place when it is done, so going down on the way starts it again on the next launch. So does a
- * failure that may pass, such as a full disk: only what can't be read is given up.
+ * failure that may pass, such as a full disk, up to `RESCUE_TRIES` times.
  */
 function rebuild(path: string, damaged: string): DatabaseSync {
   // Whatever went wrong before, never leave the old WAL here: SQLite would read it into the new cache.
   moveSideFiles(path, damaged);
+  const tries = (readNote(path)?.tries ?? 0) + 1;
+  writeFileSync(noteName(path), `${basename(damaged)}\n${tries}`);
+  const lastTry = tries >= RESCUE_TRIES;
   const made = replacementName(path);
-  const make = (fill: (db: DatabaseSync) => Omit<CacheReset, 'file'>) => {
+  const make = (fill: (db: DatabaseSync) => Copied) => {
     // Emptied: SQLite then drops a WAL an earlier attempt left beside it.
     writeFileSync(made, '');
     openAndMigrate(made, (db) => {
-      const reset: CacheReset = { file: damaged, ...fill(db) };
-      createAppStateStore(db).set(CACHE_RESET_KEY, { ...reset });
+      const copied = fill(db);
+      migrate(db);
+      const appState = createAppStateStore(db);
+      // A notice you haven't dismissed came over with the rest: what it named is still gone.
+      const before = appState.get(CACHE_RESET_KEY) as unknown as CacheReset | null;
+      const both = (key: 'lost' | 'off', now: string[]) => [...new Set([...(before?.[key] ?? []), ...now])];
+      const off = turnOffAfterLoss(db, copied);
+      appState.set(CACHE_RESET_KEY, { file: damaged, kept: copied.kept && before?.kept !== false, lost: both('lost', copied.lost), off: both('off', off) });
     }).close();
   };
   try {
     make((db) => {
       const old = openDamaged(damaged);
-      let copied: Copied;
       try {
         // Rows go into the schema they came from; the migrations after it then change them as they would have.
         const version = schemaVersion(old);
         migrate(db, version > 0 && version < migrations.length ? version : migrations.length);
-        copied = copyChoices(old, db);
+        return copyChoices(old, db, lastTry);
       } finally {
         old.close();
       }
-      migrate(db);
-      return { kept: copied.kept, lost: copied.lost, off: turnOffAfterLoss(db, copied) };
     });
   } catch (error) {
-    if (!failsForGood(error)) throw error;
+    if (!lastTry && !failsForGood(error)) throw error;
     // Nothing in it can be read (it is no database at all), or its rows don't survive the migrations.
-    make((db) => (migrate(db), { kept: false, lost: Object.keys(RESCUED), off: [] }));
+    make(nothingKept);
   }
   moveIntoPlace(made, path);
   return openAndMigrate(path);
 }
 
+const nothingKept = (): Copied => ({ kept: false, lost: Object.keys(RESCUED), tables: [] });
+
 /** Opens the cache at `path`, or a new one with your choices when it is corrupt. */
 function openOrRebuild(path: string): { db: DatabaseSync; recovered: boolean } {
-  const note = readNote(path);
-  if (existsSync(path)) {
-    // SQLite takes an empty file for a new database, but only one that was cut off is ever empty here.
-    if (note === '' || statSync(path).size === 0) {
-      const aside = setAside(path, null);
-      if (!aside) throw new DamagedError(new Error('The cache is damaged and could not be moved aside'), null);
+  const rescue = (aside: string | null) => {
+    if (!aside) throw new RescueLater(new Error('it is damaged, and another program has it open'), path);
+    try {
       return { db: rebuild(path, aside), recovered: true };
+    } catch (error) {
+      throw new RescueLater(error, aside);
     }
-  } else if (note && existsSync(join(dirname(path), note))) {
-    return { db: rebuild(path, join(dirname(path), note)), recovered: true };
-  }
+  };
+  // SQLite takes an empty file for a new database, but only one that was cut off is ever empty here.
+  if (existsSync(path)) {
+    if (readNote(path)?.aside === '' || statSync(path).size === 0) return rescue(setAside(path, null));
+  } else if (pendingAside(path)) return rescue(pendingAside(path));
   try {
     return { db: openAndMigrate(path), recovered: false };
   } catch (error) {
-    if (!(error instanceof DamagedError) || !error.aside) throw error;
-    return { db: rebuild(path, error.aside), recovered: true };
+    if (!(error instanceof DamagedError)) throw error;
+    return rescue(error.aside);
   }
 }
 
-/** Checks all of the file, which takes seconds for a big one. */
-function isDamaged(db: DatabaseSync): boolean {
-  try {
-    return (db.prepare('PRAGMA quick_check(1)').get() as { quick_check: string }).quick_check !== 'ok';
-  } catch (error) {
-    return isCorruptionError(error);
+/** Your choices couldn't be copied from the damaged `file` now; a later start tries again. */
+class RescueLater extends Error {
+  constructor(cause: unknown, readonly file: string) {
+    super(`your choices could not be copied from the damaged one: ${(cause as Error).message}`, { cause });
   }
+}
+
+/**
+ * An empty cache for this run only. Nothing of the damaged one goes in: a queued prompt would start now, and again once
+ * it is rescued.
+ */
+function openTemporary(path: string, damaged: string): DatabaseSync {
+  writeFileSync(path, '');
+  return openAndMigrate(path, (db) => {
+    migrate(db);
+    turnOffAfterLoss(db, nothingKept());
+    createAppStateStore(db).set(CACHE_RESET_KEY, { file: damaged, kept: false, lost: Object.keys(RESCUED), off: [], state: 'temporary' });
+  });
+}
+
+/** Calls `damaged` when a query finds the file damaged, wherever in the engine it runs and whoever catches the error. */
+function watchDamage(db: DatabaseSync, damaged: () => void): void {
+  const watched = <A extends unknown[], T>(call: (...args: A) => T) => (...args: A): T => {
+    try {
+      return call(...args);
+    } catch (error) {
+      if (isCorruptionError(error)) damaged();
+      throw error;
+    }
+  };
+  const prepare = db.prepare.bind(db);
+  db.exec = watched(db.exec.bind(db));
+  db.prepare = watched((...args: Parameters<DatabaseSync['prepare']>) => {
+    const statement = prepare(...args);
+    statement.get = watched(statement.get.bind(statement)) as typeof statement.get;
+    statement.all = watched(statement.all.bind(statement)) as typeof statement.all;
+    statement.run = watched(statement.run.bind(statement)) as typeof statement.run;
+    return statement;
+  });
 }
 
 /**
@@ -241,31 +304,44 @@ export function openCacheDatabase(path: string): CacheDatabase {
   let usedPath = path;
   let recovered: boolean;
   let fallback: CacheDatabase['fallback'] = null;
+  const temporary = `${path}.temporary`;
   try {
     ({ db, recovered } = openOrRebuild(path));
+    remove(temporary, ...SIDE_FILES.map((suffix) => `${temporary}${suffix}`));
   } catch (error) {
-    // One side file per schema version, so going back to an older build keeps its own choices between launches.
-    usedPath = `${path}.v${migrations.length}`;
-    // Corrupt, but in use by another program: a new side file starts with what can be read of it.
-    ({ db, recovered } = error instanceof DamagedError && !existsSync(usedPath) ? { db: rebuild(usedPath, error.aside ?? path), recovered: true } : openOrRebuild(usedPath));
     fallback = { reason: (error as Error).message, newerSchema: error instanceof NewerSchemaError ? error.version : null };
+    if (error instanceof RescueLater) {
+      usedPath = temporary;
+      db = openTemporary(temporary, error.file);
+      recovered = false;
+    } else {
+      // One side file per schema version, so going back to an older build keeps its own choices between launches.
+      usedPath = `${path}.v${migrations.length}`;
+      ({ db, recovered } = openOrRebuild(usedPath));
+    }
   }
   const { version } = db.prepare('SELECT sqlite_version() AS version').get() as { version: string };
-  const startFailed = (error: unknown) => {
-    const note = readNote(usedPath);
-    const rebuilt = !!note && existsSync(join(dirname(usedPath), note));
-    // An error like it can come from another program's database, so the whole file is checked first.
-    if (isCorruptionError(error) && !rebuilt && isDamaged(db)) writeFileSync(noteName(usedPath), '');
-    db.close();
-  };
+  let running = false;
+  let damaged = false;
+  const listeners: Array<() => void> = [];
+  watchDamage(db, () => {
+    // One just made that is damaged already: another would be too, and the engine would start over and over.
+    if (damaged || (!running && pendingAside(usedPath))) return;
+    damaged = true;
+    markDamaged(usedPath);
+    listeners.splice(0).forEach((listener) => listener());
+  });
   return {
     db,
     path: usedPath,
     sqliteVersion: version,
     recovered,
     fallback,
-    started: () => remove(noteName(usedPath)),
-    startFailed,
+    started: () => {
+      running = true;
+      if (!damaged) remove(noteName(usedPath));
+    },
+    onDamaged: (listener) => void (damaged ? listener() : listeners.push(listener)),
     close: () => db.close(),
   };
 }

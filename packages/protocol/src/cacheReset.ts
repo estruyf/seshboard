@@ -11,7 +11,13 @@ export interface CacheReset {
   lost: string[];
   /** What was turned off or paused, in the notice's words: a switch, limit or rule that held it back may be lost. */
   off: string[];
+  /** Nothing was made yet. `restart`: the damage showed while Seshboard runs, so the next start does it. `temporary`: it couldn't be done now, and this run works on an empty cache that isn't kept. */
+  state?: 'restart' | 'temporary';
 }
 
-/** Whether what keeps an archived session from the Trash (a pin, an unsent message, a queued prompt) may be lost: none is deleted by itself until you dismiss the notice. */
-export const holdsDeletion = (reset: CacheReset | null): boolean => !!reset?.lost.some((label) => ['pins and session details', 'app settings', 'queued prompts'].includes(label));
+/** Losing some of these changes nothing about what may run or be removed. */
+const HARMLESS_LOSS = ['saved prompts', 'browser tabs, bookmarks and history', 'activity history'];
+export const changesWhatRuns = (lost: readonly string[]): boolean => lost.some((label) => !HARMLESS_LOSS.includes(label));
+
+/** Whether what keeps a session or a worktree (a pin, an unsent message, a project's own setting) may be lost: nothing is removed by itself until you dismiss the notice. */
+export const holdsDeletion = (reset: CacheReset | null): boolean => !!reset && (!!reset.state || changesWhatRuns(reset.lost));
