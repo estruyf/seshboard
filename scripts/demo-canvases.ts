@@ -19,7 +19,7 @@ export function demoCanvases(dir: string, owns: string, reaches: readonly string
   for (const [id, source] of Object.entries({
     'this-week': dashboard.replaceAll('Training week', 'This week'),
     'race-plan': dashboard.replaceAll('Training week', 'Race plan'),
-    broken: "import { canvas, serve } from '@seshboard/canvas';\nserve(canvas({ api: 1, name: 'Broken', open() { throw new Error('The rides file is missing'); } }));\n",
+    broken: "import { canvas, serve } from '@seshboard/canvas';\nserve(canvas({ api: 1, name: 'Broken', description: 'Ends with an error', open() { throw new Error('The rides file is missing'); } }));\n",
   })) {
     mkdirSync(join(folder, '.seshboard/canvases', id), { recursive: true });
     writeFileSync(join(folder, '.seshboard/canvases', id, 'canvas.mjs'), source);

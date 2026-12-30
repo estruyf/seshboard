@@ -73,6 +73,7 @@ export { CHAT_STYLE_TEXT, COMPANION_TABS, type ChatStyle, type CompanionTab } fr
 export type { CanvasChange, CanvasChangeLine, CanvasChangeStep } from './canvasChange.ts';
 export * from './simpleChat.ts';
 export * from './canvasOffer.ts';
+export * from './remoteCanvases.ts';
 export { canvasThemeCss, type CanvasThemeFonts } from './canvasTheme.ts';
 export type { ThemeTokens } from './themeFormat.ts';
 export * from './simpleReply.ts';

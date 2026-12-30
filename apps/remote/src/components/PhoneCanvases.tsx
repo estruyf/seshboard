@@ -1,8 +1,8 @@
 import { createContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChevronLeft, ChevronRight, ExternalLink, LoaderCircle, PanelsTopLeft, RotateCw, X } from 'lucide-react';
-import { canvasThemeCss, offeredCanvas, REMOTE_FEATURE_CANVASES, sameCanvasName, type RemoteCanvas, type RemoteMessage, type ThemeTokens } from '@seshboard/protocol/remote-client';
+import { canvasEnded, canvasProblem, canvasRowLine, canvasThemeCss, offeredCanvas, REMOTE_FEATURE_CANVASES, sameCanvasName, type RemoteCanvas, type CanvasProblem, type RemoteMessage, type ThemeTokens } from '@seshboard/protocol/remote-client';
 import { saidByFrame, type AppSays, type CanvasNotice } from '../canvasFrame/messages.ts';
-import { canvasEnded, canvasLink, canvasNoticeLine, canvasProblem, canvasRowLine, type CanvasProblem } from '../lib/canvases.ts';
+import { canvasLink, canvasNoticeLine } from '../lib/canvases.ts';
 import { CanvasLine } from '../lib/canvasLine.ts';
 import { modeNow, subscribeMode } from '../lib/themeApply.ts';
 import type { Client } from './Connected.tsx';
@@ -35,7 +35,9 @@ export const PhoneCanvasesContext = createContext<PhoneCanvases | null>(null);
 /** The canvases of a session, followed while it is open. While the computer is away the ones it had stay. */
 export function usePhoneCanvases(client: Client, features: readonly string[], sessionId: string, messages: readonly RemoteMessage[]): PhoneCanvases | null {
   const on = features.includes(REMOTE_FEATURE_CANVASES);
-  const [list, setList] = useState<RemoteCanvas[]>([]);
+  const [listed, setList] = useState<RemoteCanvas[]>([]);
+  // A companion's own one first, then as on the computer.
+  const list = useMemo(() => [...listed].sort((a, b) => Number(b.own) - Number(a.own)), [listed]);
   const [openKey, setOpenKey] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
   const [, setAway] = useState(0);
