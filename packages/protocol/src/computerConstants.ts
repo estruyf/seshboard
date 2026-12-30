@@ -187,3 +187,16 @@ const SERVICE_PORTS: ReadonlySet<number> = new Set([1433, 1521, 2375, 2376, 3306
 
 /** A server of another computer never gets this port here, also when it is free: a program here that looks for its own database would talk to that computer. */
 export const keptPort = (port: number): boolean => port < 1024 || SERVICE_PORTS.has(port);
+
+/** A computer's name as two are compared: what looks the same is the same, so case, spacing and characters nobody sees don't count. */
+export const computerNameKey = (name: string): string => name.normalize('NFKC').replace(/\p{Default_Ignorable_Code_Point}/gu, '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+/**
+ * The computers with names that tell them apart, where a name picks one (an agent's `computer`, a companion's mention).
+ * A computer picks its own name, so two can have the same one, and then each gets its id behind it: "mystic (3f2a…)".
+ * So does one that has another's id in its name. Names that are apart already stay as they are.
+ */
+export function namedApart<C extends { id: string; name: string }>(computers: readonly C[]): C[] {
+  const keys = computers.map((c) => computerNameKey(c.name));
+  return computers.map((c, i) => (computers.some((o, j) => j !== i && (keys[j] === keys[i] || keys[i]!.includes(o.id.toLowerCase()))) ? { ...c, name: `${c.name} (${c.id})` } : c));
+}

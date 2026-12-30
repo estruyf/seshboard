@@ -47,6 +47,13 @@ describe('resolveCompanion', () => {
     expect(find({ id: 'innie-id' })).toMatchObject({ kind: 'remote', entry: { key: 'm1:innie-id' } });
   });
 
+  it('takes an id before a name, and never one of two computers with the same name', () => {
+    const more = [{ id: 'm9', name: 'm1', connected: true }, ...computers, { id: 'm8', name: 'Involv-Elio', connected: true }];
+    const among = (computer: string) => resolveCompanion({ id: null, name: 'Innie', computer }, local, remote, more);
+    expect(among('m1')).toMatchObject({ kind: 'remote', entry: { key: 'm1:innie-id' } });
+    expect(among('involv-elio')).toEqual({ kind: 'error', message: 'More than one paired computer is called "involv-elio". Give one another name in Settings › Remote.' });
+  });
+
   it('takes a connected computer’s over an offline one’s when only the name is given', () => {
     expect(find({ name: 'Mark' })).toMatchObject({ kind: 'remote', entry: { computerId: 'm1' } });
   });

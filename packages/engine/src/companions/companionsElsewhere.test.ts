@@ -80,9 +80,10 @@ describe('companions on other computers', () => {
     expect(parseCompanionThere('remote:m:abc')).toBeNull();
     const seen = new CompanionsSeen();
     seen.remember([{ computerId: 'm', computer: 'mystic', work: true, companions: [{ name: 'Atlas', sessionId: 'chat-1', projects: [], all: true, state: 'idle', takesWork: true }] }, { computerId: 'x', computer: 'x', refused: 'no' }]);
-    expect(seen.find('MYSTIC', 'atlas')).toMatchObject({ computerId: 'm', companion: { sessionId: 'chat-1' } });
-    expect(seen.find('m', 'Atlas')?.computer).toBe('mystic');
-    expect(seen.find('mystic', 'Nova')).toBeNull();
+    expect(seen.find('m', 'atlas')).toMatchObject({ sessionId: 'chat-1' });
+    expect(seen.find('m', 'Nova')).toBeNull();
+    // By the computer's id only: another one can have its name.
+    expect(seen.find('mystic', 'Atlas')).toBeNull();
   });
 });
 

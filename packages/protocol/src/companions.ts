@@ -258,7 +258,8 @@ export function parseCompanionAddress<C extends { name: string; computer?: strin
   const where = match[2]?.toLowerCase() ?? null;
   const named = companions.filter((c) => c.name.toLowerCase() === name);
   const elsewhere = named.filter((c) => c.computer);
-  const companion = where ? elsewhere.find((c) => computerSlug(c.computer!).toLowerCase() === where) : (named.find((c) => !c.computer) ?? (elsewhere.length === 1 ? elsewhere[0] : undefined));
+  const only = (list: C[]) => (list.length === 1 ? list[0] : undefined);
+  const companion = where ? only(elsewhere.filter((c) => computerSlug(c.computer!).toLowerCase() === where)) : (named.find((c) => !c.computer) ?? only(elsewhere));
   const rest = match[3]!.trim();
   return companion && rest ? { companion, text: rest } : null;
 }

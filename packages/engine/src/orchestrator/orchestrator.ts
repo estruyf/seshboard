@@ -1041,8 +1041,9 @@ export class Orchestrator {
   private reachable(wanted: string, need: AgentNeed, feature: string): { computer: PairedComputer } | Refused {
     const computers = this.deps.computers?.list() ?? [];
     if (!computers.length) return { error: NO_COMPUTERS };
-    const computer = findComputer(computers, wanted);
-    if (!computer) return { error: `No paired computer called "${wanted}". Pick one of: ${computers.map((c) => c.name).join(', ')}.` };
+    const found = findComputer(computers, wanted);
+    if ('error' in found) return found;
+    const { computer } = found;
     if (!computer.connected) return { error: `${computer.name} is not connected now. Try again when it is back.` };
     if (!computer.features?.includes(feature)) return { error: `${computer.name} runs an older Seshboard that can’t ${need === 'message' ? 'take messages from' : 'share its sessions with'} agents. The user updates it first.` };
     const refused = this.refusedOut(computer, need);
@@ -1078,7 +1079,7 @@ export class Orchestrator {
    */
   async readOn(sessionId: string, wanted: string, remoteId: string): Promise<OrchestratorToolResult> {
     const target = findComputer(this.deps.computers?.list() ?? [], wanted);
-    const started = target ? this.startedThere(sessionId, remoteSessionKey(target.id, remoteId)) : false;
+    const started = 'computer' in target && this.startedThere(sessionId, remoteSessionKey(target.computer.id, remoteId));
     const reach = this.reachable(wanted, started ? 'readOwn' : 'read', REMOTE_FEATURE_AGENTS);
     if ('error' in reach) return fail(reach.error, reach.blocked);
     const { computer } = reach;
@@ -1123,8 +1124,9 @@ export class Orchestrator {
   private async startOn(parentId: string, projectRoot: string, args: StartSessionArgs & { computer: string }, asOrchestrator: boolean, how: { ask?: boolean; nest?: boolean; allows?: boolean } = {}): Promise<OrchestratorToolResult & { key?: string }> {
     const computers = this.deps.computers?.list() ?? [];
     if (!computers.length) return fail(NO_COMPUTERS);
-    const computer = findComputer(computers, args.computer);
-    if (!computer) return fail(`No paired computer called "${args.computer}". Pick one of: ${computers.map((c) => c.name).join(', ')}, or leave computer out.`);
+    const found = findComputer(computers, args.computer);
+    if ('error' in found) return fail(`${found.error} Or leave computer out to start it here.`);
+    const { computer } = found;
     if (!computer.connected) return fail(`${computer.name} is not connected now. Try again when it is back, or leave computer out to start the session here.`);
     const refused = this.refusedOut(computer, 'start');
     if (refused) return fail(refused.error, refused.blocked);

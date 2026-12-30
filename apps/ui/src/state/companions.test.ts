@@ -60,6 +60,15 @@ describe('companions in the UI', () => {
     const sleepy = remote('Juno', 'winbox', { offline: true });
     const noChat = remote('Vega', 'involv-elio', { rowId: null });
 
+    it('tells two computers with the same name apart by their ids, in the mention and where the message goes', () => {
+      const twin = (computerId: string, computerName: string) => ({ ...remote('Nova', computerName), key: `${computerId}:Nova`, computerId });
+      const [a, b, other] = [twin('id-a', 'my mac'), twin('id-b', 'My-Mac'), twin('id-c', 'winbox')];
+      const options = companionOptions([], '', 's-1', [a, b, other]);
+      expect(options.map((o) => o.mention)).toEqual(['@Nova@my-mac-(id-a)', '@Nova@My-Mac-(id-b)', '@Nova@winbox']);
+      for (const option of options) expect(companionAddressIn(`${option.mention} go`, [], 's-1', [a, b, other])?.companion.key).toBe(option.key);
+      expect(companionAddressIn('@Nova@my-mac go', [], 's-1', [a, b, other])).toBeNull();
+    });
+
     it('lists them after this computer’s, each with its computer and its own mention', () => {
       const options = companionOptions(local, '', 's-1', [innie, sleepy, noChat]);
       expect(options.map((o) => o.mention)).toEqual(['@Nova', '@Innie@involv-elio', '@Juno@winbox', '@Vega@involv-elio']);

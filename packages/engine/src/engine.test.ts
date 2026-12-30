@@ -3183,6 +3183,52 @@ describe('an approval an agent passes on to its session on another computer, end
   }, 120_000);
 });
 
+describe('two paired computers with the same name', () => {
+  it('names them apart for agents, refuses the shared name, and starts on the one picked by id', async () => {
+    const copilot = copilotSessions();
+    const mine = connect({ path: process.env.PATH ?? '', remote: testRemote(), sdk: fakeSdk([]), copilot: { createClient: async () => copilot.client, binary: async () => ({ path: '/fake/copilot', version: '1.0.125' }) } });
+    mine.engine.setOrchestratorServer({ command: '/Apps/Seshboard', args: ['/Apps/orchestrator-mcp.js'], env: {} });
+    const base = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-twins-')));
+    cleanups.push(() => removeLater(base));
+    const folder = async (name: string) => {
+      mkdirSync(join(base, name, 'app'), { recursive: true });
+      await git(join(base, name, 'app'), ['init', '-q', '-b', 'main']);
+      return join(base, name, 'app');
+    };
+    // Both run on this computer, so both call themselves the same.
+    const hosts = [connect({ remote: testRemote() }), connect({ remote: testRemote() })];
+    for (const [i, host] of hosts.entries()) {
+      await host.client.call('projects.add', { path: await folder(`there-${i}`) });
+      await pairEngines(host, mine);
+    }
+    const listed = async () => (await mine.client.call('computers.status', {})).computers;
+    await until(async () => (await listed()).filter((c) => c.state === 'connected').length === 2, WAIT);
+    const [a, b] = await listed();
+    expect(a!.name).toBe(b!.name);
+
+    const here = await folder('here');
+    await mine.client.call('projects.add', { path: here });
+    const { id: profileId } = await mine.client.call('profiles.add', { name: 'Copilot', color: 'purple', configDir: join(mine.dataDir, 'copilot'), provider: 'copilot' });
+    const { sessionId } = await mine.client.call('session.create', { cwd: here, prompt: 'Hi', profileId });
+    const env = copilot.started.find((s) => s.id === sessionId)!.options.mcpServers!.seshboard!.env;
+    const { text } = await bridgeCall(env, 'list_computers', {});
+    for (const c of [a!, b!]) expect(text).toContain(`- ${c.name} (${c.id}): connected, has this project`);
+
+    const start = (computer: string) => bridgeCall(env, 'start_session', { title: 'Fix it there', prompt: 'Fix it.', computer });
+    for (const refused of [await start(a!.name), await bridgeCall(env, 'message_session', { session: `companion:Nova@${a!.name}`, text: 'Hi' })]) {
+      expect(refused).toMatchObject({ error: true, text: expect.stringContaining('More than one paired computer is called') });
+      expect(refused.text).toContain(b!.id);
+    }
+    // By its id, and the card says which of the two it is.
+    const started = start(b!.id);
+    let card: PermissionRequest | undefined;
+    await until(async () => !!(card = (await mine.client.call('hosts.list', {})).permissions[0]), WAIT);
+    expect(JSON.stringify(card)).toContain(`${b!.name} (${b!.id})`);
+    await mine.client.call('session.respond', { requestId: card!.requestId, decision: { behavior: 'deny', message: 'No' } });
+    expect((await started).text).toContain(b!.id);
+  }, 120_000);
+});
+
 describe('a companion on another agent (#424), end to end', () => {
   it('runs on Copilot: its role and server, @Nova, a message behind a card, start_session under its rules, Activity, Pause and the phone', async () => {
     const copilot = copilotSessions();

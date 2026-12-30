@@ -1,4 +1,4 @@
-import { avatarState, BODY_LABELS, companionMention, computerSlug, inCompanionOrder, type CompanionOrder, isSameOrInside, type CompanionAppearance, type CompanionBody, type CompanionColor, type CompanionVoice, parseCompanionAddress, type AvatarState, type NamedCompanion, type ProjectInfo } from '@seshboard/protocol/client';
+import { avatarState, BODY_LABELS, companionMention, computerSlug, inCompanionOrder, type CompanionOrder, isSameOrInside, namedApart, type CompanionAppearance, type CompanionBody, type CompanionColor, type CompanionVoice, parseCompanionAddress, type AvatarState, type NamedCompanion, type ProjectInfo } from '@seshboard/protocol/client';
 import type { RowStatus } from './sidebarRows.ts';
 import { panelStateLine } from '@seshboard/protocol/client';
 
@@ -106,6 +106,13 @@ function remotePick(e: RemotePickSource): CompanionPick {
   return { key: e.key, id: e.id, name: e.name, mention: companionMention(e.name, e.computerName), computer: { id: e.computerId, name: e.computerName }, look: e.look, offline: e.offline, unavailable, twin: false };
 }
 
+/** The picks of other computers' companions. Two computers whose names make the same mention get their ids in it, so a message never goes to the other one. */
+function remotePicks(remote: readonly RemotePickSource[]): CompanionPick[] {
+  const slugs = [...new Map(remote.map((e) => [e.computerId, { id: e.computerId, name: computerSlug(e.computerName) }])).values()];
+  const shared = new Set(namedApart(slugs).filter((c) => !slugs.includes(c)).map((c) => c.id));
+  return remote.map((e) => remotePick(shared.has(e.computerId) ? { ...e, computerName: `${e.computerName} (${e.computerId})` } : e));
+}
+
 /** Marks the picks that share a name with another, so their rows say where each is. */
 function markTwins(picks: CompanionPick[]): CompanionPick[] {
   const count = new Map<string, number>();
@@ -121,9 +128,10 @@ function markTwins(picks: CompanionPick[]): CompanionPick[] {
 export function companionOptions(companions: readonly LocalPickSource[], query: string, selfSessionId: string, remote: readonly RemotePickSource[] = [], order: CompanionOrder | null = null): CompanionPick[] {
   const q = query.toLowerCase();
   const local = companions.filter((c) => c.sessionId !== selfSessionId && c.name.toLowerCase().startsWith(q)).map(localPick);
-  const there = remote.filter((e) => e.name.toLowerCase().startsWith(q) || computerSlug(e.computerName).toLowerCase().startsWith(q)).map(remotePick);
+  const picks = remotePicks(remote);
+  const there = picks.filter((p) => p.name.toLowerCase().startsWith(q) || computerSlug(p.computer!.name).toLowerCase().startsWith(q));
   // Twins are told apart against every companion, not only the ones that match what was typed so far.
-  const all = markTwins([...companions.filter((c) => c.sessionId !== selfSessionId).map(localPick), ...remote.map(remotePick)]);
+  const all = markTwins([...companions.filter((c) => c.sessionId !== selfSessionId).map(localPick), ...picks]);
   const twins = new Set(all.filter((p) => p.twin).map((p) => p.key));
   return inCompanionOrder([...local, ...there], order, (p) => (p.computer ? p.key : p.id)).map((p) => (twins.has(p.key) ? { ...p, twin: true } : p));
 }
@@ -135,7 +143,7 @@ export function companionOptions(companions: readonly LocalPickSource[], query: 
 export function companionAddressIn(text: string, companions: readonly LocalPickSource[], selfSessionId: string, remote: readonly RemotePickSource[] = []): { companion: CompanionPick; text: string } | null {
   // Its own companion stays among the names, so `@Nova` in Nova's chat is no address, as before, rather than another Nova's.
   const own = new Set(companions.filter((c) => c.sessionId === selfSessionId).map((c) => `here:${c.id}`));
-  const picks = [...companions.map(localPick), ...remote.map(remotePick)];
+  const picks = [...companions.map(localPick), ...remotePicks(remote)];
   const found = parseCompanionAddress(
     text,
     picks.map((pick) => ({ name: pick.name, computer: pick.computer?.name ?? null, pick })),
