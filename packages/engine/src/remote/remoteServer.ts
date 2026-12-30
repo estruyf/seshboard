@@ -86,6 +86,7 @@ import { ByteStream } from './byteStream.ts';
 import { computerName } from './computerName.ts';
 import type { DeviceKind, DeviceRecord, DeviceStore, RemoteDevice } from './devices.ts';
 import type { Pairing } from './pairing.ts';
+import { peerLine } from './peerLine.ts';
 
 /** A paired phone connected now. */
 export interface RemoteConnection {
@@ -606,7 +607,9 @@ export class RemoteServer {
     });
     let asked = false;
     const rpc = serveRpc(remotePairContract, lineTransport(stream, { maxLineLength: 4096 }), {
-      'pair.request': async ({ name }) => {
+      'pair.request': async (request) => {
+        // The device picks its name, and you read it on the card: no hidden characters.
+        const name = peerLine(request.name).trim() || 'A device';
         if (!claimed || asked || pairing.generation !== generation) throw new RpcError('DENIED', 'Pairing is closed');
         asked = true;
         const allowed = await pairing.ask(name, pairingCode(session.handshakeHash));
