@@ -377,9 +377,9 @@ export interface DriveMethods {
   'turn/start': { params: TurnStartParams; result: TurnStartResponse };
   'thread/backgroundTerminals/list': { params: { threadId: string; cursor?: string | null }; result: { data: BackgroundTerminal[]; nextCursor: string | null } };
   'thread/backgroundTerminals/terminate': { params: { threadId: string; processId: string }; result: { terminated: boolean } };
-  /** A review of the changes, inline in the thread: a turn of its own (`enteredReviewMode` ... `exitedReviewMode`). */
   /** Experimental: what the next turns run with, for a turn that takes no settings of its own (a review). */
   'thread/settings/update': { params: Omit<TurnStartParams, 'input' | 'clientUserMessageId'>; result: Record<string, never> };
+  /** A review of the changes, inline in the thread: a turn of its own (`enteredReviewMode` ... `exitedReviewMode`). */
   'review/start': { params: { threadId: string; target: ReviewTarget; delivery?: 'inline' | null }; result: { turn: Turn; reviewThreadId: string } };
   'turn/steer': { params: TurnSteerParams; result: { turnId: string } };
   'turn/interrupt': { params: { threadId: string; turnId: string }; result: unknown };
