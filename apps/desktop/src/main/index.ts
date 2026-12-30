@@ -14218,6 +14218,31 @@ async function runCompanionStep(win: BrowserWindow): Promise<string> {
     await js("document.querySelector('[data-pasted-text-remove]').click()");
     if (!(await waitInPage(win, `!document.querySelector('[data-pasted-text-dialog]') && !${pill} && ${box}.value === '' && ${chips} === 3`, 2_000))) return 'Remove did not take the Pasted text tag out of the box';
 
+    // A long text dropped in the box goes in the same way, at the pointer and not over the selection; a second one dropped
+    // on the first's pill goes after it. A short one, and text dragged from the box itself, is left to the browser.
+    const dropText = (text: string, at: string) => js(`(() => {
+      const box = ${box};
+      const r = (${at}).getBoundingClientRect();
+      const data = new DataTransfer();
+      data.setData('text/plain', ${JSON.stringify(text)});
+      return box.dispatchEvent(new DragEvent('drop', { dataTransfer: data, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2, bubbles: true, cancelable: true }));
+    })()`);
+    const longText = (what: string) => Array.from({ length: 40 }, (_, i) => `${what} line ${i + 1}`).join('\r\n');
+    const plain = `${box}.value.replace(/[\\u2004\\u2005]/g, '')`;
+    await setFieldValue(win, '[data-new-session-view] [data-composer]', 'fix this');
+    await js(`(() => { const box = ${box}; box.focus(); box.setSelectionRange(0, 8); })()`);
+    if (!(await dropText('a short text', box))) return 'a short text dropped in the box was not left to the browser';
+    await js(`${box}.dispatchEvent(new DragEvent('dragstart', { bubbles: true }))`);
+    const ownLeft = await dropText(longText('own'), box);
+    await js(`${box}.dispatchEvent(new DragEvent('dragend', { bubbles: true }))`);
+    if (!ownLeft) return 'text dragged inside the box was not left to the browser';
+    if (await dropText(longText('dropped'), box)) return 'a long text dropped in the box went in as text';
+    if (!(await waitInPage(win, `!!${pill} && ${chips} === 3 && ${plain} === 'fix this @Pasted text '`, 3_000))) return `a long text dropped in the box did not become a Pasted text tag next to what was selected (box: ${JSON.stringify(await js(plain))})`;
+    if (await dropText(longText('second'), pill)) return 'a second long text went in as text';
+    if (!(await waitInPage(win, `document.querySelectorAll('[data-new-session-view] [data-tag-kind="paste"]').length === 2 && ${plain}.trim() === 'fix this @Pasted text @Pasted text 2'`, 3_000))) return `a long text dropped on a Pasted text tag did not go after it (box: ${JSON.stringify(await js(plain))})`;
+    await setFieldValue(win, '[data-new-session-view] [data-composer]', '');
+    if (!(await waitInPage(win, `!${pill} && ${chips} === 3`, 2_000))) return 'emptying the box did not take the dropped texts out';
+
     // Removing every chip empties the box: no unsent prompt is left behind.
     // One at a time: a second click before the first removal renders would land on the same chip.
     for (let left = 3; left > 0; left--) {
@@ -14240,7 +14265,7 @@ async function runCompanionStep(win: BrowserWindow): Promise<string> {
     const status = (await js("document.querySelector('[data-companion-status]')?.innerText.trim() ?? 'no status'")) as string;
     await js("document.querySelector('[data-close-settings]').click()");
     if (!connected) return `Settings › Extensions did not show the connected editor (${status})`;
-    return `ok: hello with the token, chips from the socket showed in New session on the folder (${labels}), Start ready but not pressed, ⌘⇧A added notes.md, a long paste made a Pasted text tag that opens, all removed again; Settings › Extensions says "${status}"`;
+    return `ok: hello with the token, chips from the socket showed in New session on the folder (${labels}), Start ready but not pressed, ⌘⇧A added notes.md, a long paste and a long drop made Pasted text tags, a tag opens, all removed again; Settings › Extensions says "${status}"`;
   } finally {
     client.dispose();
     socket.destroy();

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { padTag, removeTag, splitTags, stripTagPads, tagBeforeCaret, tagIndex } from './tags.ts';
+import { outsideTags, padTag, removeTag, splitTags, stripTagPads, tagBeforeCaret, tagIndex } from './tags.ts';
 
 describe('tags', () => {
   it('finds a tag only as a whole word', () => {
@@ -14,6 +14,12 @@ describe('tags', () => {
     expect(removeTag('fix it in @acme', '@acme')).toEqual({ text: 'fix it in', caret: 9 });
     expect(removeTag('fix @acme now', '@acme')).toEqual({ text: 'fix now', caret: 4 });
     expect(removeTag('fix it', '@acme')).toBeNull();
+  });
+
+  it('moves a drop out of the tag it landed in', () => {
+    const text = 'fix @acme now';
+    expect([4, 5, 8, 9, 10].map((at) => outsideTags(text, at, ['@acme']))).toEqual([4, 9, 9, 9, 10]);
+    expect(outsideTags(text, 6, [])).toBe(6);
   });
 
   it('sees Backspace right after a tag', () => {

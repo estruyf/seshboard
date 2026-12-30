@@ -1,11 +1,11 @@
 import { OVERLAY_SELECTOR } from '../session/permissionKeys.ts';
 import { AtSign, Camera, ClipboardPaste, Copy, CornerDownLeft, ImagePlus, ListEnd, MessageCircleQuestion, Paperclip, Plus, Scissors, Send, TextSelect, X } from 'lucide-react';
-import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type KeyboardEvent, type ReactNode } from 'react';
+import { Fragment, memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ClipboardEvent, type DragEvent, type KeyboardEvent, type ReactNode } from 'react';
 import { attachmentsAfterSend, blanksLeftText, blanksOf, githubUrl, joinPath, linkLabel, MAX_LINKS_PER_MESSAGE, MAX_SIDE_QUESTION_LENGTH, promptPreview, textAfterSend, uniqueLabel, type ContextItem, type GithubListItem, type GithubSearchResult, type ImageAttachment, type SavedPrompt, type SessionSummary, type SlashCommand } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { Button } from '../ui/Button.tsx';
 import { AttachmentThumbs, DropOverlay } from './Attachments.tsx';
-import { addChips, chipToken, isLongPaste, pastedItem, pasteTooLongReason, promptWithContext, tooLongReason, type ContextChip } from './contextItems.ts';
+import { addChips, chipToken, isLongPaste, pastedItem, pasteTooLongReason, promptWithContext, tooLongReason, withPasteTag, type ContextChip } from './contextItems.ts';
 import { ContextTray } from './ContextTray.tsx';
 import { PastedTextDialog } from './PastedTextDialog.tsx';
 import { useComposerTargets } from '../../state/composerTargets.ts';
@@ -28,7 +28,7 @@ import { tokenAtCaret, tokenSpan } from './tokens.ts';
 import { ultrathinkSend } from './ultrathink.ts';
 import { UltrathinkMirror } from './UltrathinkMirror.tsx';
 import { hasMarks, splitMarks } from './messageMarks.ts';
-import { padTag, removeTag, stripTagPads, tagBeforeCaret, tagIndex, type TagLook } from './tags.ts';
+import { outsideTags, padTag, removeTag, stripTagPads, tagBeforeCaret, tagIndex, type TagLook } from './tags.ts';
 import { useUltrathink } from '../../state/ultrathinkStore.ts';
 import { focusHeld } from '../../lib/focusHeld.ts';
 import { branchOf, linkableSessions } from './sessionLinks.ts';
@@ -490,33 +490,44 @@ export const Composer = memo(function Composer(props: ComposerProps) {
         ? (items: readonly ContextItem[]) => setLocalChips((current) => addChips(current, items))
         : undefined;
   const { attachments, setAttachments, addFiles, onPaste: pasteImages, drop } = useAttachments({ initial: saved?.attachments, rootRef, textareaRef: ref, cwd: props.cwd, disabledReason: props.disabledReason, setText, onNotice: setNotice, onContext: addContext });
-  /** Images are attached; a long text becomes a Pasted text tag where it was pasted (where the box keeps chips), so the box stays quick. */
+  /**
+   * A long text, pasted or dropped, goes in as a Pasted text tag from `start` over what is selected up to `end` (where the
+   * box keeps chips), so the box stays quick; one longer than a message can be is refused. False: the browser puts it in.
+   */
+  const takeLongText = (event: { preventDefault(): void; currentTarget: HTMLTextAreaElement }, added: string, start: number, end: number): boolean => {
+    const tooLong = pasteTooLongReason(added);
+    if (!tooLong && !(addContext && isLongPaste(added))) return false;
+    event.preventDefault();
+    setNotice(tooLong);
+    if (tooLong || !addContext) return true;
+    const item = pastedItem(added, chips);
+    const el = event.currentTarget;
+    const next = withPasteTag(el.value, start, end, item.label);
+    setText(next.text);
+    el.focus();
+    requestAnimationFrame(() => el.setSelectionRange(next.caret, next.caret));
+    addContext([item]);
+    return true;
+  };
+  /** Images are attached; a long text becomes a tag where it was pasted. */
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
     pasteImages(event);
     if (event.defaultPrevented) return;
     const pasted = event.clipboardData.getData('text/plain');
-    const tooLong = pasteTooLongReason(pasted);
-    if (tooLong) {
-      event.preventDefault();
-      setNotice(tooLong);
-    } else if (addContext && isLongPaste(pasted)) {
-      event.preventDefault();
-      setNotice(null);
-      const item = pastedItem(pasted, chips);
-      // Its tag goes where the text would have, as a pill, with a space on each side so it reads as a tag.
-      const el = event.currentTarget;
-      const [start, end] = [el.selectionStart, el.selectionEnd];
-      const live = el.value;
-      const before = live.slice(0, start);
-      const tag = `${before && !/\s$/.test(before) ? ' ' : ''}${padTag(`@${item.label}`)} `;
-      setText(`${before}${tag}${live.slice(end).replace(/^ /, '')}`);
-      requestAnimationFrame(() => el.setSelectionRange(start + tag.length, start + tag.length));
-      addContext([item]);
-    } else {
-      // A link to an issue or pull request goes in as text; a hint offers to attach it, where gh can read it.
-      const link = addContext && githubRoot && client ? pastedGithubLink(pasted) : null;
-      if (link) void githubStatus(client!, githubRoot!).then((status) => status.available && ref.current?.value.includes(link.url) && setPasteOffer(link), () => {});
-    }
+    if (takeLongText(event, pasted, event.currentTarget.selectionStart, event.currentTarget.selectionEnd)) return;
+    // A link to an issue or pull request goes in as text; a hint offers to attach it, where gh can read it.
+    const link = addContext && githubRoot && client ? pastedGithubLink(pasted) : null;
+    if (link) void githubStatus(client!, githubRoot!).then((status) => status.available && ref.current?.value.includes(link.url) && setPasteOffer(link), () => {});
+  };
+  /** Text of the box itself is being dragged: dropped in the box, the browser moves it. */
+  const ownDrag = useRef(false);
+  /** A long text becomes a tag where it was dropped; what is selected stays, as for a short one. A drop with files is the drop zone's (`useDropTarget`). */
+  const onDrop = (event: DragEvent<HTMLTextAreaElement>) => {
+    if (event.defaultPrevented || ownDrag.current) return;
+    const el = event.currentTarget;
+    const point = document.caretPositionFromPoint(event.clientX, event.clientY);
+    const at = outsideTags(el.value, point?.offsetNode === el ? point.offset : el.value.length, tagTokens);
+    takeLongText(event, event.dataTransfer.getData('text/plain'), at, at);
   };
   /** Right-click (or Shift+F10) in the box: Electron has no menu of its own, so Cut, Copy, Paste and Select all are here. */
   const [menuAt, setMenuAt] = useState<ContextMenuPoint | null>(null);
@@ -1749,6 +1760,9 @@ export const Composer = memo(function Composer(props: ComposerProps) {
             onKeyDown={onKeyDown}
             {...deadKeyWrap(setText)}
             onPaste={onPaste}
+            onDrop={onDrop}
+            onDragStart={() => (ownDrag.current = true)}
+            onDragEnd={() => (ownDrag.current = false)}
             onClick={chipTagsInText.length ? openPastePill : undefined}
             onContextMenu={(e) => {
               e.preventDefault();

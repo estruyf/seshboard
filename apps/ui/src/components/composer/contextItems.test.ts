@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { ContextItem } from '@seshboard/protocol/client';
 import { MAX_PROMPT_LENGTH } from '@seshboard/protocol/client';
-import { addChips, chipLabel, chipToken, chipsSummary, contextFromPrompt, fenceFor, fileLinesItem, isLongPaste, mentionFor, PASTE_CARD_CHARS, PASTE_CARD_LINES, pastedItem, pasteSize, pasteTooLongReason, promptWithContext, searchResultsItem, tooLongReason } from './contextItems.ts';
-import { padTag } from './tags.ts';
+import { addChips, chipLabel, chipToken, chipsSummary, contextFromPrompt, fenceFor, fileLinesItem, isLongPaste, mentionFor, PASTE_CARD_CHARS, PASTE_CARD_LINES, pastedItem, pasteSize, pasteTooLongReason, promptWithContext, searchResultsItem, tooLongReason, withPasteTag } from './contextItems.ts';
+import { padTag, tagIndex } from './tags.ts';
 
 const file = (path: string, extra: Partial<Extract<ContextItem, { kind: 'file' }>> = {}): Extract<ContextItem, { kind: 'file' }> => ({ kind: 'file', path, directory: false, ...extra });
 
@@ -71,6 +71,24 @@ describe('pasted text', () => {
     expect(isLongPaste('x'.repeat(PASTE_CARD_CHARS + 1))).toBe(true);
     expect(isLongPaste('a\n'.repeat(PASTE_CARD_LINES))).toBe(false);
     expect(isLongPaste('a\n'.repeat(PASTE_CARD_LINES + 1))).toBe(true);
+  });
+
+  it('puts its tag where the text would have gone, with a space on each side', () => {
+    const tag = padTag('@Pasted text');
+    expect(withPasteTag('', 0, 0, 'Pasted text')).toEqual({ text: `${tag} `, caret: tag.length + 1 });
+    // At the start, in the middle of a word and between words, over a selection, and after a line break.
+    expect(withPasteTag('fix this', 0, 0, 'Pasted text').text).toBe(`${tag} fix this`);
+    expect(withPasteTag('fix this', 5, 5, 'Pasted text')).toEqual({ text: `fix t ${tag} his`, caret: 5 + tag.length + 2 });
+    expect(withPasteTag('fix this', 3, 3, 'Pasted text').text).toBe(`fix ${tag} this`);
+    expect(withPasteTag('fix this now', 4, 8, 'Pasted text').text).toBe(`fix ${tag} now`);
+    expect(withPasteTag('fix\n', 4, 4, 'Pasted text').text).toBe(`fix\n${tag} `);
+  });
+
+  it('keeps the tag before it a tag', () => {
+    const first = padTag('@Pasted text');
+    const { text } = withPasteTag(`${first} more`, first.length, first.length, 'Pasted text 2');
+    expect(tagIndex(text, first)).toBe(0);
+    expect(tagIndex(text, padTag('@Pasted text 2'))).toBe(first.length + 1);
   });
 
   it('is numbered after the first, and says its size', () => {

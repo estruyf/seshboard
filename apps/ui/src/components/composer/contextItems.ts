@@ -1,6 +1,6 @@
 import { isAbsolutePath, joinPath, MAX_CONTEXT_ITEMS, MAX_PROMPT_LENGTH, parseBriefs, parseGithubBlocks, pathInside, separatorOf, writeGithubStub, writeStub, type ContextItem } from '@seshboard/protocol/client';
 import { basename } from '../../lib/format.ts';
-import { splitTags, stripTagPads, tagIndex } from './tags.ts';
+import { isSpace, padTag, splitTags, stripTagPads, tagIndex } from './tags.ts';
 
 /** A chip in the context tray: an item to send with the message, and an id to remove it by. */
 export type ContextChip = ContextItem & { id: string };
@@ -66,7 +66,7 @@ export const GITHUB_CHIP_HINT = 'Claude gets the title, link, labels and text. F
 
 const lineCount = (text: string) => text.replace(/\n+$/, '').split('\n').length;
 
-/** A paste longer than this many characters, or lines, becomes a Pasted text card rather than text in the box. */
+/** A paste or a dropped text longer than this many characters, or lines, becomes a Pasted text card rather than text in the box. */
 export const PASTE_CARD_CHARS = 2_000;
 export const PASTE_CARD_LINES = 25;
 
@@ -92,16 +92,27 @@ export function pastedItem(text: string, chips: readonly ContextItem[]): Extract
   return { kind: 'text', source: 'paste', label: n === 1 ? 'Pasted text' : `Pasted text ${n}`, text };
 }
 
+/**
+ * The box's text with a pasted text's tag where the text would have gone (from `start`, over what is selected up to
+ * `end`), as a pill with a space on each side so it reads as a tag, and the caret after it.
+ */
+export function withPasteTag(text: string, start: number, end: number, label: string): { text: string; caret: number } {
+  const before = text.slice(0, start);
+  // Right after another pill too: its padding is no space, and without one it would stop being a tag.
+  const tag = `${before && !isSpace(before.at(-1)!) ? ' ' : ''}${padTag(`@${label}`)} `;
+  return { text: `${before}${tag}${text.slice(end).replace(/^ /, '')}`, caret: start + tag.length };
+}
+
 /** Why a message can't be sent as it is (null when it can): over the length a message can hold. */
 export function tooLongReason(prompt: string): string | null {
   if (prompt.length <= MAX_PROMPT_LENGTH) return null;
   return `Too long to send: ${characters(prompt.length)}, and a message holds up to ${MAX_PROMPT_LENGTH.toLocaleString('en-US')}. Shorten it or remove a pasted text.`;
 }
 
-/** Why a paste can't be added (null when it can): longer than a whole message can be. */
+/** Why a paste or a dropped text can't be added (null when it can): longer than a whole message can be. */
 export function pasteTooLongReason(text: string): string | null {
   if (text.length <= MAX_PROMPT_LENGTH) return null;
-  return `Not pasted: ${characters(text.length)} is more than a message holds (${MAX_PROMPT_LENGTH.toLocaleString('en-US')}). Drop the file on the message box instead, and Claude reads what it needs.`;
+  return `Not added: ${characters(text.length)} is more than a message holds (${MAX_PROMPT_LENGTH.toLocaleString('en-US')}). Drop the file on the message box instead, and Claude reads what it needs.`;
 }
 
 /**

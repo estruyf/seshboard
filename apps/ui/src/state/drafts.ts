@@ -69,7 +69,9 @@ export function isCountingDraft(draft: Pick<Draft, 'text' | 'attachments' | 'upd
 
 /** The start of a draft for a list: its first line, whitespace collapsed, cut at `max` with an ellipsis. */
 export function draftPreview(text: string, max = DRAFT_PREVIEW_MAX): string {
-  const line = (text.trim().split('\n')[0] ?? '').replace(/\s+/g, ' ').trim();
+  const body = text.trim();
+  const end = body.indexOf('\n');
+  const line = (end < 0 ? body : body.slice(0, end)).replace(/\s+/g, ' ').trim();
   return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
 }
 

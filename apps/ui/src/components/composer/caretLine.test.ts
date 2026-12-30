@@ -1,5 +1,5 @@
-import { describe, expect, it } from 'vitest';
-import { onFirstLine, onLastLine, scrollToRow, type RowOf } from './caretLine.ts';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { onFirstLine, onLastLine, revealCaret, scrollToRow, textareaRows, type RowOf } from './caretLine.ts';
 
 /** Rows as a textarea that wraps every `width` characters would lay them out (20px a row). */
 const wrapsAt =
@@ -92,5 +92,33 @@ describe('scrollToRow', () => {
   it('stays put when the row shows', () => {
     expect(scrollToRow(80, 320, 200, 20)).toBe(80);
     expect(scrollToRow(80, 320, 380, 20)).toBe(80);
+  });
+});
+
+describe('a text area with many lines', () => {
+  /** A stand-in for the text area and the copy it is measured with, which records what is laid out. */
+  const area = (value: string, caret: number) => {
+    const laidOut: string[] = [];
+    const node = () => ({ style: {}, offsetTop: 0, appendChild: () => {}, remove: () => {}, set textContent(text: string) { laidOut.push(text); } });
+    const style = { lineHeight: '20px', fontSize: '14px' };
+    const ownerDocument = { defaultView: { getComputedStyle: () => style }, createElement: node, body: node() };
+    vi.stubGlobal('getComputedStyle', () => style);
+    const el = { value, ownerDocument, selectionStart: caret, selectionEnd: caret, selectionDirection: 'none', clientWidth: 300, clientHeight: 200, scrollHeight: 80_020, scrollTop: 0 };
+    return { el: el as unknown as HTMLTextAreaElement, laidOut };
+  };
+  const text = 'a line\n'.repeat(4_000);
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('shows the last row for a caret at the end, without laying out a copy of the text', () => {
+    const { el, laidOut } = area(text, text.length);
+    revealCaret(el);
+    expect(el.scrollTop).toBe(80_020 - 200);
+    expect(laidOut).toEqual([]);
+  });
+
+  it('measures a caret elsewhere with the text up to the end of its line only', () => {
+    const { el, laidOut } = area(text, 9);
+    textareaRows(el)(9);
+    expect(laidOut).toEqual(['a line\na ', 'line\n']);
   });
 });
