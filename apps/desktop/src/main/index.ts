@@ -5248,8 +5248,13 @@ async function runVibeStep(win: BrowserWindow): Promise<string> {
       await canvasMenuItem(win, running, 'data-canvas-stop');
       await waitInPage(win, `!document.querySelector('webview[data-canvas-page="~smoke-vibe"]')`, 10_000);
     }
-    // On Windows its folder stays held until the process has left.
-    rmSync(canvasDir, { recursive: true, force: true, maxRetries: 20, retryDelay: 250 });
+    // Windows can keep the folder held after the stop. Its files go first and without canvas.mjs it is no canvas, so the
+    // empty folder may stay rather than fail the step.
+    try {
+      rmSync(canvasDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
+    } catch (error) {
+      console.log(`[smoke] could not remove ${canvasDir}: ${(error as Error).message}`);
+    }
     await js("window.dispatchEvent(new Event('focus'))");
     if (profileId) {
       await openPage('profiles');
