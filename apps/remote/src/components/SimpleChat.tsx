@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
+import { useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { Check, CircleAlert, Copy, CornerUpLeft, ImageIcon, LoaderCircle, MessageCircleQuestion, MoreHorizontal, Paperclip, X } from 'lucide-react';
 import { COMPANION_COLORS, isCompanionColor, plainJobLine, replyToBubble, suggestionRow, TRY_AGAIN, type BlockedNotice, type CanvasChangeCall, type PlainPlaces, type RemotePrompt, type ReplyTarget, type SimpleQuestion } from '@seshboard/protocol/remote-client';
 import type { ListedCompanion } from '../lib/companions.ts';
@@ -19,6 +19,7 @@ import { Markdown, StreamingMarkdown } from './Markdown.tsx';
 import { ItemView } from './MessageView.tsx';
 import { MidTurnReplyNote } from './MidTurnReplyNote.tsx';
 import { approvalTextFrom, PromptBody } from './PermissionCard.tsx';
+import { PhoneCanvasesContext } from './PhoneCanvases.tsx';
 import { PhoneVisual } from './PhoneVisual.tsx';
 import { toast } from './Toasts.tsx';
 import { Button } from './ui.tsx';
@@ -285,11 +286,12 @@ function JobLine({ chat, id, queued, now }: { chat: PhoneSimpleChat; id: string;
 }
 
 /**
- * What a canvas's action changed (docs/canvases.md): what it says, drawn as text. The canvas is on the computer, so
- * there is no Show or Undo here.
+ * What a canvas's action changed (docs/canvases.md): what it says, drawn as text. Open shows the canvas it was in; Undo
+ * is on the computer.
  */
 export function PhoneCanvasChange({ call, color }: { call: CanvasChangeCall; /** The companion's, for its dot. */ color: string | null }) {
   const { change } = call;
+  const canvases = useContext(PhoneCanvasesContext);
   return (
     <section aria-label={change.title} className="max-w-md rounded-xl border border-border bg-card px-3.5 py-2.5" data-canvas-change-card={call.callId}>
       <div className="flex min-w-0 items-start gap-2">
@@ -311,6 +313,11 @@ export function PhoneCanvasChange({ call, color }: { call: CanvasChangeCall; /**
             </div>
           ))}
         </dl>
+      )}
+      {canvases?.has(call.canvas, call.project) && (
+        <Button size="md" className="mt-2 ml-4" onClick={() => canvases.open(call.canvas, call.project)} data-canvas-change-open>
+          Open canvas
+        </Button>
       )}
     </section>
   );

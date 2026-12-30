@@ -19,6 +19,7 @@ import { MidTurnRepliesContext, MidTurnReplyNote } from './MidTurnReplyNote.tsx'
 import { PhoneVisualContext, VisualResizedContext, type PhoneVisualHost } from './PhoneVisual.tsx';
 import { MessageRows, useShowFlash } from './PhoneRows.tsx';
 import { PhoneOverview } from './PhoneOverview.tsx';
+import { CanvasesButton, CanvasOffer, CanvasOverlays, PhoneCanvasesContext, usePhoneCanvases } from './PhoneCanvases.tsx';
 import { PhoneWriting } from './PhoneMessageRow.tsx';
 import { PhoneNews } from './PhoneNews.tsx';
 import { PhoneTabs, PhoneWorkingLine } from './PhoneTabs.tsx';
@@ -220,6 +221,8 @@ export function SessionView({
   const idlePlaceholder = ownCompanion ? `Message ${ownCompanion.name}` : runs.parent ? PARENT_PLACEHOLDER : runs.step && waitsOnStep(runs.step.state, runs.step.index, runs.step.round) ? replyToStepPlaceholder(stepName ?? 'the step') : undefined;
   const prompts = sessions.prompts.filter((p) => p.sessionId === sessionId);
   const [{ messages, hasMore }, setConversation] = useState(NO_CONVERSATION);
+  /** The canvases it reaches on its computer (docs/canvases.md, On a phone); null when that computer can't show them here. */
+  const canvases = usePhoneCanvases(client, features, sessionId, messages);
   /** The connection the conversation came over: until it is this one, what is here may end in a question answered since. */
   const [readFrom, setReadFrom] = useState<Client>(null);
   const [streaming, setStreaming] = useState<Streaming>(NOT_STREAMING);
@@ -770,6 +773,7 @@ export function SessionView({
   return (
     <SessionFiles client={client} computerId={computerId} sessionId={sessionId} opener={fileOpener} images={readsImages}>
     <PhoneVisualContext.Provider value={visualHost}>
+    <PhoneCanvasesContext.Provider value={canvases}>
     <MidTurnRepliesContext.Provider value={midTurnReplies}>
     <PhoneDetailedContext.Provider value={chat}>
     <LatestReplyContext.Provider value={latestReply}>
@@ -811,6 +815,7 @@ export function SessionView({
                   <span className="tabular-nums">{files}</span>
                 </Button>
               )}
+              <CanvasesButton canvases={canvases} />
               <MenuButton label="Session actions" items={menu} />
             </header>
           ) : (
@@ -818,6 +823,7 @@ export function SessionView({
             <header className="safe-top flex items-center gap-1 bg-bg px-2 pb-2">
               {lead}
               <div className="min-w-0 flex-1 pl-1">{titleLine}</div>
+              <CanvasesButton canvases={canvases} />
               <AnchoredMenu label={app ? 'More' : 'Session actions'} items={phoneMenu} align="right">
                 {(trigger) => (
                   <RoundButton {...trigger} aria-label={app ? 'More' : ask.ready ? 'Session actions, an answer is ready' : 'Session actions'} data-remote-session-more badge={ask.ready && <span aria-hidden className="absolute top-1 right-1 size-2.5 rounded-full bg-link ring-2 ring-bg" data-remote-ask-ready />}>
@@ -868,7 +874,7 @@ export function SessionView({
           )}
           {detail && <PhoneTabs />}
           {detail && tab === 'waiting' && <PhoneWaiting parts={parts} onRefresh={onRefresh} computer={computerName} />}
-          {detail && tab === 'overview' && <PhoneOverview changes={ownCompanion?.canvasName ? canvasChangesOf(items, results, ownCompanion.canvasName, timeOf) : []} />}
+          {detail && tab === 'overview' && <PhoneOverview changes={ownCompanion?.canvasName ? canvasChangesOf(items, results, ownCompanion.canvasName, timeOf) : []} computer={computerName ?? 'your computer'} />}
           <div className={tab === 'messages' ? 'contents' : 'hidden'}>
           <Transcript
             messages={messages}
@@ -923,6 +929,7 @@ export function SessionView({
               </p>
             ))}
           {detail && <PhoneWorkingLine working={working} />}
+          {canvases && <CanvasOffer canvases={canvases} />}
           {/* A job's own chat: the box sends to the session, or to its companion (board 16). */}
           {jobThread && starter && <PhoneSendTo name={starter.name} value={threadTarget} onChange={setThreadTarget} />}
           {session?.readOnly ? (
@@ -990,6 +997,7 @@ export function SessionView({
           />
         )}
         </div>
+        <CanvasOverlays canvases={canvases} client={client} sessionId={sessionId} computer={computerName ?? 'your computer'} chat={ownCompanion?.name ?? 'the session'} />
         {runSheet && runState && <RunSheet state={runState} client={client} canOpen={(id) => listed.has(id) && id !== sessionId} onOpenStep={(id) => onOpenSession?.(id)} onClose={() => setRunSheet(false)} />}
         {overviewSheet && overview && <OrchestratorSheet groups={overview} canOpen={(id) => listed.has(id) && id !== sessionId && Boolean(onOpenSession)} onOpenSession={(id) => onOpenSession?.(id)} onClose={() => setOverviewSheet(false)} />}
         {companionSheet === 'activity' && ownCompanion && activity && (
@@ -1049,6 +1057,7 @@ export function SessionView({
     </LatestReplyContext.Provider>
     </PhoneDetailedContext.Provider>
     </MidTurnRepliesContext.Provider>
+    </PhoneCanvasesContext.Provider>
     </PhoneVisualContext.Provider>
     </SessionFiles>
   );

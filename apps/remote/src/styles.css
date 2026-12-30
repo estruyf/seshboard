@@ -30,6 +30,12 @@
   --sb-diff-removed: #d73a491f;
   --sb-focus-ring: #916c008c;
   --sb-caution: #b35900;
+  /* For canvases only (PhoneCanvas): the border of an input and a chart's series, as on the computer. */
+  --sb-field-border: #8b8e95;
+  --sb-chart-output: #7048e8;
+  --sb-chart-cache-write: #c2255c;
+  --sb-chart-cache-read: #1c7ed6;
+  --sb-chart-input: #099268;
   /* Pipelines (#179): the run row's icon and the step kinds, as on the computer; never a state. */
   --sb-pipeline: #6741d9;
   /* Highlights in replies: a Decision block, as on the computer. */
@@ -85,6 +91,11 @@
     --sb-diff-removed: #ff6b6b1f;
     --sb-focus-ring: #ffd43b8c;
     --sb-caution: #ffa94d;
+    --sb-field-border: #787b82;
+    --sb-chart-output: #9775fa;
+    --sb-chart-cache-write: #e64980;
+    --sb-chart-cache-read: #339af0;
+    --sb-chart-input: #0ca678;
     --sb-pipeline: #9775fa;
     --sb-decision: #b197fc;
     --sb-trigger: #b197fc;
@@ -131,6 +142,11 @@
   --sb-diff-removed: #ff6b6b1f;
   --sb-focus-ring: #ffd43b8c;
   --sb-caution: #ffa94d;
+  --sb-field-border: #787b82;
+  --sb-chart-output: #9775fa;
+  --sb-chart-cache-write: #e64980;
+  --sb-chart-cache-read: #339af0;
+  --sb-chart-input: #0ca678;
   --sb-pipeline: #9775fa;
   --sb-decision: #b197fc;
   --sb-trigger: #b197fc;
