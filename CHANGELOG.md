@@ -144,6 +144,9 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 - **A second message no longer gets refused while Mistral Vibe starts on the first.** This happened when you steered a message into a session right after another one, most of all when Vibe had crashed and the session was coming back. Vibe then opened the session twice too. The second message now waits and joins the reply to the first.
 - **Stop keeps Codex stopped.** A message you or an agent steered in just as you pressed Stop could start Codex again, or get lost without a word. It is now refused: yours stays in the box, an agent's waits in Up next. One you steered in earlier, which Codex hadn't read yet when it was stopped, goes back to Up next. Send now works again while Up next is on hold, for the other providers too. Closing a session just as a message goes out no longer sets Codex to work, and a Stop for a message that Codex never started on no longer stops the next one.
 - **A session you close stays closed.** With Codex or another provider, a message that failed as you closed its session showed the session as failed. An agent's message or one from Up next was gone then. It now waits in Up next.
+- **Two paired computers with the same name are told apart.** Agents see each one's ID behind its name, and an agent that gives only the shared name is asked which one it means. The same goes for `@` and a companion on another computer.
+- **Names from other devices stay on one line in the log.** Remote's log also cuts very long lines short.
+- **Git reads are checked in folders with unusual names too.** A question about a session, or a read-only step, now looks at the right repository when its folder has a line break in its name.
 
 ## [1.6.0] - 2026-12-16
 
