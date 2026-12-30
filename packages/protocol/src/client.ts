@@ -6,6 +6,7 @@ export { createRpcClient, RpcError, type RpcClient, type ClientOptions, type Cal
 export { isWireMessage, messagePortTransport, type Transport, type WireMessage } from './wire.ts';
 export type * from './contract.ts';
 export * from './bridge.ts';
+export * from './cacheReset.ts';
 export type * from './sessions.ts';
 export type * from './host.ts';
 export type * from './git.ts';
@@ -143,3 +144,4 @@ export * from './profileRef.ts';
 export { SYNC_GROUPS, SYNC_PASSPHRASE_MIN } from './syncConstants.ts';
 export { liveLine, liveStepOf, shortPath, LIVE_COMMAND_MAX, type LiveStep } from './liveLine.ts';
 export { jobPrLabel, type JobPr } from './jobPr.ts';
+export { providerEffortLevels, providerModelKnown, providerProfileOf } from './providerChips.ts';

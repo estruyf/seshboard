@@ -44,6 +44,10 @@ export interface CompanionsSmoke {
   note?(text: string): void;
   /** Opens a `seshboard://` link as macOS hands one over (main's `openDeepLink`). */
   openLink(url: string): void;
+  /** Turns Settings › General › Enable browser on or off. */
+  setBrowser(on: boolean): void;
+  /** Links that went to the system's browser (nothing really opens in a scripted run). */
+  outside: string[];
   /**
    * Opens Quick start, checks that `name` is under Companions (after Actions), picks it as the token and goes back with
    * ⌫, then picks it again and opens it with ⌘↩ (nothing typed), or with `send` sends that text with ↩: 'ok: …' once it
@@ -892,7 +896,7 @@ async function answerFromThread(win: BrowserWindow, deps: CompanionsSmoke, ids: 
   await js(win, `${question}.querySelector('[data-question-option="Yes"]').click()`);
   await waitInPage(win, `!${question} || !${question}.querySelector('button[type="submit"]')?.disabled`, 2_000);
   await js(win, `${question}?.querySelector('button[type="submit"]')?.click()`);
-  if (!(await waitInPage(win, `!${question} && /^Answered · \\d\\d:\\d\\d$/.test(${thread}?.querySelector('[data-companion-question-answered]')?.innerText.trim() ?? '')`, 5_000)))
+  if (!(await waitInPage(win, `!${question} && [...(${thread}?.querySelectorAll('[data-companion-question-answered]') ?? [])].some((e) => /^Answered · \\d\\d:\\d\\d$/.test(e.innerText.trim()))`, 5_000)))
     return `answering in the thread did not fold the card to one line (${JSON.stringify(await js(win, `${thread}?.querySelector('[data-job-question], [data-companion-question-answered]')?.innerText ?? 'none'`))})`;
   if (!(await toMessages(win, ownId))) return 'Messages did not come back after answering';
   return null;
@@ -947,7 +951,7 @@ async function checkThreadColumn(win: BrowserWindow, deps: CompanionsSmoke, at: 
       const messages = await edgesOf(win, message);
       await deps.shotBoth(`companion-column-messages-${size}`);
       if (!(await at.openThread())) return `the thread did not open in a ${size} window`;
-      if (!(await js(win, over))) await js(win, `${at.thread}.querySelector('[data-thread-full]').click()`);
+      if (!(await js(win, over))) await js(win, `${at.thread}.querySelector('[data-panel-size="full"]').click()`);
       if (!(await waitInPage(win, over, 3_000))) return `the thread did not take the place of Messages in a ${size} window`;
       await settle(win);
       for (const part of ['[data-thread-item]', '[data-companion-thread-composer] [data-composer-card]']) {

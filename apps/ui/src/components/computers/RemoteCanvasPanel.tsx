@@ -3,7 +3,7 @@ import { LoaderCircle, RotateCw, X } from 'lucide-react';
 import { canvasEnded, type Contract, type RemoteCanvas, type RpcClient } from '@seshboard/protocol/client';
 import { openRemoteCanvas, showingRemoteCanvas, useRemoteCanvasStore } from '../../state/remoteCanvasStore.ts';
 import { CanvasIcon } from '../canvas/CanvasIcon.tsx';
-import { canvasPageElement, canvasPageKey, showCanvasPage } from '../canvas/canvasPages.ts';
+import { canvasPageKey, reloadCanvasPage, showCanvasPage } from '../canvas/canvasPages.ts';
 import { OVERLAY_SELECTOR } from '../session/permissionKeys.ts';
 import { PanelResizeEdge, PanelSize, sidePanelClass } from '../transcript/PanelSize.tsx';
 import { Button } from '../ui/Button.tsx';
@@ -62,7 +62,7 @@ export function RemoteCanvasPanel({ client, computerId, computer, connected, ses
   const ended = view?.id && connected ? canvasEnded(canvas, computer) : null;
   const wasEnded = useRef(false);
   useEffect(() => {
-    if (wasEnded.current && !ended && view?.id && canvas?.state === 'running') canvasPageElement(pageKey)?.reload();
+    if (wasEnded.current && !ended && view?.id && canvas?.state === 'running') reloadCanvasPage(pageKey);
     if (canvas?.state !== 'starting') wasEnded.current = ended !== null;
   }, [ended === null, canvas?.state]);
 
@@ -97,7 +97,7 @@ export function RemoteCanvasPanel({ client, computerId, computer, connected, ses
           aria-label={`Reload ${name}`}
           data-tooltip="Reload"
           disabled={!connected || view?.opening}
-          onClick={() => (view?.id && !ended ? canvasPageElement(pageKey)?.reload() : open())}
+          onClick={() => (view?.id && !ended ? reloadCanvasPage(pageKey) : open())}
           data-remote-canvas-reload
         />
         <PanelSize full={full} onChange={onFull} />

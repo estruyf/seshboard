@@ -39,7 +39,7 @@ describe('PageActs', () => {
     const a = page(1);
     const now = { stream: a.stream as PageStream | null, enabled: true, agents: async () => true };
     const kept: number[] = [];
-    const acts = new PageActs({ enabled: () => now.enabled, stream: () => now.stream, agents: () => now.agents(), keysToWindow: (id) => void kept.push(id) });
+    const acts = new PageActs({ enabled: () => now.enabled, stream: () => now.stream, agents: () => now.agents(), keepKeyboard: async (id) => void kept.push(id) });
     const act = async (what: AgentPageAct) => {
       const done = acts.act('s', what);
       await vi.advanceTimersByTimeAsync(10);

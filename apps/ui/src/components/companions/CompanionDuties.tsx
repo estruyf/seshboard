@@ -66,12 +66,12 @@ export function DutiesSection({ companion }: { companion: NamedCompanion }) {
       {duties.length > 0 && (
         <ul role="list" className="flex flex-col gap-2">
           {duties.map((duty) => (
-            <li key={duty.id}>{open?.id === duty.id ? <DutyForm companion={companion} mode="edit" initial={dutyToDraft(duty)} runs={duty.runs} focus={open.field} swapSource={open.swap} onDone={() => setOpen(null)} /> : <DutyCard companion={companion} duty={duty} onOpen={(field, swap) => setOpen({ id: duty.id, field, swap })} />}</li>
+            <li key={duty.id}>{open?.id === duty.id ? <DutyForm companion={companion} mode="edit" initial={dutyToDraft(duty)} runs={duty.runs} focus={open.field} swapSource={open.swap} onDone={() => setOpen((now) => (now?.id === duty.id ? null : now))} /> : <DutyCard companion={companion} duty={duty} onOpen={(field, swap) => setOpen({ id: duty.id, field, swap })} />}</li>
           ))}
         </ul>
       )}
       {adding !== null && !proposal && <AddDutyBox companion={companion} initial={adding} onCancel={() => setAdding(null)} onProposal={(p) => (setProposal(p), setAdding(null))} />}
-      {proposal && <DutyForm companion={companion} mode="new" initial={{ ...proposal, on: true }} reasons={proposal.reasons} addRepos={proposal.repos} onDone={() => setProposal(null)} />}
+      {proposal && <DutyForm companion={companion} mode="new" initial={{ ...proposal, on: true }} reasons={proposal.reasons} addRepos={proposal.repos} onDone={() => setProposal((now) => (now === proposal ? null : now))} />}
       {adding === null && !proposal && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Button size="sm" icon={<Plus size={13} aria-hidden />} onClick={() => setAdding('')} data-companion-duty-add>

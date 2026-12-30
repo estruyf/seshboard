@@ -28,7 +28,8 @@ export class AgentPages {
   /** The pages listened to, once each. */
   private readonly watched = new Set<number>();
 
-  constructor(private readonly ms = AWAKE_MS) {}
+  /** `slept` hears of a page that is slowed again. */
+  constructor(private readonly ms = AWAKE_MS, private readonly slept: (page: AgentPage) => void = () => {}) {}
 
   /** An agent's call on `page`: it runs at full speed from now until `ms` after the last one. */
   keepAwake(page: AgentPage): void {
@@ -42,7 +43,9 @@ export class AgentPages {
     }
     const timer = setTimeout(() => {
       this.timers.delete(page.id);
-      if (!page.isDestroyed()) page.setBackgroundThrottling(true);
+      if (page.isDestroyed()) return;
+      page.setBackgroundThrottling(true);
+      this.slept(page);
     }, this.ms);
     timer.unref?.();
     this.timers.set(page.id, timer);

@@ -6,7 +6,7 @@
  * canvas is still there when you come back to it.
  */
 
-/** The slice of Electron's `<webview>` the pages use. */
+/** The slice of Electron's `<webview>` the pages use. Until its page is attached, each of these throws at once, also the ones with a promise. */
 export interface CanvasWebview extends HTMLElement {
   reload(): void;
   insertCSS(css: string): Promise<string>;
@@ -43,11 +43,13 @@ function applyTheme(page: CanvasPage): void {
   const old = page.themeKey;
   page.themeKey = null;
   const element = page.element;
-  if (old) void element.removeInsertedCSS(old).catch(() => {});
+  // Both called inside a promise, so a throw is a rejection too: this runs in an effect, where one takes down the window.
+  // A page that had the colours can be without its contents again.
+  if (old) void Promise.resolve().then(() => element.removeInsertedCSS(old)).catch(() => {});
   if (!themeCss) return;
   const css = themeCss;
-  element
-    .insertCSS(css)
+  Promise.resolve()
+    .then(() => element.insertCSS(css))
     .then((key) => {
       if (css === themeCss && pages.get(element.dataset.canvasKey ?? '') === page) page.themeKey = key;
       else void element.removeInsertedCSS(key).catch(() => {});
@@ -65,6 +67,18 @@ export function setCanvasPagesTheme(css: string): void {
 
 /** A page's key: the session that shows it and the canvas. */
 export const canvasPageKey = (sessionId: string, canvasId: string): string => `${sessionId}\n${canvasId}`;
+
+/** A session went on under another id (/clear): its pages are the new one's, so they stay as they are, not loaded again. */
+export function moveCanvasPages(from: string, to: string): void {
+  const prefix = canvasPageKey(from, '');
+  for (const [key, page] of [...pages]) {
+    if (!key.startsWith(prefix)) continue;
+    const next = canvasPageKey(to, key.slice(prefix.length));
+    page.element.dataset.canvasKey = next;
+    pages.delete(key);
+    pages.set(next, page);
+  }
+}
 
 /** Which pages go when there are more than `kept`: the parked ones shown longest ago. Pure, for its test. */
 export function pagesToDrop(all: ReadonlyArray<{ key: string; shown: boolean; shownAt: number }>, kept = CANVAS_PAGES_KEPT): string[] {
@@ -137,6 +151,15 @@ export function showCanvasPage(key: string, canvasId: string, url: string, parti
 }
 
 export const canvasPageElement = (key: string): CanvasWebview | null => pages.get(key)?.element ?? null;
+
+/** Loads a page again. One that isn't attached yet has its first load still to come, so there is nothing to do. */
+export function reloadCanvasPage(key: string): void {
+  try {
+    pages.get(key)?.element.reload();
+  } catch {
+    // Not attached yet. A throw here would take down the window from an effect.
+  }
+}
 
 /** Removes a page: its canvas closed, stopped or changed. */
 export function dropCanvasPage(key: string): void {

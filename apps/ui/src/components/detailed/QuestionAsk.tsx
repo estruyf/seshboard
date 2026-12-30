@@ -1,6 +1,7 @@
 import { useImperativeHandle, useRef, useState, type KeyboardEvent, type Ref } from 'react';
 import { ArrowUpRight, LoaderCircle } from 'lucide-react';
 import type { AskedHere, QuestionReply } from '@seshboard/protocol/client';
+import { usePermissionDrafts, useRequestField } from '../../state/permissionDraftsStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import { Button } from '../ui/Button.tsx';
 import { Radio, RadioGroup } from '../ui/Radio.tsx';
@@ -52,26 +53,33 @@ export function QuestionAsk({ asked, handle }: { asked: AskedHere; handle?: Ref<
 function AskCard({ asked, id, later = false, edit = false, onDone, handle }: { asked: AskedHere; id: string; later?: boolean; edit?: boolean; onDone?: () => void; handle?: Ref<AskHandle> }) {
   const chat = useDetailed();
   const card = useRef<HTMLElement>(null);
-  const [picked, setPicked] = useState<number | null>(() => {
+  // Shared by every place it shows: its thread, Messages and Waiting on you.
+  const draft = `${edit ? 'edit' : 'question'}:${id}`;
+  const sending = usePermissionDrafts((s) => s.answering.has(draft));
+  const [picked, setPicked] = useRequestField<number | null>(draft, 'picked', () => {
     const before = edit && asked.answer ? asked.choices.findIndex((choice) => asked.answer!.startsWith(choice)) : -1;
     return before < 0 ? null : before;
   });
-  const [note, setNote] = useState('');
-  const [busy, setBusy] = useState<'send' | 'later' | null>(null);
+  const [note, setNote] = useRequestField(draft, 'note', () => '');
+  const [putting, setPutting] = useState(false);
+  const busy = sending ? 'send' : putting ? 'later' : null;
   const [laterOpen, setLaterOpen] = useState(false);
   const words = note.trim();
   const ready = picked !== null || words !== '';
 
   const act = async (what: 'send' | 'later', run: () => Promise<void>) => {
-    if (busy) return;
-    setBusy(what);
+    if (busy || (what === 'send' && !usePermissionDrafts.getState().begin(draft, true))) return;
+    if (what === 'later') setPutting(true);
     try {
       await run();
+      // An answered one stays taken until it goes, so another card of it can't send a second answer.
+      if (edit) usePermissionDrafts.getState().settle(draft);
       onDone?.();
     } catch (error) {
+      if (what === 'send') usePermissionDrafts.getState().failed(draft);
       toast((error as Error).message, { tone: 'error' });
     } finally {
-      setBusy(null);
+      if (what === 'later') setPutting(false);
     }
   };
   const send = () => {
@@ -166,7 +174,7 @@ function AskCard({ asked, id, later = false, edit = false, onDone, handle }: { a
           </Button>
         ))}
         {edit && (
-          <Button variant="quiet" onClick={onDone}>
+          <Button variant="quiet" onClick={() => (usePermissionDrafts.getState().settle(draft), onDone?.())}>
             Cancel
           </Button>
         )}

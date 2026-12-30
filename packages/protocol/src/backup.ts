@@ -79,7 +79,14 @@ export const SettingsFile = z.object({
       /** The order you gave each project's actions (their ids); left out by versions from before. */
       order: z.array(z.object({ path: AnyAbsolutePath, ids: z.array(z.string().max(200)).max(1000) })).max(5000).optional(),
       /** Commands of a project you approved, by their hash; left out by versions from before. */
-      trusted: z.array(z.object({ path: AnyAbsolutePath, hashes: z.array(z.string().min(1).max(200)).max(10_000) })).max(5000).optional(),
+      // Versions before this one also wrote what trusts your own canvases, under `~mine` (`MY_TRUST` in the engine's
+      // canvas/canvasHost.ts): left out, not refused.
+      trusted: z
+        .preprocess(
+          (list) => (Array.isArray(list) ? list.filter((entry) => (entry as { path?: unknown } | null)?.path !== '~mine') : list),
+          z.array(z.object({ path: AnyAbsolutePath, hashes: z.array(z.string().min(1).max(200)).max(10_000) })).max(5000),
+        )
+        .optional(),
     })
     .optional(),
   /**

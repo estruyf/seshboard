@@ -1,8 +1,9 @@
 import { Pencil, Trash2 } from 'lucide-react';
-import { useState, type KeyboardEvent } from 'react';
+import type { KeyboardEvent } from 'react';
 import { modKey } from '../../lib/shortcuts.ts';
+import { panelDraft, usePanelDrafts, type PanelField } from '../../state/panelDraftsStore.ts';
 import { Button } from '../ui/Button.tsx';
-import { linesLabel, MAX_COMMENT_LENGTH, type DiffComment, type QuotedLine } from './diffComments.ts';
+import { linesLabel, MAX_COMMENT_LENGTH, type CommentTarget, type DiffComment, type QuotedLine } from './diffComments.ts';
 
 /**
  * Comments sit inside the diff, which is as wide as its longest line while lines don't wrap: pinned to the left at the
@@ -14,10 +15,24 @@ const upper = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 /** "Lines 12-15", deleted lines said so. */
 const heading = (comment: Pick<DiffComment, 'side' | 'start' | 'end'>) => `${upper(linesLabel(comment))}${comment.side === 'old' ? ', deleted' : ''}`;
 
-/** Writing a comment, or changing one: ⌘↵ keeps it, Esc lets it go. */
-export function CommentEditor({ target, initial = '', onSave, onCancel }: { target: Pick<DiffComment, 'side' | 'start' | 'end'>; initial?: string; onSave(body: string): void; onCancel(): void }) {
-  const [body, setBody] = useState(initial);
-  const save = () => body.trim() && onSave(body.trim());
+/**
+ * Writing a comment (`at`: its lines), or changing one (`initial`: its text): ⌘↵ keeps it, Esc lets it go. What you
+ * typed is kept in `field` while the panel is closed. `stale`: its lines are gone from the diff. `focus`: false for one
+ * that comes back by itself, which leaves the keyboard where it is.
+ */
+export function CommentEditor({ sessionId, field, target, at, initial = '', stale = false, focus = true, onFocus, onSave, onCancel }: { sessionId: string; field: PanelField; target: Pick<DiffComment, 'side' | 'start' | 'end'>; at?: CommentTarget; initial?: string; stale?: boolean; focus?: boolean; /** You took it up: from here it keeps the keyboard when the diff moves it. */ onFocus?(): void; onSave(body: string): void; onCancel(): void }) {
+  const base = at ? null : initial;
+  const body = usePanelDrafts((s) => panelDraft(s.drafts, sessionId, field, base));
+  const setBody = (text: string) => usePanelDrafts.getState().write(sessionId, field, text, base, at);
+  const save = () => {
+    if (!body.trim()) return;
+    usePanelDrafts.getState().drop(sessionId, field);
+    onSave(body.trim());
+  };
+  const cancel = () => {
+    usePanelDrafts.getState().drop(sessionId, field);
+    onCancel();
+  };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.key === 'Enter' && modKey(event)) {
       event.preventDefault();
@@ -26,16 +41,20 @@ export function CommentEditor({ target, initial = '', onSave, onCancel }: { targ
       // Not on to the panel or the session: Escape here is only for this comment.
       event.preventDefault();
       event.stopPropagation();
-      onCancel();
+      cancel();
     }
   };
   return (
     <div className={BLOCK} data-diff-comment-editor>
       <div className="rounded-lg border border-border bg-card p-2">
         <label className="flex flex-col gap-1">
-          <span className="text-meta text-muted">Comment on {heading(target).toLowerCase()}</span>
+          <span className="text-meta text-muted">
+            Comment on {heading(target).toLowerCase()}
+            {stale && ', changed since'}
+          </span>
           <textarea
-            autoFocus
+            autoFocus={focus}
+            onFocus={onFocus}
             rows={3}
             value={body}
             maxLength={MAX_COMMENT_LENGTH}
@@ -47,7 +66,7 @@ export function CommentEditor({ target, initial = '', onSave, onCancel }: { targ
           />
         </label>
         <div className="mt-1.5 flex justify-end gap-1.5">
-          <Button size="sm" onClick={onCancel} kbd="Esc">
+          <Button size="sm" onClick={cancel} kbd="Esc">
             Cancel
           </Button>
           <Button size="sm" variant="primary" onClick={save} disabled={!body.trim()} kbd="⌘↵" data-diff-comment-save>

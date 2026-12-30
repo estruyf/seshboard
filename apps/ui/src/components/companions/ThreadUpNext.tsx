@@ -7,6 +7,7 @@ import { isActiveHost, useHosts } from '../../state/hostsStore.ts';
 import { useLimits } from '../../state/limitsStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import { useMidTurnRepliesSync } from '../../state/midTurnReplies.ts';
+import { askingTrust } from '../../state/repoTrust.ts';
 import { useUpNext } from '../../state/upNextStore.ts';
 import { UpNext, type UpNextActions } from '../composer/UpNext.tsx';
 import { sessionUpNext } from '../composer/upNext.ts';
@@ -69,12 +70,12 @@ export function ThreadUpNext({
         .catch((e: Error) => onError(`Could not remove the message: ${e.message}`)),
     sendNow: (message) =>
       void allowed()
-        .then((go) => (go ? client?.call('session.queue.sendNow', { sessionId: job, id: message.id }) : undefined))
+        .then((go) => (go && client ? askingTrust(client, () => client.call('session.queue.sendNow', { sessionId: job, id: message.id })) : undefined))
         .catch((e: Error) => onError(`Could not send the message: ${e.message}`)),
     move: (id, toIndex) => void client?.call('session.queue.move', { sessionId: job, id, toIndex }).catch(() => {}),
     resume: () =>
       void allowed()
-        .then((go) => (go ? client?.call('session.queue.resume', { sessionId: job }) : undefined))
+        .then((go) => (go && client ? askingTrust(client, () => client.call('session.queue.resume', { sessionId: job })) : undefined))
         .catch((e: Error) => onError(`Could not send the next message: ${e.message}`)),
   });
   if (queue.length === 0) return null;

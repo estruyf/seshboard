@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useContext, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { RpcError, type McpAppCall } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { useDrafts } from '../../state/draftsStore.ts';
@@ -11,6 +11,7 @@ import { ToolDetails, type ToolItem } from './ToolDetails.tsx';
 import { toolSummary } from './toolSummary.ts';
 import { useDark } from './VisualBlock.tsx';
 import { MAX_VISUAL_HEIGHT, mcpAppStyleVariables } from './visuals.ts';
+import { DetailedChatContext } from '../detailed/DetailedChatContext.ts';
 import { openWebLink } from '../../state/browserActions.ts';
 
 /** The height each app drew at, by its tool call, so one scrolled away and back keeps its room while it loads again. */
@@ -98,8 +99,10 @@ function McpAppFrame({ item, app, title, sessionId }: { item: ToolItem; app: Mcp
 
   // What the host reads when the page asks: always the latest. The transcript hands over fresh copies of the same call
   // as it updates, so the host never restarts for those.
-  const latest = useRef({ dark, client, result: app.result, input: item.input, name: item.name });
-  latest.current = { dark, client, result: app.result, input: item.input, name: item.name };
+  // In a companion's chat its links open beside that chat, also from a session shown in a thread.
+  const browser = useContext(DetailedChatContext)?.chat ?? sessionId;
+  const latest = useRef({ browser, dark, client, result: app.result, input: item.input, name: item.name });
+  latest.current = { browser, dark, client, result: app.result, input: item.input, name: item.name };
 
   // The host, for the page at this address; it goes (and asks the page to wrap up) with the address or the view.
   const url = page.state === 'ready' ? page.url : null;
@@ -143,7 +146,7 @@ function McpAppFrame({ item, app, title, sessionId }: { item: ToolItem; app: Mcp
         }
       },
       readResource: (uri) => engine().call('mcpApp.resource', { sessionId, server: app.server, uri, callId: app.callId }),
-      openLink: (link) => openWebLink(link, sessionId),
+      openLink: (link) => openWebLink(link, latest.current.browser),
       message: (text) => useDrafts.getState().requestQuote(sessionId, text, { plain: true }),
       resize(next) {
         heights.set(item.id, next);

@@ -44,6 +44,23 @@ describe('text and chips put in a message box', () => {
     expect([drafts, quote, focus]).toEqual([{}, null, null]);
   });
 
+  it('takes pictures to the box, and to a window of its own without bringing it to the front when not asked', () => {
+    const images = [{ type: 'image' as const, mediaType: 'image/png' as const, data: 'aGk=' }];
+    fillBox('s1', { text: '', items: [], images }, true);
+    expect(useDrafts.getState().images).toMatchObject({ key: 's1', images });
+    useDrafts.setState({ images: null });
+    usePopouts.getState().setIds(['s1']);
+    fillBox('s1', { text: '', items: [], images }, true, false);
+    expect(bridge.browserToMessage).toHaveBeenCalledWith({ kind: 'text', text: '', items: [], soft: true, images, front: false }, 's1');
+    expect(bridge.showSession).not.toHaveBeenCalled();
+    expect(useDrafts.getState().images).toBeNull();
+    // In that window: they wait in the box, which leaves the focus where it is, as the main window does.
+    usePopouts.getState().setIds([]);
+    useDrafts.setState({ focus: null });
+    fillBox('s1', { text: '', items: [], images }, true, false);
+    expect([useDrafts.getState().images?.key, useDrafts.getState().focus]).toEqual(['s1', null]);
+  });
+
   it('reach a companion whose chat has its own window', async () => {
     const companion = { id: 'c1', name: 'Nova', sessionId: 's1' } as ReturnType<typeof useCompanions.getState>['companions'][number];
     useCompanions.setState({ companions: [companion] });

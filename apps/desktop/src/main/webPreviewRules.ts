@@ -97,12 +97,16 @@ export interface WebviewAttach {
   partition?: string;
 }
 
+/** Whether a page's passkey requests can only wait (docs/browser.md, Passkeys): Windows has a passkey window of its own. */
+export const lacksPasskeys = (platform: NodeJS.Platform): boolean => platform !== 'win32';
+
 /** What every page in a `<webview>` runs with, whatever the tag asked for. */
 export function guardPreferences(preferences: Electron.WebPreferences, partition: string): void {
   delete preferences.preload;
   preferences.sandbox = true;
   preferences.contextIsolation = true;
   preferences.nodeIntegration = false;
+  // With it, Electron sends main's environment to the process of every frame, ads' too (docs/browser.md, Passkeys).
   preferences.nodeIntegrationInSubFrames = false;
   preferences.webSecurity = true;
   preferences.partition = partition;

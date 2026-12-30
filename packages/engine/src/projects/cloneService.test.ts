@@ -5,7 +5,7 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { CloneProgress } from '@seshboard/protocol';
 import type { AppStateStore, JsonValue } from '../db/appState.ts';
 import { git } from '../git/gitChanges.ts';
-import { CloneService, trustNeededError } from './cloneService.ts';
+import { ASK_TRUST_KEY, CloneService, trustNeededError } from './cloneService.ts';
 
 /** A path in the home folder as the service says it, with this platform's separator (`~\Developer\x` on Windows). */
 const inHome = (...parts: string[]) => ['~', ...parts].join(sep);
@@ -65,8 +65,9 @@ async function setup(options: { signedIn?: boolean; hang?: boolean; source?: boo
   const added: string[] = [];
   const events: CloneProgress[] = [];
   const settings: unknown[] = [];
+  const appState = memoryState();
   const service = new CloneService({
-    appState: memoryState(),
+    appState,
     home: root,
     env: async () => ({ FAKE_GH_LOG: ghLog, FAKE_SOURCE: source, FAKE_GH_SIGNED_IN: options.signedIn ? '1' : '0', FAKE_GH_HANG: options.hang ? '1' : '0' }),
     gh: { file: process.execPath, args: [ghScript] },
@@ -79,7 +80,7 @@ async function setup(options: { signedIn?: boolean; hang?: boolean; source?: boo
   });
   const ended = (jobId: string) => until(() => events.some((e) => e.jobId === jobId && e.state !== 'running')).then(() => events.filter((e) => e.jobId === jobId).at(-1)!);
   const ghCalls = () => readFileSync(ghLog, 'utf8').trim().split('\n').filter(Boolean);
-  return { root, folder, service, added, events, settings, ended, ghCalls };
+  return { root, folder, service, appState, added, events, settings, ended, ghCalls };
 }
 
 async function until(check: () => boolean, ms = 10_000) {
@@ -154,6 +155,24 @@ describe('Clone from GitHub', () => {
     expect(trustNeededError(service.trustNeeded(target)!)).toMatchObject({ code: 'TRUST_NEEDED', details: { root: target, brings } });
     service.trust(target);
     expect(service.trustNeeded(target)).toBeNull();
+  });
+
+  it('asks once about every folder that brings something when the list of clones was lost', async () => {
+    const { service, folder, ended, appState } = await setup();
+    service.setSettings({ enabled: true, folder });
+    await service.start('j1', 'acme/payments', 'payments', { askTrust: false });
+    await ended('j1');
+    const target = join(folder, 'payments');
+    expect(service.trustNeeded(target)).toBeNull();
+    appState.set(ASK_TRUST_KEY, []);
+    expect(service.trustNeeded(join(target, 'src'), target)).toMatchObject({ root: target });
+    expect(service.trustNeeded(folder)).toBeNull();
+    // Asking about a folder that brings nothing answers nothing, and an answer for the folder it is in isn't one for a clone.
+    expect(appState.get(ASK_TRUST_KEY)).toEqual([]);
+    service.trust(folder);
+    expect(service.trustNeeded(target)).toMatchObject({ root: target });
+    service.trust(target);
+    expect(service.trustNeeded(join(target, 'src'), target)).toBeNull();
   });
 
   it('lets a clone go that no longer brings anything, and never holds one cloned from a phone', async () => {

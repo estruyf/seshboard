@@ -13,6 +13,7 @@ import {
 
 import type { BlockedReason } from "./blocked.ts";
 import type { ContextItem } from "./context.ts";
+import type { ImageAttachment } from "./host.ts";
 import { DEFAULT_ATTENTION, deriveAttention, sanitizeAttention, withSoundColumn, type AttentionPrefs } from "./attention.ts";
 import { DEFAULT_AUTO_MODEL, sanitizeAutoModel, sanitizeHelperModel, type AutoModelPrefs, type HelperModel } from "./autoModel.ts";
 import { DEFAULT_CURRENCY, isCurrencyCode, type CurrencyCode } from "./costEstimate.ts";
@@ -259,7 +260,7 @@ export type BrowserTabsHandoff = Record<string, unknown>;
 export const PAGE_TAB_PREFERENCE = "seshboardTab";
 
 /** What goes to a session's message in another window: a quote of a page or an element picked on it (from its browser window), or text and chips for a session that has a window of its own, such as what a canvas composed (from the main window). `soft`: a dialog or a permission card keeps the focus. */
-export type BrowserMessageItem = { kind: "quote"; text: string; url: string } | { kind: "element"; element: PickedElement } | { kind: "text"; text: string; items: ContextItem[]; soft: boolean };
+export type BrowserMessageItem = { kind: "quote"; text: string; url: string } | { kind: "element"; element: PickedElement } | { kind: "text"; text: string; items: ContextItem[]; soft: boolean; /** Pictures for the box, as Attach images adds them (the browser extension's screenshot). */ images?: ImageAttachment[]; /** False: it only waits in the box, which doesn't take the focus. */ front?: boolean };
 
 /** A key press a pop-out hands to the main window (an app-wide shortcut: the palette, search, New session…). */
 export interface ForwardedKeys {
@@ -370,7 +371,8 @@ export interface BrowserAgentTarget {
  * doesn't know.
  */
 export type MainWindowRequest =
-  | { kind: "settings"; section: string | null }
+  /** `setting`: one setting on the page, by its id in Settings' search, brought into view. */
+  | { kind: "settings"; section: string | null; setting?: string }
   | { kind: "usage"; profileId: string | null }
   | { kind: "project"; root: string; tab: string | null }
   /** `current`: in `cwd` as it is, whatever the defaults say about a worktree (New session in this worktree). */
@@ -889,6 +891,8 @@ export interface Preferences {
   companionTabs: Record<string, CompanionTab>;
   /** How wide a companion's thread is beside its messages, in pixels. */
   companionThreadWidth: number;
+  /** The thread beside a companion's messages: at that width (side), or as wide as the messages (half). */
+  companionThreadSizing: "side" | "half";
   /** The sidebar's order (its Recent | Quickest to unblock control). */
   sidebarSort: SidebarSort;
   /** The sidebar's View button: group the sessions by state, by project or by computer. */
@@ -1043,6 +1047,7 @@ export const DEFAULT_PREFERENCES: Preferences = {
   companionRulesHintDismissed: [],
   companionTabs: {},
   companionThreadWidth: COMPANION_THREAD_WIDTH,
+  companionThreadSizing: "side",
   sidebarSort: "recent",
   sidebarGroup: "state",
   sidebarShowDone: true,
@@ -1325,6 +1330,7 @@ export function sanitizePreferences(input: unknown): Partial<Preferences> {
     out.providerOffersDismissed = [...new Set(raw.providerOffersDismissed.filter((p): p is string => typeof p === "string" && /^[a-z][a-z0-9-]{0,39}$/.test(p)))].slice(0, 20);
   if (raw.companionTabs !== undefined) out.companionTabs = sanitizeCompanionTabs(raw.companionTabs);
   if (typeof raw.companionThreadWidth === "number" && Number.isFinite(raw.companionThreadWidth)) out.companionThreadWidth = Math.round(Math.min(1600, Math.max(COMPANION_THREAD_MIN, raw.companionThreadWidth)));
+  if (oneOf(["side", "half"] as const, raw.companionThreadSizing)) out.companionThreadSizing = raw.companionThreadSizing;
   if (Array.isArray(raw.companionRulesHintDismissed))
     out.companionRulesHintDismissed = [...new Set(raw.companionRulesHintDismissed.filter((c): c is string => typeof c === "string" && c.length > 0 && c.length <= 100))].slice(-200);
   if (Array.isArray(raw.githubHintSeen))
