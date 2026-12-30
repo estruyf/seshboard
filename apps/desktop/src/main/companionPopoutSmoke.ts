@@ -229,8 +229,9 @@ export async function runSimpleCompanionWindowStep(win: BrowserWindow, deps: Com
     await js(win, `${companionRow(name)}.click()`);
     const chat = `document.querySelector('[data-current-session="${ownId}"]')`;
     const panel = `${chat}?.querySelector('[data-canvas-panel="reading-list"]')`;
-    if (!(await waitInPage(win, `!!${panel}?.querySelector('[data-canvas-trust]')`, 8_000))) return 'its canvas did not open beside its chat';
-    await js(win, `${panel}.querySelector('[data-canvas-trust]').click()`);
+    // Trusted already when the Simple chat step ran before this one.
+    if (!(await waitInPage(win, `!!${panel}?.querySelector('[data-canvas-trust]') || ${panel}?.dataset.canvasView === 'page'`, 8_000))) return 'its canvas did not open beside its chat';
+    await js(win, `${panel}.querySelector('[data-canvas-trust]')?.click()`);
     if (!(await waitInPage(win, `${panel}?.dataset.canvasView === 'page'`, 20_000))) return 'its canvas did not start';
     const { record, say, call, from } = transcriptWriter();
     from(20 * 60_000);
