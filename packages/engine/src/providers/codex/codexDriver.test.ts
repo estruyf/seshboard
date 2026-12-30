@@ -7,6 +7,7 @@ import { ProviderHosts } from '../providerHosts.ts';
 import { AppServerError } from './appServer.ts';
 import { codexDriver, codexModelOption, OWN_TOOL_TIMEOUT_SEC, type CodexDriverOptions } from './codexDriver.ts';
 import { fakeAppServer, thread } from './codexFakes.ts';
+import { REVIEW_NOT_SET } from './codexTools.ts';
 import { codexAnswer, codexPermissionRequest } from './codexPermissions.ts';
 import type { Model, ServerNotification, ServerRequest, Turn } from './protocol.ts';
 
@@ -48,7 +49,7 @@ function recorder() {
 }
 
 /** A driver over a fake app-server, with a live handler and permission cards that only record what they get. `reads`: Codex says it read the message that starts a turn. */
-function setup(extra: { reads?: boolean; turnStart?: (params: Record<string, unknown>) => unknown; steer?: () => unknown; interrupt?: (turnId: string) => unknown; compact?: () => unknown; resume?: () => unknown; models?: () => unknown; mcp?: () => unknown; terminals?: () => unknown[]; options?: Partial<CodexDriverOptions> } = {}) {
+function setup(extra: { reads?: boolean; turnStart?: (params: Record<string, unknown>) => unknown; settings?: (params: Record<string, unknown>) => unknown; steer?: () => unknown; interrupt?: (turnId: string) => unknown; compact?: () => unknown; resume?: () => unknown; models?: () => unknown; mcp?: () => unknown; terminals?: () => unknown[]; options?: Partial<CodexDriverOptions> } = {}) {
   let turns = 0;
   let started = '';
   const server: ReturnType<typeof fakeAppServer> = fakeAppServer({
@@ -62,6 +63,7 @@ function setup(extra: { reads?: boolean; turnStart?: (params: Record<string, unk
     },
     'turn/steer': () => (extra.steer?.() as never) ?? { turnId: 'turn-1' },
     'turn/interrupt': ({ turnId }) => (extra.interrupt?.(turnId) as never) ?? {},
+    'thread/settings/update': (params) => (extra.settings?.(params as never) as never) ?? {},
     'review/start': () => ({ turn: turn('turn-c'), reviewThreadId: T }),
     'thread/compact/start': () => (extra.compact?.() as never) ?? {},
     'thread/unsubscribe': () => ({}),
@@ -1779,6 +1781,64 @@ describe('codexDriver messages and settings that come at the wrong moment', () =
     h.liveEvents[0]!.state('idle');
     await tick();
     expect(h.last()).toMatchObject({ state: 'idle', error: null, queueHold: 'stopped', queue: [{ text }] });
+  });
+
+  describe('/review runs in the mode you picked', () => {
+    const readOnly = { approvalPolicy: 'on-request', sandboxPolicy: { type: 'readOnly', networkAccess: false } };
+    /** A session whose last turn ran in Auto, with Plan mode picked since. */
+    const picked = async (settings?: (params: Record<string, unknown>) => unknown) => {
+      const s = setup({ settings });
+      const session = await s.driver.start({ cwd: CWD, model: null, permissionMode: 'auto' }, recorder().events);
+      await session.send('work', []);
+      s.server.notify('turn/completed', { threadId: T, turn: { id: 'turn-1', status: 'completed' } });
+      await session.setMode('plan');
+      const from = s.server.calls.length;
+      return { ...s, session, after: () => s.server.calls.slice(from) };
+    };
+
+    it('Codex has it before the review starts, and leaves Plan mode again after it', async () => {
+      let take = () => {};
+      const { session, after, turnStarts } = await picked(() => new Promise((resolve) => (take = () => resolve({}))));
+      const sent = session.send('/review', []);
+      await vi.waitFor(() => expect(after()).toHaveLength(1));
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(after()).toEqual([{ method: 'thread/settings/update', params: expect.objectContaining({ threadId: T, ...readOnly, collaborationMode: expect.objectContaining({ mode: 'plan' }) }) }]);
+      take();
+      await sent;
+      expect(after().map((c) => c.method)).toEqual(['thread/settings/update', 'review/start']);
+      await session.setMode('auto');
+      await session.send('go on', []);
+      expect(turnStarts().at(-1)).toMatchObject({ approvalPolicy: 'never', collaborationMode: { mode: 'default' } });
+    });
+
+    it('no review starts when Codex refuses it', async () => {
+      const { session, after } = await picked(() => {
+        throw new AppServerError('unknown variant `thread/settings/update`', 'rpc', -32600);
+      });
+      await expect(session.send('/review', [])).rejects.toThrow(REVIEW_NOT_SET);
+      expect(after().map((c) => c.method)).toEqual(['thread/settings/update']);
+      expect(await session.send('hello', [])).toBeTruthy();
+    });
+
+    it('it runs in the read-only sandbox alone when Codex has no Plan mode', async () => {
+      const { session, after } = await picked((params) => {
+        if (params.collaborationMode) throw new AppServerError('unknown variant `plan`', 'rpc', -32600);
+      });
+      await session.send('/review', []);
+      expect(after().map((c) => c.method)).toEqual(['thread/settings/update', 'thread/settings/update', 'review/start']);
+      expect(after()[1]!.params).toMatchObject(readOnly);
+    });
+
+    it('no review starts when the session closes meanwhile', async () => {
+      let take = () => {};
+      const { session, after } = await picked(() => new Promise((resolve) => (take = () => resolve({}))));
+      const sent = expect(session.send('/review', [])).rejects.toThrow('This Codex session was closed');
+      await vi.waitFor(() => expect(after()).toHaveLength(1));
+      const closed = session.close();
+      take();
+      await Promise.all([sent, closed]);
+      expect(after().map((c) => c.method)).not.toContain('review/start');
+    });
   });
 
   it.each(['/compact', '/review', 'hello'])('sends nothing for %s when the session closes at the same moment', async (text) => {

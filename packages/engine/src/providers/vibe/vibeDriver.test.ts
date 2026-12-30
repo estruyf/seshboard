@@ -921,6 +921,21 @@ describe('vibeDriver', () => {
     await session.close();
   });
 
+  it('has the last one before the message when you pick another while Vibe takes the first', async () => {
+    const { server, driver, calls } = setup();
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'bypassPermissions' }, recorder().events);
+    server.exit();
+    server.setHandler('session/resume', async () => (await session.setMode('acceptEdits'), state(S) as never));
+    server.setHandler('session/approvalPolicy/update', async ({ approvalPolicy }) => {
+      if (approvalPolicy === 'accept-edits') await session.setMode('default');
+      return {};
+    });
+    await session.send('one', []);
+    expect(calls('session/approvalPolicy/update').map((c) => (c as { approvalPolicy: string }).approvalPolicy)).toEqual(['accept-edits', 'ask']);
+    expect(server.calls.at(-1)?.method).toBe('turn/start');
+    await session.close();
+  });
+
   it('sends nothing when it refuses that mode, and opens in it for the next message', async () => {
     const { server, driver, calls } = setup();
     const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'bypassPermissions' }, recorder().events);

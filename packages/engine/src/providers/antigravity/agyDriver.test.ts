@@ -459,6 +459,8 @@ describe('agyDriver', () => {
     fake.exit();
     refuses = 'plan';
     await expect(session.send('Two', [])).rejects.toThrow('no such mode');
+    // The next one asks for it again, and is not sent in Antigravity's own mode.
+    await expect(session.send('Two', [])).rejects.toThrow('no such mode');
     expect(prompts).toHaveLength(1);
     refuses = '';
     await session.send('Two', []);

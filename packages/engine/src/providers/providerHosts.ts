@@ -164,6 +164,8 @@ interface Host {
   early: Array<() => void>;
   /** The mode, model and effort you picked while it started: the provider gets them before the first message. */
   picked: Partial<Pick<SessionHostInfo, 'permissionMode' | 'model' | 'effort'>> | null;
+  /** Your last pick on the running session that the provider still has to answer for (an effort goes with the model). */
+  picking: Map<'mode' | 'model', Promise<void>>;
   /** The folder its provider session was started in (`info.cwd` is where it should be: they differ after a move that waits). */
   startedIn: string | null;
   /** What the provider last said fills the context, by category (Copilot's `session.usage_info`); empty when it only gives a total. */
@@ -300,10 +302,11 @@ export class ProviderHosts {
     await this.onTheWay(session.sessionId, async (way) => {
       await params.beforeFirstMessage?.(session.sessionId).catch((error: Error) => this.deps.log('warn', `Worktree setup for ${session.sessionId}: ${error.message}`));
       const message: StoredUpNext = { id: randomUUID(), text: params.prompt, attachments: params.attachments, createdAt: Date.now() };
+      const refused = await this.answered(host).then(() => false, () => true);
       // A message you sent during the setup can have a turn by now: this one waits for it.
-      if (this.current(host) && (way.stopped || host.inTurn)) {
+      if (this.current(host) && (way.stopped || refused || host.inTurn)) {
         if (host.info.state === 'starting') this.update(host, { state: 'idle' });
-        this.holdUnsent(host, message, way.stopped);
+        this.holdUnsent(host, message, way.stopped || refused);
       } else {
         try {
           await this.deliver(host, message);
@@ -416,13 +419,22 @@ export class ProviderHosts {
     const host = this.hosts.get(sessionId);
     if (!host) throw new RpcError('NOT_RUNNING', 'This session is not running in Seshboard');
     if (model && known.length && !known.some((m) => m.value === model)) throw new RpcError('INVALID', 'This provider has no such model');
-    if (host.session) await host.session.setModel(model);
-    else host.picked = { ...host.picked, model, effort: null };
-    // It closed meanwhile: the one that runs now takes it.
-    if (!this.current(host)) return this.setModel(sessionId, model);
     // Another model starts on its own default effort.
-    this.deps.settings?.set(sessionId, { model, effort: null });
-    this.update(host, { model, effort: null });
+    const change = { model, effort: null };
+    const taken = () => {
+      this.deps.settings?.set(sessionId, change);
+      this.update(host, change);
+    };
+    if (!host.session) {
+      host.picked = { ...host.picked, ...change };
+      return taken();
+    }
+    await this.pick(host, 'model', async () => {
+      if (this.current(host)) await host.session!.setModel(model);
+      // It closed meanwhile: the one that runs now takes it.
+      if (!this.current(host)) return this.setModel(sessionId, model);
+      taken();
+    });
   }
 
   /**
@@ -441,16 +453,48 @@ export class ProviderHosts {
     const levels = model ? (await this.knownModels(asked?.adapter ?? this.adapterOf(this.deps.profileOf(sessionId)))).find((m) => m.value === model)?.efforts : undefined;
     const host = this.hosts.get(sessionId);
     if (effort && levels && !levels.includes(effort)) throw new RpcError('INVALID', 'This model has no such effort');
-    if (host?.session) {
-      if (!host.session.setEffort) throw new RpcError('UNSUPPORTED', 'This provider has no effort setting');
-      await host.session.setEffort(effort).catch((error: Error) => {
-        throw new RpcError('PROVIDER_FAILED', error.message);
-      });
+    const taken = () => {
+      if (host) this.update(host, { effort });
+      this.deps.settings?.set(sessionId, { effort });
+    };
+    if (!host?.session) {
+      if (host) host.picked = { ...host.picked, effort };
+      return taken();
+    }
+    if (!host.session.setEffort) throw new RpcError('UNSUPPORTED', 'This provider has no effort setting');
+    await this.pick(host, 'model', async () => {
+      if (this.current(host))
+        await host.session!.setEffort!(effort).catch((error: Error) => {
+          throw new RpcError('PROVIDER_FAILED', error.message);
+        });
       // It closed meanwhile: the one that runs now takes it.
       if (!this.current(host)) return this.setEffort(sessionId, effort);
-    } else if (host) host.picked = { ...host.picked, effort };
-    if (host) this.update(host, { effort });
-    this.deps.settings?.set(sessionId, { effort });
+      taken();
+    });
+  }
+
+  /**
+   * Hands what you picked to the running session, once the provider answered for the pick before it: the last one is what
+   * runs, shows and is saved, in whatever order the answers would come. `last`: you picked nothing since.
+   */
+  private async pick(host: Host, kind: 'mode' | 'model', run: (last: () => boolean) => Promise<void>): Promise<void> {
+    const last = () => host.picking.get(kind) === mine;
+    const mine: Promise<void> = host.picking.get(kind)?.catch(() => {}).then(() => run(last)) ?? run(last);
+    host.picking.set(kind, mine);
+    try {
+      await mine;
+    } finally {
+      if (last()) host.picking.delete(kind);
+    }
+  }
+
+  /** Waits until the provider answered for what you picked. Fails when it refused: a turn could do more than you allowed. */
+  private async answered(host: Host): Promise<void> {
+    try {
+      while (host.picking.size) await Promise.all(host.picking.values());
+    } catch (error) {
+      throw new RpcError('PROVIDER_FAILED', `${PROVIDER_NAMES[host.adapter.id]} refused what you picked, so nothing was sent: ${(error as Error).message}`);
+    }
   }
 
   /**
@@ -664,25 +708,33 @@ export class ProviderHosts {
     // Saved before the provider has it: a start from here on (not running, or closed meanwhile) reads it.
     this.deps.settings?.set(sessionId, { permissionMode: mode });
     if (!host) return;
-    if (!host.session) host.picked = { ...host.picked, permissionMode: mode };
-    try {
-      await host.session?.setMode(mode);
-    } catch (error) {
-      // Closed meanwhile: no error, as the pick stands. The next start is in it, and that is where the provider confirms or
-      // refuses it. The mode from before could allow more than you want now.
-      if (!this.current(host)) return;
-      // Refused: it goes on in the mode it has, unless you picked another one since.
-      if (this.deps.settings?.get(sessionId)?.permissionMode === mode) this.deps.settings.set(sessionId, { permissionMode: host.info.permissionMode });
-      throw error;
+    if (!host.session) {
+      host.picked = { ...host.picked, permissionMode: mode };
+      return this.update(host, { permissionMode: mode });
     }
-    if (this.current(host)) this.update(host, { permissionMode: mode });
+    await this.pick(host, 'mode', async (last) => {
+      // Closed meanwhile (here and below): no error, as the pick stands. The next start is in it, and that is where the
+      // provider confirms or refuses it. The mode from before could allow more than you want now.
+      if (!this.current(host)) return;
+      try {
+        await host.session!.setMode(mode);
+      } catch (error) {
+        if (!this.current(host)) return;
+        // Refused: it goes on in the mode it has, unless you picked another one since.
+        if (last()) this.deps.settings?.set(sessionId, { permissionMode: host.info.permissionMode });
+        throw error;
+      }
+      if (this.current(host)) this.update(host, { permissionMode: mode });
+    });
   }
 
   /**
    * Hands over what you picked while the session started, before anything can send it a message. One the provider refuses
-   * ends the start, as a turn could do more than you allowed: the message comes back, and the next start is in your pick.
+   * ends the start, as a turn could do more than you allowed: the message comes back, and the next start is in the mode
+   * you picked. It has the model and effort from before (`had`): no start would work with a model the provider refuses,
+   * and you can't pick another one until it runs.
    */
-  private async applyPicks(host: Host, session: DriverSession): Promise<void> {
+  private async applyPicks(host: Host, session: DriverSession, had: Pick<SessionHostInfo, 'model' | 'effort'>): Promise<void> {
     // Not once it was closed: what you picked since is saved, and must not be undone.
     for (let pick = host.picked; pick && this.current(host); pick = host.picked) {
       // Again: what the provider said while it started can have replaced it.
@@ -694,6 +746,10 @@ export class ProviderHosts {
         // Another model has its own default effort already.
         if (pick.effort || (pick.effort === null && pick.model === undefined)) await session.setEffort?.(pick.effort);
       } catch (error) {
+        if (this.current(host)) {
+          this.deps.settings?.set(host.info.sessionId, had);
+          this.update(host, had);
+        }
         await this.letGo(host.info.sessionId, session);
         throw new Error(`${PROVIDER_NAMES[host.adapter.id]} refused what you picked while the session started: ${(error as Error).message}`);
       }
@@ -1056,10 +1112,13 @@ export class ProviderHosts {
     return new RpcError('PROVIDER_FAILED', (error as Error).message, blockedDetails(blocked));
   }
 
-  /** The session's host: the one running, the one being started, or a new start (a resume). */
+  /**
+   * The session's host: the one running, the one being started, or a new start (a resume). Between turns with what you
+   * picked, or it fails: what comes next can start one.
+   */
   private hostFor(sessionId: string): Promise<Host> {
     const host = this.hosts.get(sessionId);
-    if (host?.session) return Promise.resolve(host);
+    if (host?.session) return host.inTurn ? Promise.resolve(host) : this.answered(host).then(() => host);
     return this.start(sessionId, (live) => this.resume(sessionId, live));
   }
 
@@ -1106,7 +1165,7 @@ export class ProviderHosts {
     let session: DriverSession;
     try {
       session = await adapter.driver.start({ cwd, model, effort, permissionMode, resume: sessionId, readOnly: host.readOnly, ...(this.unattended.has(sessionId) ? { unattended: true } : {}), ...(await this.ownServers(host)), ...this.appended(host), ...this.noteFor(host), ...this.memoryFor(adapter) }, this.eventsFor(host));
-      await this.applyPicks(host, session);
+      await this.applyPicks(host, session, { model, effort });
     } catch (error) {
       if (!live()) throw new RpcError('NOT_RUNNING', CLOSED);
       this.hosts.delete(sessionId);
@@ -1219,6 +1278,11 @@ export class ProviderHosts {
   private async next(host: Host, now = false): Promise<void> {
     const limited = () => !!this.deps.limits?.of(host.info.profileId);
     if (!this.current(host) || host.inTurn || !host.queue.length || !host.session || (!now && (host.info.queueHold || limited()))) return;
+    if (host.picking.size) {
+      if (await this.answered(host).then(() => true, () => false)) return this.next(host, now);
+      // Refused: it waits for you.
+      return host.inTurn || !host.queue.length ? undefined : this.update(host, { queueHold: 'error' });
+    }
     const message = host.queue.shift()!;
     this.queueChanged(host);
     try {
@@ -1292,6 +1356,7 @@ export class ProviderHosts {
       appendSystem: null,
       early: [],
       picked: null,
+      picking: new Map(),
       contextCategories: [],
       limitStop: null,
       startedIn: null,
@@ -1451,7 +1516,8 @@ export class ProviderHosts {
         // Don't ask runs in the agent's own asking mode, so the agent reports that one: the session stays in Don't ask.
         if (host.info.permissionMode === 'dontAsk' && mode === 'default') return;
         // A new session has no id yet while its driver starts: `create` saves the mode it ends up with.
-        if (id()) this.deps.settings?.set(id(), { permissionMode: mode });
+        // One you picked that the provider still has to answer for stays the saved one.
+        if (id() && !host.picking.has('mode')) this.deps.settings?.set(id(), { permissionMode: mode });
         this.update(host, { permissionMode: mode });
       },
       compacting: (on: boolean) => {

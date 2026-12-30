@@ -9,7 +9,7 @@ import { codexInput } from './codexInput.ts';
 import { codexItemId } from './codexEvents.ts';
 import { CODEX_THREADLESS_NOTES, codexCardId, CodexLive } from './codexLive.ts';
 import { CODEX_MODES, codexModeOf, codexModeSettings, modeOfSettings, reasoningSummary, sandboxPolicy, workspaceWriteConfig } from './codexModes.ts';
-import { COMPACT_COMMAND, codexCapabilities, configuredMcp, isCompact, isCompactWithMore, MCP_RECONNECT_BUSY, MCP_RECONNECT_NOT_LOADED, MCP_TOGGLE_REFUSED, COMPACT_NO_INSTRUCTIONS, COMPACT_NOT_STEERED, codexBackgroundTasks, REVIEW_COMMAND, REVIEW_NO_IMAGES, REVIEW_NOT_STEERED, reviewTarget } from './codexTools.ts';
+import { COMPACT_COMMAND, codexCapabilities, configuredMcp, isCompact, isCompactWithMore, MCP_RECONNECT_BUSY, MCP_RECONNECT_NOT_LOADED, MCP_TOGGLE_REFUSED, COMPACT_NO_INSTRUCTIONS, COMPACT_NOT_STEERED, codexBackgroundTasks, REVIEW_COMMAND, REVIEW_NO_IMAGES, REVIEW_NOT_SET, REVIEW_NOT_STEERED, reviewTarget } from './codexTools.ts';
 import { codexAnswer, codexPermissionRequest, codexPlanCard } from './codexPermissions.ts';
 import { CodexUsage, codexLimitStop } from './codexUsage.ts';
 import type { CollaborationMode, HookMetadata, McpServerStatus, Methods, Model, ServerNotification, ServerRequest, SkillMetadata, ThreadItem, ThreadStartResponse, TurnStartParams, UserInput, WorkspaceWriteConfig } from './protocol.ts';
@@ -1023,34 +1023,40 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
         else unread.delete(clientId);
       };
 
+      /** A request that tells Codex what the session runs with now (`turnSettings`), and what Codex knows once it took it. */
+      const withSettings = async <T>(request: (turn: Awaited<ReturnType<typeof turnSettings>>) => Promise<T>): Promise<T> => {
+        // What this turn says of them: picked again meanwhile, the next turn says it.
+        const asked = { model, effort };
+        const turn = await turnSettings();
+        if (closed) throw new Error(CLOSED);
+        if (!loaded) throw new Error(CRASHED);
+        let answer: T;
+        try {
+          answer = await request(turn);
+        } catch (error) {
+          // Plan mode is experimental: a Codex that refuses it runs the turn in the read-only sandbox alone, in this process.
+          if (!turn.collaborationMode || !refusesPlanMode(error)) throw error;
+          const { collaborationMode: _dropped, ...without } = turn;
+          // Only a request that then works shows it was Plan mode Codex refused.
+          answer = await request(without);
+          refusedPlanIn = server.pid();
+          if (sent) sent.mode = 'default';
+          planTurn = false;
+          log('warn', `Codex refused Plan mode (${(error as Error).message}): it runs in the read-only sandbox instead`);
+        }
+        // What this request said: the mode can have changed since, and one that says nothing changes nothing.
+        if (noPlanMode()) planSent = false;
+        else if (turn.collaborationMode) planSent = turn.collaborationMode.mode === 'plan';
+        if (model === asked.model) modelChanged = false;
+        if (effort === asked.effort) effortChanged = false;
+        return answer;
+      };
+
       const startTurn = async (input: UserInput[], clientId: string) => {
         starting++;
         try {
-          // What this turn says of them: picked again meanwhile, the next turn says it.
-          const asked = { model, effort };
-          const turn = await turnSettings();
-          if (closed) throw new Error(CLOSED);
-          if (!loaded) throw new Error(CRASHED);
-          let started: { id: string };
-          try {
-            ({ turn: started } = await server.request('turn/start', { threadId, input, clientUserMessageId: clientId, ...turn }));
-          } catch (error) {
-            // Plan mode is experimental: a Codex that refuses it runs the turn in the read-only sandbox alone, in this process.
-            if (!turn.collaborationMode || !refusesPlanMode(error)) throw error;
-            const { collaborationMode: _dropped, ...without } = turn;
-            // Only a turn that then starts shows it was Plan mode Codex refused.
-            ({ turn: started } = await server.request('turn/start', { threadId, input, clientUserMessageId: clientId, ...without }));
-            refusedPlanIn = server.pid();
-            if (sent) sent.mode = 'default';
-            planTurn = false;
-            log('warn', `Codex refused Plan mode (${(error as Error).message}): it runs in the read-only sandbox instead`);
-          }
+          const { turn: started } = await withSettings((turn) => server.request('turn/start', { threadId, input, clientUserMessageId: clientId, ...turn }));
           turnKnown(started.id);
-          // What this message said: the mode can have changed since, and one that says nothing changes nothing.
-          if (noPlanMode()) planSent = false;
-          else if (turn.collaborationMode) planSent = turn.collaborationMode.mode === 'plan';
-          if (model === asked.model) modelChanged = false;
-          if (effort === asked.effort) effortChanged = false;
           // The same turn again: it joined it.
           if (started.id !== startedTurn) starter = clientId;
           startedTurn = started.id;
@@ -1138,7 +1144,8 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
             }
             return `codex-compact-${randomUUID()}`;
           }
-          // Review: a turn of its own, in the thread, on what the thread was last set to. It starts as any turn does.
+          // Review: a turn of its own, in the thread, on what the thread was last set to. `review/start` takes no settings,
+          // so Codex has yours first, or no review runs: it could do more than you allow now. It starts as any turn does.
           const review = reviewTarget(text);
           if (review) {
             if (attachments.length) throw new Error(REVIEW_NO_IMAGES);
@@ -1146,13 +1153,20 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
             starting++;
             reviewing = true;
             try {
+              await withSettings((turn) => server.request('thread/settings/update', { threadId, ...turn })).catch((error: unknown) => {
+                if (!(error instanceof AppServerError) || error.code !== 'rpc') throw error;
+                log('warn', `Codex refused the settings for a review: ${error.message}`);
+                throw new Error(REVIEW_NOT_SET);
+              });
+              if (closed) throw new Error(CLOSED);
+              if (!loaded) throw new Error(CRASHED);
               const { turn } = await server.request('review/start', { threadId, target: review, delivery: 'inline' });
               // Its turn may start after the answer, or may have already.
               if (reviewing) live.withoutPrompt?.(turn.id);
               startedTurn = turn.id;
               turnKnown(turn.id);
             } finally {
-              starting--;
+              if (!--starting) sentBefore.length = 0;
               reviewing = false;
             }
             return `codex-review-${randomUUID()}`;
