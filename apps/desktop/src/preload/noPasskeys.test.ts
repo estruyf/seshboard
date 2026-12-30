@@ -12,7 +12,7 @@ class CredentialsContainer {
 }
 class PublicKeyCredential {
   static isConditionalMediationAvailable = () => Promise.resolve(true);
-  static getClientCapabilities = () => Promise.resolve({ conditionalGet: true, hybridTransport: true, passkeyPlatformAuthenticator: true, relatedOrigins: true });
+  static getClientCapabilities = () => Promise.resolve({ conditionalCreate: true, conditionalGet: true, hybridTransport: true, immediateGet: true, passkeyPlatformAuthenticator: true, relatedOrigins: true, userVerifyingPlatformAuthenticator: true });
 }
 let credentials: CredentialsContainer;
 
@@ -62,7 +62,7 @@ it('leaves a request that was cancelled already to Chromium, which gives its rea
 it('says there are no passkeys, keeps the other abilities, and still looks native', async () => {
   const page = globalThis as unknown as { PublicKeyCredential: typeof PublicKeyCredential };
   expect(await page.PublicKeyCredential.isConditionalMediationAvailable()).toBe(false);
-  expect(await page.PublicKeyCredential.getClientCapabilities()).toMatchObject({ conditionalGet: false, hybridTransport: false, passkeyPlatformAuthenticator: false, relatedOrigins: true });
+  expect(await page.PublicKeyCredential.getClientCapabilities()).toEqual({ conditionalCreate: false, conditionalGet: false, hybridTransport: false, immediateGet: false, passkeyPlatformAuthenticator: false, relatedOrigins: true, userVerifyingPlatformAuthenticator: false });
   expect(Function.prototype.toString.call(credentials.get)).toContain('[native code]');
 });
 

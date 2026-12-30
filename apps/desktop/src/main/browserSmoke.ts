@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { BrowserWindow, ipcMain, session, webContents, type WebContents } from 'electron';
 import { setFieldValue, until, waitInPage } from './pageDriver.ts';
 import type { BrowserToolRequest, BrowserToolResult } from '@seshboard/protocol/bridge';
-import type { BrowserSearchEngine } from '@seshboard/protocol/client';
+import { WEB_PREVIEW_PARTITION, type BrowserSearchEngine } from '@seshboard/protocol/client';
 import { MOD_KEY_PROPERTY, platformModifiers } from './smokeKeys.ts';
 import { isSessionPage, runPageMenuEntry } from './webPreview.ts';
 
@@ -1204,10 +1204,11 @@ export async function runBrowserPaletteStep(win: BrowserWindow, deps: BrowserSmo
   if (!(await until(() => !page.isAudioMuted(), 3_000))) return 'Unmute tab did not unmute the page';
 
   // A sized window.open (a sign-in) opens a real window that keeps window.opener; it closes again.
-  const before = new Set(BrowserWindow.getAllWindows().map((w) => w.id));
-  await page.executeJavaScript("window.__popup = window.open('/two', 'signin', 'width=400,height=400'); !!window.__popup", true);
   let popup: BrowserWindow | undefined;
-  if (!(await until(() => (popup = BrowserWindow.getAllWindows().find((w) => !before.has(w.id) && !w.isDestroyed())) !== undefined, 5_000))) return 'a sized window.open opened no window';
+  // Not any new window: the Quick start panel is made by itself, a moment after the app started.
+  page.once('did-create-window', (opened) => (popup = opened));
+  await page.executeJavaScript("window.__popup = window.open('/two', 'signin', 'width=400,height=400'); !!window.__popup", true);
+  if (!(await until(() => popup !== undefined, 5_000))) return 'a sized window.open opened no window';
   const opener = await popup!.webContents.executeJavaScript('!!window.opener').catch(() => false);
   popup!.destroy();
   if (opener !== true) return 'the sign-in window lost window.opener';
@@ -1581,7 +1582,10 @@ export async function runBrowserStopStep(win: BrowserWindow, deps: BrowserSmokeD
  * does the sign-in window it opens. Main takes no message from either. On Windows the system's own passkey window answers.
  */
 export async function runBrowserPasskeysStep(win: BrowserWindow, deps: BrowserSmokeDeps): Promise<string> {
-  if (process.platform === 'win32') return 'ok: not on Windows, which has passkeys of its own';
+  // `lacksPasskeys`: Windows asks for a passkey in a window of its own.
+  const told = session.fromPartition(WEB_PREVIEW_PARTITION).getPreloadScripts().length > 0;
+  if (told !== (process.platform !== 'win32')) return `the pages are ${told ? '' : 'not '}told that there are no passkeys`;
+  if (!told) return 'ok: not on Windows, which has passkeys of its own';
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const url = await site();
   const address = '[data-browser-view] [data-browser-address]';
@@ -1597,9 +1601,10 @@ export async function runBrowserPasskeysStep(win: BrowserWindow, deps: BrowserSm
   try {
     if (!(await until(() => pageWithTitle('Smoke passkeys') !== undefined, 10_000))) return 'the page did not load';
     const page = pageWithTitle('Smoke passkeys')!;
-    const before = new Set(BrowserWindow.getAllWindows().map((w) => w.id));
+    // Not any new window: the Quick start panel is made by itself, a moment after the app started.
+    page.once('did-create-window', (opened) => (popup = opened));
     await page.executeJavaScript("window.open('/passkeys', 'signin', 'width=400,height=400'); 1", true);
-    if (!(await until(() => (popup = BrowserWindow.getAllWindows().find((w) => !before.has(w.id) && !w.isDestroyed())) !== undefined && popup.webContents.getTitle() === 'Smoke passkeys', 5_000))) return 'the sign-in window did not open';
+    if (!(await until(() => popup?.webContents.getTitle() === 'Smoke passkeys', 5_000))) return 'the sign-in window did not open';
     for (const [where, contents] of [['page', page], ['sign-in window', popup!.webContents]] as const) {
       const heard = String(await contents.executeJavaScript('window.passkey'));
       if (heard !== 'false, false, NotAllowedError') return `the ${where} heard: ${heard}`;
