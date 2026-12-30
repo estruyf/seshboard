@@ -71,7 +71,7 @@ export function DutiesSection({ companion }: { companion: NamedCompanion }) {
         </ul>
       )}
       {adding !== null && !proposal && <AddDutyBox companion={companion} initial={adding} onCancel={() => setAdding(null)} onProposal={(p) => (setProposal(p), setAdding(null))} />}
-      {proposal && <DutyForm companion={companion} mode="new" initial={{ ...proposal, on: true }} reasons={proposal.reasons} addRepos={proposal.repos} onDone={() => setProposal(null)} />}
+      {proposal && <DutyForm companion={companion} mode="new" initial={{ ...proposal, on: true }} reasons={proposal.reasons} addRepos={proposal.repos} onDone={() => setProposal((now) => (now === proposal ? null : now))} />}
       {adding === null && !proposal && (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <Button size="sm" icon={<Plus size={13} aria-hidden />} onClick={() => setAdding('')} data-companion-duty-add>
