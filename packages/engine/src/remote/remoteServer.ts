@@ -141,6 +141,10 @@ export interface RemoteServerOptions {
   log(level: 'info' | 'warn' | 'error', message: string): void;
   /** A phone connected or went away. */
   onConnections?(connections: RemoteConnection[]): void;
+  /** What a device's events pass before they are sent (`appEvents`); null for one that gets them all. Asked once per connection. */
+  filterEvents?(device: RemoteDevice): ((name: string, payload: unknown) => unknown) | null;
+  /** A device pairs again with its key as something else (a companion's app, or no longer one): what it was ends first. */
+  onReplaced?(deviceId: string): void;
   /** A device was paired, maybe one that was before (the same key). */
   onPaired?(deviceId: string): void;
   /** An address started or stopped waiting after refused attempts (`blocked()` changed). */
@@ -161,6 +165,25 @@ const MAX_FRAME = 65_535 + 3;
 export const MAX_STREAMS = 64;
 /** The longest first frame of a stream, which says what it is for. */
 const MAX_STREAM_REQUEST = 4096;
+/** What a companion's app is told this computer takes: what its chat shows (`appAccess.ts` decides what it may ask). */
+const APP_FEATURES = [
+  REMOTE_FEATURE_ATTACHMENTS,
+  REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY,
+  REMOTE_FEATURE_QUEUE_SEND_NOW,
+  REMOTE_FEATURE_QUEUE_MOVE,
+  REMOTE_FEATURE_LIMITS,
+  REMOTE_FEATURE_PUSH_KEY,
+  REMOTE_FEATURE_PUSH_AWAY,
+  REMOTE_FEATURE_FILES,
+  REMOTE_FEATURE_APPROVAL_CARDS,
+  REMOTE_FEATURE_APPROVAL_CHOICES,
+  REMOTE_FEATURE_ELICITATION_FORMS,
+  REMOTE_FEATURE_COMPANIONS,
+  REMOTE_FEATURE_COMPANION_CARDS,
+  REMOTE_FEATURE_COMPANION_SEEN,
+  REMOTE_FEATURE_COMPANION_OWN_ANSWER,
+  REMOTE_FEATURE_COMPANION_SIMPLE,
+];
 /** What a computer without Full access is told. */
 export const noFullAccess = (computer: string) => new RpcError('FORBIDDEN', `${computer} doesn't give this computer Full access`);
 /** WebSocket close codes the remote app understands. */
@@ -536,6 +559,7 @@ export class RemoteServer {
         this.connectionsChanged();
       },
     });
+    const filterEvent = this.options.filterEvents?.(known);
     const transport = lineTransport(stream, { maxLineLength: MAX_LINE, onProtocolError: (reason) => this.options.log('warn', `Remote connection closed: ${reason}`) });
     const rpc = serveRpc(
       remoteContract,
@@ -546,10 +570,10 @@ export class RemoteServer {
           // What this client shows is remembered for as long as it is connected, per connection: `each` and the handlers read it.
           const connection = this.connections.get(ws);
           if (connection) connection.features = new Set(client.features ?? []);
-          return { app: { version: this.options.appVersion }, device: { id: known.id, name: known.name }, computer: { name: this.computerName() }, features: [REMOTE_FEATURE_ACCESS, ...(this.options.onStream && known.kind === 'computer' ? [REMOTE_FEATURE_STREAMS, REMOTE_FEATURE_SERVERS, REMOTE_FEATURE_TERMINALS] : []), ...(known.kind === 'computer' ? [REMOTE_FEATURE_CHANGES_EDIT, REMOTE_FEATURE_FILES_BROWSE, REMOTE_FEATURE_GIT, REMOTE_FEATURE_AGENT_BROWSER, REMOTE_FEATURE_PROJECT_ICONS] : []), REMOTE_FEATURE_ATTACHMENTS, REMOTE_FEATURE_USAGE_TOKENS, REMOTE_FEATURE_ACTIVITY, REMOTE_FEATURE_BRANCHES, REMOTE_FEATURE_WORKTREE_BASE, REMOTE_FEATURE_MARK_UNREAD, REMOTE_FEATURE_STOP_ON_DONE, REMOTE_FEATURE_PUSH_KEY, REMOTE_FEATURE_PUSH_AWAY, REMOTE_FEATURE_CLONE, REMOTE_FEATURE_COSTS, REMOTE_FEATURE_LIMITS, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, REMOTE_FEATURE_THEME, REMOTE_FEATURE_STARTED_BY, REMOTE_FEATURE_SET_MINE, REMOTE_FEATURE_UPDATE, REMOTE_FEATURE_ARCHIVED, REMOTE_FEATURE_FILES, REMOTE_FEATURE_PROJECT_FILES, REMOTE_FEATURE_COMMANDS, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_ORCHESTRATOR, REMOTE_FEATURE_AUTOMATION, REMOTE_FEATURE_AGENTS, REMOTE_FEATURE_AGENT_MESSAGES, REMOTE_FEATURE_AGENT_LINKS, REMOTE_FEATURE_PAIR_BACK, REMOTE_FEATURE_AGENTS_PEER, REMOTE_FEATURE_PROVIDER_EFFORT, REMOTE_FEATURE_APPROVAL_CHOICES, REMOTE_FEATURE_APPROVAL_CARDS, REMOTE_FEATURE_ELICITATION_FORMS, REMOTE_FEATURE_AGENT_READ_STARTED, REMOTE_FEATURE_AGENT_RELAY, REMOTE_FEATURE_SEND_REOPENS, ...(this.options.companions && known.kind !== 'computer' ? [REMOTE_FEATURE_COMPANION_RELAY_ANYWHERE] : []), ...(this.options.companions ? [REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_AGENT_COMPANIONS, REMOTE_FEATURE_COMPANION_RELAY, REMOTE_FEATURE_THREAD_RELAY, REMOTE_FEATURE_COMPANION_RELAY_MODE, REMOTE_FEATURE_COMPANION_SEEN, REMOTE_FEATURE_COMPANION_PANEL, REMOTE_FEATURE_COMPANION_CHATS, REMOTE_FEATURE_COMPANION_WORK, REMOTE_FEATURE_COMPANION_CARDS, REMOTE_FEATURE_COMPANION_OWN_ANSWER, REMOTE_FEATURE_COMPANION_SIMPLE, REMOTE_FEATURE_COMPANION_THREADS] : [])], appIcon: this.options.appIcon?.() ?? DEFAULT_APP_ICON };
+          return { app: { version: this.options.appVersion }, device: { id: known.id, name: known.name }, computer: { name: this.computerName() }, ...(known.app ? { features: APP_FEATURES } : { features: [REMOTE_FEATURE_ACCESS, ...(this.options.onStream && known.kind === 'computer' ? [REMOTE_FEATURE_STREAMS, REMOTE_FEATURE_SERVERS, REMOTE_FEATURE_TERMINALS] : []), ...(known.kind === 'computer' ? [REMOTE_FEATURE_CHANGES_EDIT, REMOTE_FEATURE_FILES_BROWSE, REMOTE_FEATURE_GIT, REMOTE_FEATURE_AGENT_BROWSER, REMOTE_FEATURE_PROJECT_ICONS] : []), REMOTE_FEATURE_ATTACHMENTS, REMOTE_FEATURE_USAGE_TOKENS, REMOTE_FEATURE_ACTIVITY, REMOTE_FEATURE_BRANCHES, REMOTE_FEATURE_WORKTREE_BASE, REMOTE_FEATURE_MARK_UNREAD, REMOTE_FEATURE_STOP_ON_DONE, REMOTE_FEATURE_PUSH_KEY, REMOTE_FEATURE_PUSH_AWAY, REMOTE_FEATURE_CLONE, REMOTE_FEATURE_COSTS, REMOTE_FEATURE_LIMITS, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, REMOTE_FEATURE_THEME, REMOTE_FEATURE_STARTED_BY, REMOTE_FEATURE_SET_MINE, REMOTE_FEATURE_UPDATE, REMOTE_FEATURE_ARCHIVED, REMOTE_FEATURE_FILES, REMOTE_FEATURE_PROJECT_FILES, REMOTE_FEATURE_COMMANDS, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_ORCHESTRATOR, REMOTE_FEATURE_AUTOMATION, REMOTE_FEATURE_AGENTS, REMOTE_FEATURE_AGENT_MESSAGES, REMOTE_FEATURE_AGENT_LINKS, REMOTE_FEATURE_PAIR_BACK, REMOTE_FEATURE_AGENTS_PEER, REMOTE_FEATURE_PROVIDER_EFFORT, REMOTE_FEATURE_APPROVAL_CHOICES, REMOTE_FEATURE_APPROVAL_CARDS, REMOTE_FEATURE_ELICITATION_FORMS, REMOTE_FEATURE_AGENT_READ_STARTED, REMOTE_FEATURE_AGENT_RELAY, REMOTE_FEATURE_SEND_REOPENS, ...(this.options.companions && known.kind !== 'computer' ? [REMOTE_FEATURE_COMPANION_RELAY_ANYWHERE] : []), ...(this.options.companions ? [REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_AGENT_COMPANIONS, REMOTE_FEATURE_COMPANION_RELAY, REMOTE_FEATURE_THREAD_RELAY, REMOTE_FEATURE_COMPANION_RELAY_MODE, REMOTE_FEATURE_COMPANION_SEEN, REMOTE_FEATURE_COMPANION_PANEL, REMOTE_FEATURE_COMPANION_CHATS, REMOTE_FEATURE_COMPANION_WORK, REMOTE_FEATURE_COMPANION_CARDS, REMOTE_FEATURE_COMPANION_OWN_ANSWER, REMOTE_FEATURE_COMPANION_SIMPLE, REMOTE_FEATURE_COMPANION_THREADS] : [])] }), appIcon: this.options.appIcon?.() ?? DEFAULT_APP_ICON };
         },
       },
-      { onUnexpectedError: (method, error) => this.options.log('error', `Remote ${method} failed: ${error instanceof Error ? error.message : String(error)}`) },
+      { onUnexpectedError: (method, error) => this.options.log('error', `Remote ${method} failed: ${error instanceof Error ? error.message : String(error)}`), ...(filterEvent ? { filterEvent } : {}) },
     );
     ws.on('close', (code) => {
       rpc.dispose();
@@ -609,13 +633,17 @@ export class RemoteServer {
       'pair.request': async ({ name }) => {
         if (!claimed || asked || pairing.generation !== generation) throw new RpcError('DENIED', 'Pairing is closed');
         asked = true;
+        const app = pairing.app;
         const allowed = await pairing.ask(name, pairingCode(session.handshakeHash));
         if (!allowed) {
           this.options.log('info', `Remote: pairing ${name} was not allowed (denied, timed out or cancelled)`);
           throw new RpcError('DENIED', 'Pairing was not allowed on the computer');
         }
-        const device = this.options.devices.add(name, phoneKey, kind);
-        this.options.log('info', `Remote: paired ${name}`);
+        const before = this.options.devices.find(phoneKey);
+        if (before && (before.app?.companionId ?? null) !== (app?.companionId ?? null)) this.options.onReplaced?.(before.id);
+        // A companion's app is a page on a phone or in a browser, never Seshboard on another computer.
+        const device = this.options.devices.add(name, phoneKey, app && kind === 'computer' ? 'browser' : kind, app);
+        this.options.log('info', app ? `Remote: paired ${name} as a companion's app` : `Remote: paired ${name}`);
         this.options.onPaired?.(device.id);
         return { deviceId: device.id };
       },

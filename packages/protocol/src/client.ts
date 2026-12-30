@@ -96,6 +96,7 @@ export * from './companionRemoteJobs.ts';
 export { companionChatAccess, type CompanionChatAccess } from './remoteCompanionChat.ts';
 export * from './agentPolicy.ts';
 export * from './agentMessage.ts';
+export * from './companionAppIcon.ts';
 export * from './companionReply.ts';
 export * from './companionQuestion.ts';
 export * from './companionQueuedStart.ts';

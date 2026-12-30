@@ -2507,6 +2507,11 @@
       "page": "remote-access"
     },
     {
+      "id": "feature:companion-phone-app",
+      "name": "Use as an app on your phone: a companion's Simple chat with its own icon, name and notifications on the phone's Home Screen, from its menu, the palette or Settings › Companions; the computer gives it that one chat only, and Turn off ends it",
+      "page": "remote-access"
+    },
+    {
       "id": "feature:remote-companion-order",
       "name": "Remote app: Change order on the Companions heading (drawer and sidebar) puts the companions of all your computers in your own order, by dragging or with Move up and Move down, kept on this device; Use the default order goes back to what needs you first",
       "page": "remote-access"
@@ -6590,6 +6595,11 @@
       "id": "palette:go-to-companion:*",
       "name": "Go to <companion>",
       "page": "companions/overview"
+    },
+    {
+      "id": "palette:companion-phone-app:*",
+      "name": "Use <companion> as an app on your phone…",
+      "page": "remote-access"
     },
     {
       "id": "palette:message-companion:*",

@@ -288,6 +288,7 @@ WebSocket close codes: 4400 refused, 4403 unknown device (or a key for another e
 | `packages/protocol/src/remoteClient.ts` | The remote app's entry (`@seshboard/protocol/remote-client`): no zod |
 | `packages/engine/src/remote/devices.ts` | `remote_devices` (migration v24): name and public key only |
 | `packages/engine/src/remote/pairing.ts` | The one-time secret, the attempt limit, Allow or Deny |
+| `packages/engine/src/remote/appAccess.ts` | What a companion's app may ask and hear ([its own app](#a-companion-as-its-own-app)) |
 | `packages/engine/src/remote/remoteServer.ts` | The socket on `127.0.0.1`, the origin check, the handshakes, the backoff |
 | `packages/engine/src/remote/byteStream.ts` | Raw bytes over a socket of their own between two computers ([Streams](#streams)) |
 | `packages/engine/src/remote/sessionServers.ts` | The dev servers a session runs here ([Dev servers](#dev-servers)) |
@@ -394,6 +395,28 @@ A phone can be paired with several computers (`apps/remote/src/lib/computers.ts`
 
 - **Back to a companion is its chat.** What a tap does to the history is decided in `lib/trail.ts`: a session or companion picked in the drawer takes the place of the one under it, except over a companion, which stays under its sessions. A companion's entry names the companion, so it opens its current chat after `/clear`. `lib/companionMemory.ts` keeps each computer's companions, their earlier chats and the computer's features in localStorage (`seshboard-remote:known:<computer>`), and fills them in until that computer's own list is there. Where you left a conversation is kept while the page lives (`usePlaceLeft`).
 - **One theme for all of them.** The phone can look like one of its computers (Settings › Appearance on a phone; **Theme** in the sidebar's `⋯` menu and the palette on a wide screen, `ThemeSheet`). Each computer whose `hello` has `theme` (`REMOTE_FEATURE_THEME`) gives its theme with `theme.get` and `theme.changed`; `Computers` keeps it per computer (`theme` on `Computer`, in localStorage), so it shows while that computer is offline. The phone shows one theme for every computer, not the one on screen: the list has every computer's sessions, and the colours would change on each switch. By default it is the first computer that sent a theme (`themeComputer`), not simply the first one paired: a pairing that never connects again would keep the phone in Demo Time. A forgotten one falls back the same way, and **Demo Time** (`OWN_THEME`) keeps the phone's own look. **Sync now** asks every connected computer for `theme.get` again (`Computers.syncThemes`). The phone takes only the tokens its styles.css has (`PHONE_TOKENS`, `edge` from `overlay-border`) and only values `COLOR_PATTERN` reads (`cleanTheme`), builds the overlay shadow as the app does (`overlayShadow`, in the protocol), and puts them on `<html>`'s style for the mode shown (`themeApply.ts`: the CSP allows no `<style>` of its own), with the `theme-color` tags. **Appearance** is Match System (Auto on the Settings page and in Home's `⋯`), Light or Dark (localStorage); Light or Dark puts `data-mode` on `<html>`, which styles.css reads for Demo Time's tokens (the dark ones twice, in the media query and under `[data-mode='dark']`; a test keeps them equal), and both `theme-color` tags take that mode's background. The one on screen is kept too, so a launch paints with it before anything connects.
+
+## A companion as its own app
+
+**Use as an app on your phone…** (a companion's menu, the palette, Settings › Companions) puts one companion's Simple chat on the phone's Home Screen with its own name, icon and notifications. It is a paired device with a narrower reach, not a second system: the same handshakes, `DeviceStore`, expiry and Revoke.
+
+**Making one.** `remote.app.start` (`CompanionAppDialog.tsx`) opens a pairing offer for that companion, good for one use and 10 minutes (on an iPhone the app is on the Home Screen before it can pair). The link is `<site>/apps/#a.<engine key>.<secret>.<engine address>.<the app>`; the app's name and face are in the fragment, so they never reach the website's server. The device is stored with `app: { companionId, name }` after Allow with the same code. The app's `id` in the link is a hash of the engine's key and the companion, so another link to the same companion replaces the app on that phone. Turn off is `remote.revoke`; deleting the companion does the same.
+
+**What it reaches** is decided on the computer, in `packages/engine/src/remote/appAccess.ts`. Everything is refused (`FORBIDDEN`) unless it is in `APP_REQUESTS`, with a check that the request is about this companion or its chat; events go through `APP_EVENTS` the same way. A new request or event in the remote contract is therefore closed to apps until someone lists it. `sessions.list` is built field by field with the chat alone. A session the companion started is a line in the chat, with what it asks you, never its conversation. A picture goes only when a reply in the chat shows it, and a duty is saved only as an open card proposes it. A device that is an app can't become a computer or get Full access.
+
+**The page.** `apps/remote/app.html` (`src/companionMain.tsx`, `src/components/app/`) is a second entry of the remote app, copied by `appSitePlugin` (`vite.config.ts`) to `/apps/` and to 24 places, `/apps/1/` to `/apps/24/`. Browsers tell installed apps of one origin apart by their scope, which must not lie inside another's, and static hosting can't make a folder per companion. So a phone gives each app the first free place (`lib/appPlaces.ts`), and the address says nothing about the companion. Each place has its own manifest `id`, `scope` and `start_url`, service worker registration, push subscription, IndexedDB and `localStorage` prefix (`lib/appSite.ts`). The manifest is a `data:` address made on the phone (`lib/appManifest.ts`), with icons drawn there from the companion's face (`companionAppIcon.ts`).
+
+| | iPhone and iPad | Android (Chrome) |
+|---|---|---|
+| Storage | Each Home Screen app has its own, apart from Safari | Shared by the browser and every app of the origin |
+| When it pairs | On its first start from the Home Screen, with the link kept in its `start_url` | In the browser, before you add it |
+| The secret | Stays on the phone, good once and for 10 minutes | Never in the manifest: Chrome sends the manifest's name, icon and address to Google to build the app, and the page says so |
+
+**Notifications** go only to the app whose chat they are about (`remoteHub.ts`): each reply, and what the companion or a session it started asks. They show under the app's name and icon and open it (`app-site/sw.js`).
+
+**Offline**, an open app keeps what it shows and says the computer can't be reached. The phone keeps no messages, so a cold start shows only that line.
+
+To try it without a phone: `SESHBOARD_DEMO_SIMPLE=1 SESHBOARD_DEMO_APP=demo-coach node --experimental-transform-types scripts/remote-demo.ts` prints an app link for the demo's companion. It has to be opened on the demo's own address, since the computer checks the origin.
 
 ## Settings › Remote
 

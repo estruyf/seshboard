@@ -178,6 +178,18 @@ describe('the remote app\'s links', () => {
     expect(parseRemoteLink(connect)).toEqual({ kind: 'connect', enginePublicKey: key, address: 'https://mac.tail1.ts.net' });
   });
 
+  it("carry a companion's app, and cut or refuse what it says of itself", () => {
+    const key = generateKeyPair().publicKey;
+    const secret = newPairingSecret();
+    const of = (app: object) => parseRemoteLink(remoteLinkFragment({ kind: 'app', enginePublicKey: key, secret, address: 'https://a.example', app: { id: 'abcdefgh1234', name: 'Coach', body: 'blob', color: 'violet', ...app } }));
+    expect(of({ name: 'Coach Zoë 🚴', initial: true })).toEqual({ kind: 'app', enginePublicKey: key, secret, address: 'https://a.example', app: { id: 'abcdefgh1234', name: 'Coach Zoë 🚴', body: 'blob', color: 'violet', initial: true } });
+    expect(of({ name: 'x'.repeat(200) })).toMatchObject({ app: { name: 'x'.repeat(24) } });
+    expect(of({ name: ' \u0007 ' })).toBeNull();
+    expect(of({ id: '../../remote' })).toBeNull();
+    expect(of({ color: 'red" onload="x' })).toBeNull();
+    expect(of({ body: '<svg>' })).toBeNull();
+  });
+
   it('refuse anything else', () => {
     const key = generateKeyPair().publicKey;
     const link = (address: string) => remoteLinkFragment({ kind: 'connect', enginePublicKey: key, address });

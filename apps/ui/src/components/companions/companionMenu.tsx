@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import type { NamedCompanion } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
-import { editCompanion, pinCompanion, unpinCompanion } from '../../state/companionsStore.ts';
+import { editCompanion, pinCompanion, unpinCompanion, useCompanions } from '../../state/companionsStore.ts';
 import { useSimpleChat } from '../../state/simpleChatStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import { Menu, useMenu } from '../Menu.tsx';
@@ -39,6 +39,7 @@ export function useCompanionMenu(companion: NamedCompanion, actions: ReturnType<
         ...(chat && companion.chatStyle === 'simple' ? [{ label: 'Show details', detail: 'Tools, jobs and details, until you leave this chat', checkbox: true, checked: detailed, onSelect: () => useSimpleChat.getState().setDetailed(chat, !detailed), data: { 'data-companion-menu-details': true } }] : []),
         { label: companion.paused ? 'Resume' : 'Pause', detail: companion.paused ? undefined : 'It starts no sessions until you resume it', onSelect: actions.pause, data: { 'data-companion-menu-pause': companion.paused ? 'resume' : 'pause' } },
         { label: 'Notes', onSelect: actions.notes, data: { 'data-companion-menu-notes': true } },
+        { label: 'Use as an app on your phone…', onSelect: () => useCompanions.getState().setPhoneApp(companion.id), data: { 'data-companion-menu-phone-app': true } },
         { label: 'Settings', onSelect: actions.settings, data: { 'data-companion-menu-settings': true } },
         companion.pinnedToRail ? { label: 'Unpin from rail', onSelect: () => unpinCompanion(companion.id) } : { label: 'Pin to rail', onSelect: () => pinCompanion(companion.id) },
       ]}

@@ -1799,7 +1799,13 @@ export const migrations: readonly string[] = [
     PRIMARY KEY (computer_id, project_root)
   );
   `,
-  // v131: folders you added in the Access panel (`AddedFolders`), for one session (`owner` is its id) or for every session
+  // v131: a paired device that is one companion's app (`appAccess.ts`): the companion and the name you gave the app. Null:
+  // a device that has all of Remote.
+  `
+  ALTER TABLE remote_devices ADD COLUMN app_companion TEXT;
+  ALTER TABLE remote_devices ADD COLUMN app_name TEXT;
+  `,
+  // v132: folders you added in the Access panel (`AddedFolders`), for one session (`owner` is its id) or for every session
   // of a project (its root). Your choice: keep it.
   `
   CREATE TABLE access_folders (

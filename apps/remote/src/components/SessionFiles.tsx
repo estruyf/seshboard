@@ -6,9 +6,8 @@ import { FileImageContext, FileOpenerContext, type FileImages, type FileOpener }
 /** A few, as each can be 3 MB; read again after a minute, for one Claude wrote again under the same name. */
 const cache = createFileImageCache({ size: 12, maxAgeMs: 60_000 });
 
-/** Lets Claude's text inside open the session's files (`opener`) and show its images. `opener` is null for a computer that doesn't read them. */
-export function SessionFiles({ client, computerId, sessionId, opener, children }: { client: Client; computerId: string; sessionId: string; opener: FileOpener | null; children: ReactNode }) {
-  const reads = opener !== null;
+/** Lets Claude's text inside open the session's files (`opener`) and show its images (`images`). `opener` is null for a computer that doesn't read them, and in a companion's own app, which gets its images only. */
+export function SessionFiles({ client, computerId, sessionId, opener, images: reads, children }: { client: Client; computerId: string; sessionId: string; opener: FileOpener | null; images: boolean; children: ReactNode }) {
   const images = useMemo<FileImages | null>(() => {
     if (!reads) return null;
     const key = (path: string) => `${computerId}:${sessionId}:${path}`;

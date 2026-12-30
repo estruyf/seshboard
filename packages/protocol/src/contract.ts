@@ -99,6 +99,7 @@ import { ComputerColorSchema, ComputerEvent, ComputerMethodSchema, ComputerNameS
 import { ClonePlan, CloneProgress, CloneSettings } from './clone.ts';
 import { CONTINUE_EDITORS } from './companionConstants.ts';
 import { MAX_NEAR_FILES, MAX_NEAR_FOLDERS } from './fileRefs.ts';
+import { REMOTE_APP_NAME_MAX } from './remoteConstants.ts';
 import { KEEP_REASONS } from './retention.ts';
 import {
   HookableComponentSchema,
@@ -2320,6 +2321,8 @@ export const contract = {
     'remote.configure': { params: RemoteSettings.partial(), result: RemoteStatus },
     /** Pair a device: the link for the QR code (good for one use and two minutes). */
     'remote.pair.start': { params: z.object({}), result: z.object({ url: z.string(), expiresAt: z.number() }) },
+    /** Use as an app on your phone: the link that lets one device in as this companion's app (good for one use and ten minutes). `remote.pair.cancel` and `remote.pair.decide` go for it too. */
+    'remote.app.start': { params: z.object({ companionId: z.string().min(1).max(100), name: z.string().trim().min(1).max(REMOTE_APP_NAME_MAX) }), result: z.object({ url: z.string(), expiresAt: z.number() }) },
     /** A link for phones already paired, with the engine's current address (a tunnel that got a new one). */
     'remote.connectLink': { params: z.object({}), result: z.object({ url: z.string() }) },
     /** The pairing dialog was closed: the QR code stops working, and a phone waiting for Allow is denied. */

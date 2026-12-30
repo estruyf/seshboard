@@ -41,6 +41,7 @@ import { runCompanionOrderStep, type CompanionOrderSmoke } from './companionOrde
 import { runSectionsCompanionStep } from './sectionsCompanionSmoke.ts';
 import { hoverStaysClear, transcriptWriter } from './companionSmokeParts.ts';
 import { remoteSimpleChatCheck, runSimpleChatStep } from './simpleChatSmoke.ts';
+import { runCompanionAppStep, type RemoteSwitch } from './companionAppSmoke.ts';
 import { runThreadsStep } from './threadsSmoke.ts';
 import { runCompanionNewsStep } from './companionNewsSmoke.ts';
 import { runSetupAgainStep, runSetupAgentsStep, runSetupLookStep, runSetupNotifyStep, runSetupReadyStep, runSetupSessionsStep, runSetupShellStep, type SetupSmoke } from './setupSmoke.ts';
@@ -6698,19 +6699,10 @@ async function runRemoteSettingsStep(win: BrowserWindow): Promise<string> {
   return `ok: three steps, status card "${title}", Change… and Advanced (with Show log) opened, device renamed, Revoke asked and Escape cancelled, a computer’s Full access asked first and Sessions took it back, turned off`;
 }
 
-/**
- * The sidebar's Connected to this Mac: with Remote on (My own address, from the step before), a test phone paired in
- * the throwaway profile's cache connects for real (the engine's `testPhone.ts`, with the smoke run's throwaway key).
- * Its row shows with the toast, the details popover opens and Escape closes it, and Revoke asks first and then
- * disconnects it: the row goes, the socket closes and the quiet "nobody connected" line is left. Remote is turned off
- * again, and the section goes with it.
- */
-async function runConnectedDevicesStep(win: BrowserWindow): Promise<string> {
+/** Settings › Remote, switched on with my own address (no tunnel tool), and left open; what went wrong, or null. */
+async function turnRemoteOn(win: BrowserWindow): Promise<string | null> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
   const click = (selector: string) => js(`document.querySelector(${JSON.stringify(selector)})?.click()`);
-  const { generateKeyPair, keyPairFromSecret, toBase64Url, REMOTE_APP_URL } = await import('@seshboard/protocol');
-  const phone = await import('../../../../packages/engine/src/remote/testPhone.ts');
-
   if (!(await js("Boolean(document.querySelector('[data-settings]'))"))) await click('[data-open-settings]');
   if (!(await waitInPage(win, `document.querySelector('[data-settings-section="remote"]')`, 3_000))) return 'Settings has no Remote section';
   await click('[data-settings-section="remote"]');
@@ -6731,6 +6723,58 @@ async function runConnectedDevicesStep(win: BrowserWindow): Promise<string> {
   if (!(await waitInPage(win, "document.querySelector('[data-remote-status]')?.dataset.remoteStatus === 'ok'", 10_000))) {
     return `Remote did not run: ${await js("document.querySelector('[data-remote-status]')?.dataset.remoteStatusTitle ?? 'no status card'")}`;
   }
+  return null;
+}
+
+/** The port Remote listens on in this run, from the throwaway cache; 0: none. */
+function smokeRemotePort(): number {
+  const db = new DatabaseSync(join(app.getPath('userData'), 'cache.sqlite'));
+  try {
+    const row = db.prepare("SELECT value FROM app_state WHERE key = 'remote.settings'").get() as { value: string } | undefined;
+    return (JSON.parse(row?.value ?? '{}') as { port?: number }).port ?? 0;
+  } finally {
+    db.close();
+  }
+}
+
+/** For `runCompanionAppStep`. */
+const smokeRemoteSwitch = (win: BrowserWindow): RemoteSwitch => {
+  const closeSettings = async () => {
+    pressKey(win, 'Escape');
+    if (!(await waitInPage(win, "!document.querySelector('[data-settings]')", 3_000))) await win.webContents.executeJavaScript("document.querySelector('[data-open-settings]')?.click()");
+  };
+  return {
+    on: async () => {
+      const failed = await turnRemoteOn(win);
+      await closeSettings();
+      return failed ?? (smokeRemotePort() || 'Remote has no port in the cache');
+    },
+    off: async () => {
+      await win.webContents.executeJavaScript("document.querySelector('[data-settings]') || document.querySelector('[data-open-settings]')?.click()");
+      await waitInPage(win, `document.querySelector('[data-settings-section="remote"]')`, 3_000);
+      await win.webContents.executeJavaScript(`document.querySelector('[data-settings-section="remote"]')?.click()`);
+      if (await waitInPage(win, "document.querySelector('[data-remote-enabled]')?.getAttribute('aria-checked') === 'true'", 3_000)) await win.webContents.executeJavaScript("document.querySelector('[data-remote-enabled]').click()");
+      await waitInPage(win, "document.querySelector('[data-remote-enabled]')?.getAttribute('aria-checked') !== 'true'", 5_000);
+      await closeSettings();
+    },
+  };
+};
+
+/**
+ * The sidebar's Connected to this Mac: with Remote on (My own address, from the step before), a test phone paired in
+ * the throwaway profile's cache connects for real (the engine's `testPhone.ts`, with the smoke run's throwaway key).
+ * Its row shows with the toast, the details popover opens and Escape closes it, and Revoke asks first and then
+ * disconnects it: the row goes, the socket closes and the quiet "nobody connected" line is left. Remote is turned off
+ * again, and the section goes with it.
+ */
+async function runConnectedDevicesStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const click = (selector: string) => js(`document.querySelector(${JSON.stringify(selector)})?.click()`);
+  const { generateKeyPair, keyPairFromSecret, toBase64Url, REMOTE_APP_URL } = await import('@seshboard/protocol');
+  const phone = await import('../../../../packages/engine/src/remote/testPhone.ts');
+
+  const failed = await turnRemoteOn(win);
+  if (failed) return failed;
   if (!(await js("document.querySelector('[data-remote-idle-line]')?.getAttribute('aria-checked') === 'true'"))) return '"Show in the sidebar when nobody is connected" is not on by default';
   pressKey(win, 'Escape');
   // The Settings button closes Settings too.
@@ -23333,6 +23377,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('sync: restart banner on a running session', () => runSyncRestartStep(win), { timeoutMs: 120_000 });
   await step('settings › remote: the three steps, the status card, Change… and Advanced, renaming a device, a computer’s access', () => runRemoteSettingsStep(win), { timeoutMs: 45_000 });
   await step('connected to this Mac: a test phone connects, its row, toast and details, Revoke disconnects it', () => runConnectedDevicesStep(win), { timeoutMs: 45_000 });
+  await step('companions: Use as an app on your phone, the code, Allow, only its chat, Turn off', () => runCompanionAppStep(win, companionsDeps, smokeRemoteSwitch(win)), { timeoutMs: 120_000 });
   await step('other computers: a remote session in the sidebar with its chip, the violet line and "on …", its page from Open, its rail of tools, New session runs there', () => runOtherComputerStep(win), { timeoutMs: 90_000 });
   await step('other computers: Settings › Remote updates an older computer, asks with sessions working, waits for idle, checks for updates', () => runComputerUpdateStep(win), { timeoutMs: 45_000 });
   await step('agents across computers: the switch, and Read in a computer’s Agents menu, Off while the switch is off, Starts and Approves without asking', () => runAgentsAcrossComputersStep(win), { timeoutMs: 45_000 });
