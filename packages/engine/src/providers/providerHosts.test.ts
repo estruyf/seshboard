@@ -2172,6 +2172,34 @@ describe('ProviderHosts Stop and close while a session starts', () => {
     expect(texts()).toEqual(['mine', 'waits']);
   });
 
+  it.each(['its links are read', 'the session opens'] as const)('has a message in Up next when the app quits while %s', async (what) => {
+    const { hosts, calls, saved, waiting } = slowStart([], { links: { warm: () => (what === 'its links are read' ? new Promise(() => {}) : Promise.resolve()), expand: (_id, text) => text } });
+    void send(hosts, 'mine', 'steer').catch(() => {});
+    await vi.waitFor(() => expect(waiting).toHaveLength(1));
+    if (what === 'its links are read') waiting[0]!.open();
+    await tick();
+    void hosts.closeAll();
+    expect(saved.get(ID)!.map((m) => m.text)).toEqual(['mine']);
+    waiting[0]!.open();
+    await tick();
+    expect(saved.get(ID)!.map((m) => m.text)).toEqual(['mine']);
+    expect(calls).not.toContain('send:mine');
+  });
+
+  it('keeps the order of several messages that are handed over when the app quits, and has one that waits once', async () => {
+    const { hosts, session, saved, turn } = setup();
+    await send(hosts, 'first');
+    turn.start();
+    session.send = () => new Promise(() => {});
+    session.interrupt = () => new Promise(() => {});
+    void send(hosts, 'a', 'steer');
+    void send(hosts, 'b', 'steer');
+    void send(hosts, 'urgent', 'now');
+    await tick();
+    void hosts.closeAll();
+    expect(saved.get(ID)!.map((m) => m.text)).toEqual(['a', 'b', 'urgent']);
+  });
+
   it('has nothing in Up next of a message the provider took before the app quits', async () => {
     const { hosts, saved } = setup();
     await send(hosts, 'first');

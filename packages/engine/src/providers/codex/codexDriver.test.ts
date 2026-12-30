@@ -1122,18 +1122,19 @@ describe('codexDriver', () => {
       await session.close();
     });
 
-    // Your own `UserPromptSubmit` hook can still hold it then: Codex never shows it. A refused Stop says nothing about it.
+    // Your own `UserPromptSubmit` hook can still hold it then: Codex never shows it. Nor when it refuses the Stop, or doesn't answer.
     it.each([
       ['read', 200],
       ['never read', 200],
       ['never read', 1],
-      ['not known', 1],
+      ['never read, Stop refused', 1],
+      ['never read, Stop refused', 200],
     ] as const)('knows whether the message that starts a turn was read when the session closes: %s (name within %i ms)', async (was, messageIdMs) => {
       const clientId = () => all.turnStarts()[0]!.clientUserMessageId as string;
       const all = setup({
         options: { messageIdMs },
         interrupt: () => {
-          if (was === 'not known') throw new Error('no active turn');
+          if (was === 'never read, Stop refused') throw new Error('no answer');
           if (was === 'read') all.server.notify('item/started', reads(clientId()));
           return {};
         },
@@ -1146,7 +1147,22 @@ describe('codexDriver', () => {
       await session.close();
       if (was === 'read') expect(await sent).toContain(`item-${clientId()}`);
       else expect(await sent).toBe(messageIdMs === 1 ? clientId() : 'This Codex session was closed');
-      expect(log).toEqual(was === 'never read' && messageIdMs === 1 ? [`dropped ${clientId()}`] : []);
+      expect(log).toEqual(was !== 'read' && messageIdMs === 1 ? [`dropped ${clientId()}`] : []);
+    });
+
+    it.each([true, false])('knows it too when the Stop is answered only after the thread was opened again (read: %s)', async (read) => {
+      let answer = () => {};
+      const { server, driver, turnStarts } = setup({ options: { messageIdMs: 1 }, interrupt: () => new Promise((resolve) => (answer = () => resolve({}))) });
+      const { events, log } = recorder();
+      const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, events);
+      const id = await session.send('one', []);
+      const closing = session.close();
+      const again = await driver.start({ cwd: CWD, model: null, permissionMode: 'default', resume: T }, recorder().events);
+      if (read) server.notify('item/started', reads(turnStarts()[0]!.clientUserMessageId as string));
+      answer();
+      await closing;
+      expect(log).toEqual(read ? [] : [`dropped ${id}`]);
+      await again.close();
     });
 
     it('gives back the one that starts a turn when the app quits before Codex read it', async () => {
@@ -1452,6 +1468,17 @@ describe('codexDriver messages and settings that come at the wrong moment', () =
     answer();
     await sent;
     expect(server.calls.at(-1)).toEqual({ method: 'turn/interrupt', params: { threadId: T, turnId: 'turn-1' } });
+  });
+
+  it('leaves the turn of a session that opened the thread again, when its own start is still not answered', async () => {
+    const { server, driver, turnStarts } = setup({ options: { closeWaitMs: 20, messageIdMs: 1 }, turnStart: () => new Promise(() => {}) });
+    const session = await driver.start({ cwd: CWD, model: null, permissionMode: 'default' }, recorder().events);
+    void session.send('one', []);
+    await vi.waitFor(() => expect(turnStarts()).toHaveLength(1));
+    await session.close();
+    await driver.start({ cwd: CWD, model: null, permissionMode: 'default', resume: T }, recorder().events);
+    server.notify('turn/started', { threadId: T, turn: turn('turn-2') });
+    expect(methods(server)).not.toContain('turn/interrupt');
   });
 
   it.each(['has opened', 'is opening'] as const)('leaves the thread to a session that %s it again while the old one still closed', async (how) => {

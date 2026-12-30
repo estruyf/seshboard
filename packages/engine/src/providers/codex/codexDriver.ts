@@ -240,7 +240,7 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
         }
         const session = threadId ? running.get(threadId) : undefined;
         session?.notify(notification);
-        if (!session && threadId) ending.get(threadId)?.(notification);
+        if (threadId) ending.get(threadId)?.(notification);
       }),
       server.onExit(() => {
         // The next process may be another Codex: its models are read again.
@@ -717,11 +717,14 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
       let live = makeLive(threadId, liveEvents);
       /**
        * Stops a turn. Codex answers once it is over, and a closed session hears nothing else of that: a message Codex
-       * hasn't shown by then it never read.
+       * hasn't shown by then it never read. Nor when it refuses or doesn't answer: twice is better than never.
        */
       const stopTurn = async (id: string) => {
-        await server.request('turn/interrupt', { threadId, turnId: id });
-        if (closed && !running.has(threadId)) dropUnread(id);
+        try {
+          await server.request('turn/interrupt', { threadId, turnId: id });
+        } finally {
+          if (closed) dropUnread(id);
+        }
       };
       /** The turn's id is known now: a Stop pressed while it started goes out. */
       const turnKnown = (id: string) => {
@@ -1231,7 +1234,8 @@ export function codexDriver(options: CodexDriverOptions): CodexDriver {
           const hear = (notification: ServerNotification) => {
             const params = obj(notification.params);
             if (notification.method === 'item/started') itemStarted(params);
-            else if (notification.method === 'turn/started') {
+            // Not one of a session that opened the thread again.
+            else if (notification.method === 'turn/started' && !running.has(threadId)) {
               compacting = false;
               turnKnown(str(obj(params.turn).id) ?? '');
             }

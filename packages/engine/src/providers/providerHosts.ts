@@ -208,7 +208,7 @@ export class ProviderHosts {
   private readonly closing = new Map<string, Promise<void>>();
   /** What is on its way to each session: the one place that knows whether Stop was pressed meanwhile. */
   private readonly coming = new Map<string, Set<Coming>>();
-  /** Messages being handed over, by session, until the provider confirms them: a quit puts them in Up next. */
+  /** Messages made ready or being handed over, by session, until the provider confirms them: a quit puts them in Up next. */
   private readonly sending = new Map<StoredUpNext, string>();
   /** Put in Up next by a quit while they were handed over: what their refusal would keep is there already. */
   private readonly savedAtQuit = new WeakSet<StoredUpNext>();
@@ -330,16 +330,22 @@ export class ProviderHosts {
     // changed), an idle session closes here and resumes below with the text as it is now.
     const running = this.hosts.get(params.sessionId);
     const outdated = running?.session && !running.inTurn && !running.adapter.driver?.keepsSystemText && this.deps.systemOutdated?.(params.sessionId, running.appendSystem);
-    const [found] = await Promise.all([outdated ? this.reopen(params.sessionId) : this.hostFor(params.sessionId), this.warm(params.text)]).catch((error: unknown) => {
-      this.undelivered.set(params.sessionId, { text: params.text, attachments: params.attachments });
-      throw error;
-    });
-    // It moved to another folder or was opened again meanwhile: the message goes to the session that runs now.
-    const host = this.current(found) ? found : ((await this.starting.get(params.sessionId)) ?? this.hosts.get(params.sessionId) ?? found);
+    const message: StoredUpNext = { id: randomUUID(), text: params.text, attachments: params.attachments, createdAt: Date.now() };
+    this.sending.set(message, params.sessionId);
+    let host: Host;
+    try {
+      const [found] = await Promise.all([outdated ? this.reopen(params.sessionId) : this.hostFor(params.sessionId), this.warm(params.text)]).catch((error: unknown) => {
+        this.undelivered.set(params.sessionId, { text: params.text, attachments: params.attachments });
+        throw error;
+      });
+      // It moved to another folder or was opened again meanwhile: the message goes to the session that runs now.
+      host = this.current(found) ? found : ((await this.starting.get(params.sessionId)) ?? this.hosts.get(params.sessionId) ?? found);
+    } finally {
+      this.sending.delete(message);
+    }
     const mode = params.mode ?? 'queue';
     const { stopped } = way;
     const agentSteer = params.agent === true && mode === 'steer';
-    const message: StoredUpNext = { id: randomUUID(), text: params.text, attachments: params.attachments, createdAt: Date.now() };
     const waits = stopped || (agentSteer && (host.stopping !== false || !!this.deps.limits?.of(host.info.profileId)));
     if (waits || (host.inTurn && (mode !== 'steer' || host.session?.canSteer?.() === false))) {
       // Closed meanwhile: there is no turn to stop, and Up next can hold more by now than this host knows.
