@@ -5,7 +5,7 @@ import { attachmentsAfterSend, blanksLeftText, blanksOf, githubUrl, joinPath, li
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { Button } from '../ui/Button.tsx';
 import { AttachmentThumbs, DropOverlay } from './Attachments.tsx';
-import { addChips, chipsForText, chipToken, longText, promptWithContext, tooLongReason, withPasteTag, type ContextChip } from './contextItems.ts';
+import { addChips, chipToken, longText, promptWithContext, tooLongReason, withPasteTag, type ContextChip } from './contextItems.ts';
 import { ContextTray } from './ContextTray.tsx';
 import { PastedTextDialog } from './PastedTextDialog.tsx';
 import { useComposerTargets } from '../../state/composerTargets.ts';
@@ -636,17 +636,20 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   useEffect(() => {
     const store = useDrafts.getState();
     if (draftKey === lastKey.current) {
-      if (draftKey !== undefined) store.setDraft(draftKey, { text: joinSideToken(sideToken, text), attachments, fill: fillState });
+      if (draftKey === undefined) return;
+      const behind = history.current!.behind(text);
+      store.setDraft(draftKey, { text: joinSideToken(sideToken, text), attachments, fill: fillState, behind: behind && { ...behind, text: joinSideToken(sideToken, behind.text) } });
       return;
     }
     const previous = lastKey.current;
+    const leave = () => void (previous !== undefined && store.leaveHistory(previous));
     lastKey.current = draftKey;
     const fromPreset = presetApplied.current;
     presetApplied.current = false;
     const picked = carryToPicked.current;
     carryToPicked.current = false;
     // The preset's text is written under the new key on the next pass.
-    if (fromPreset || draftKey === undefined) return;
+    if (fromPreset || draftKey === undefined) return leave();
     const target = store.drafts[draftKey];
     if (picked && previous !== undefined) {
       // What is in the box goes along, over a prompt the project kept from before: the box is what you see and meant.
@@ -656,6 +659,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
       return;
     }
     if (target && hasContent(target)) {
+      leave();
       loadText(target.text);
       setAttachments(target.attachments);
       setFill(target.fill ?? null);
@@ -665,6 +669,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
       caretToEnd(false);
     } else if (props.carryOver && previous !== undefined && store.drafts[previous]) store.moveDraft(previous, draftKey);
     else if (!props.carryOver) {
+      leave();
       setText('');
       setSideToken(false);
       setAttachments([]);
@@ -674,6 +679,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   useEffect(() => {
     presetApplied.current = false;
   });
+  useEffect(() => () => void (lastKey.current !== undefined && useDrafts.getState().leaveHistory(lastKey.current)), []);
 
   // Opened from the Unsent list or ⌘P: focus, caret at the end.
   const focusRequest = useDrafts((s) => (draftKey !== undefined && s.focus?.key === draftKey ? s.focus.nonce : null));
@@ -1140,7 +1146,7 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   const ask = async () => {
     if (!side || sending || props.disabledReason) return;
     const sentText = text;
-    const action = askFromBox(text);
+    const action = askFromBox(text, chips);
     if (action.kind === 'open') {
       if (sideToken) {
         setSideToken(false);
@@ -1180,9 +1186,8 @@ export const Composer = memo(function Composer(props: ComposerProps) {
   /** Puts a recalled message (or the draft) in the box, caret where it says, and reads out where you are. */
   const applyRecall = (recall: Recall) => {
     const el = ref.current;
-    // The chips go and come back with the text their tags are in; those in the tray stay.
+    // The chips go and come back with the text their tags are in; those in the tray stay. A box without a draft has no history.
     if (draftKey !== undefined) useDrafts.getState().replaceContext(draftKey, recall.text, recall.chips ?? [], props.cwd ?? null);
-    else setLocalChips((current) => chipsForText(current, text, recall.text, recall.chips ?? [], props.cwd ?? null));
     setText(recall.text);
     // A trailing no-break space makes a repeated message a change, so it's read out again.
     const said = recallAnnouncement(recall);

@@ -1,6 +1,6 @@
 import { isAbsolutePath, joinPath, MAX_CONTEXT_ITEMS, MAX_PROMPT_LENGTH, parseBriefs, parseGithubBlocks, pathInside, separatorOf, uniqueLabel, writeGithubStub, writeStub, type ContextItem } from '@seshboard/protocol/client';
 import { basename } from '../../lib/format.ts';
-import { isSpace, padTag, splitTags, stripTagPads, tagIndex } from './tags.ts';
+import { isSpace, padTag, splitTags, stripTagPads, tagIndex, tagsInText } from './tags.ts';
 
 /** A chip in the context tray: an item to send with the message, and an id to remove it by. */
 export type ContextChip = ContextItem & { id: string };
@@ -31,16 +31,19 @@ export function addChips(current: readonly ContextChip[], items: readonly Contex
 
 /**
  * A box's chips once its text `old` makes way for `next`, which brings `items`. A chip whose tag was in the old text goes
- * with it, unless the new one still has that tag; one from the tray stays. When an item has its name, it gets another:
- * one tag would stand for both, and the text you don't see would go out too.
+ * with it, unless the new one still has that tag; one from the tray stays, also when a pill has the same tag (#148 in two
+ * repositories). When an item has its name, it gets another: one tag would stand for both, and the text you don't see
+ * would go out too.
  */
 export function chipsForText(current: readonly ContextChip[], old: string, next: string, items: readonly ContextItem[], cwd: string | null): ContextChip[] {
-  const tagged = (text: string, chip: ContextItem) => {
+  const tags = current.flatMap((chip) => {
     const token = chipToken(chip, cwd);
-    return token !== null && tagIndex(text, padTag(token)) >= 0;
-  };
+    return token === null ? [] : [{ id: chip.id, token: padTag(token) }];
+  });
+  const tagged = (text: string) => new Set(tagsInText(text, tags).map((tag) => tag.id));
+  const [before, after] = [tagged(old), tagged(next)];
   const named = new Set(items.map((item) => chipToken(item, cwd)));
-  let kept = current.filter((chip) => !items.some((item) => sameItem(item, chip)) && (!tagged(old, chip) || (tagged(next, chip) && !named.has(chipToken(chip, cwd)))));
+  let kept = current.filter((chip) => !items.some((item) => sameItem(item, chip)) && (!before.has(chip.id) || (after.has(chip.id) && !named.has(chipToken(chip, cwd)))));
   for (const chip of kept) {
     if (!named.has(chipToken(chip, cwd))) continue;
     const others = [...items, ...kept];
@@ -178,8 +181,7 @@ export function promptWithContext(text: string, chips: readonly ContextItem[], c
   // A file whose tag is in the text already (`@src/app.ts`, picked from the @ list) is mentioned there.
   const files = chips.filter((c): c is Extract<ContextItem, { kind: 'file' }> => c.kind === 'file' && tagIndex(text, mentionFor(c, cwd)) < 0);
   // A pasted text whose tag is in the text (`@Pasted text`) goes in its place; the others go after what you typed.
-  const inline = new Map<string, Extract<ContextItem, { kind: 'text' }>>();
-  for (const c of chips) if (c.kind === 'text' && c.source === 'paste' && tagIndex(text, `@${c.label}`) >= 0) inline.set(`@${c.label}`, c);
+  const inline = pastesIn(text, chips);
   if (inline.size) text = withPastesInPlace(text, inline);
   const inPlace = new Set<ContextItem>(inline.values());
   const texts = chips.filter((c): c is Extract<ContextItem, { kind: 'text' }> => c.kind === 'text' && !inPlace.has(c));
@@ -194,6 +196,19 @@ export function promptWithContext(text: string, chips: readonly ContextItem[], c
   for (const item of sessions) parts.push(writeStub(item.label, item.sessionId));
   for (const item of chips) if (item.kind === 'github') parts.push(writeGithubStub(item));
   return parts.filter(Boolean).join('\n\n');
+}
+
+/** The pasted texts whose tag is in the text (without padding), by tag. */
+function pastesIn(text: string, chips: readonly ContextItem[]): Map<string, Extract<ContextItem, { kind: 'text' }>> {
+  const inline = new Map<string, Extract<ContextItem, { kind: 'text' }>>();
+  for (const c of chips) if (c.kind === 'text' && c.source === 'paste' && tagIndex(text, `@${c.label}`) >= 0) inline.set(`@${c.label}`, c);
+  return inline;
+}
+
+/** Only what you typed, as `promptWithContext` sends it: the pasted texts in place of their tags, nothing after it. */
+export function typedText(text: string, chips: readonly ContextItem[]): string {
+  const plain = stripTagPads(text);
+  return withPastesInPlace(plain, pastesIn(plain, chips)).trim();
 }
 
 /** A fenced block of the text, longer fences when the text holds backticks. */

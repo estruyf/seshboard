@@ -17,6 +17,7 @@ vi.mock('./popoutsStore.ts', () => ({
 }));
 vi.mock('./toastStore.ts', () => ({ toast }));
 
+import { padTag } from '../components/composer/tags.ts';
 import { newDraftKey } from './drafts.ts';
 import { useDrafts } from './draftsStore.ts';
 import { startFromSelection, useStartUnder } from './startUnderStore.ts';
@@ -75,6 +76,17 @@ describe('startFromSelection', () => {
     expect(useStartUnder.getState().request).toBeNull();
     expect(openNewSession).not.toHaveBeenCalled();
     startFromSelection('Ship it.', { kind: 'session', sessionId: 's1' });
+    expect(openNewSession).toHaveBeenCalledOnce();
+  });
+
+  it('has room in a full box when something goes with the text it replaces', () => {
+    summary('s1', '/work/shop');
+    const key = newDraftKey('/work/shop');
+    const files = Array.from({ length: 99 }, (_, i) => ({ kind: 'file' as const, path: `/work/shop/${i}.ts`, directory: false }));
+    useDrafts.getState().addContext(key, [...files, { kind: 'text', source: 'paste', label: 'Pasted text', text: 'old' }]);
+    useDrafts.getState().setDraft(key, { text: `fix ${padTag('@Pasted text')} `, attachments: [] });
+    startFromSelection('Ship it.', { kind: 'session', sessionId: 's1' });
+    expect(toast).not.toHaveBeenCalled();
     expect(openNewSession).toHaveBeenCalledOnce();
   });
 

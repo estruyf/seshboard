@@ -14438,6 +14438,17 @@ async function runTextKeepsChipsStep(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, `${plain} === 'see @Pasted text '`, 3_000))) return '↓ did not bring the text back';
     await settle(win);
     if (!(await js(`!!${pill}`))) wrong.push('↑ then ↓ lost the pasted text');
+    // Left with the earlier message still in the box: your own text is what is kept.
+    await js(`(() => { const box = ${box}; box.focus(); box.setSelectionRange(0, 0); })()`);
+    pressKey(win, 'Up');
+    if (!(await waitInPage(win, `!${pill}`, 3_000))) return '↑ did not bring back an earlier message a second time';
+    await settle(win);
+    await js(`document.querySelector('[data-go-home]')?.click()`);
+    if (!(await waitInPage(win, `!document.querySelector('${view}')`, 3_000))) return 'New session did not close after ↑';
+    if (!(await open())) return 'New session did not open again after ↑';
+    await settle(win);
+    const own = (await js(plain)) as string;
+    if (own !== 'see @Pasted text ' || !(await js(`!!${pill}`))) wrong.push(`leaving New session after ↑ kept "${own.slice(0, 40)}"`);
 
     // A prompt from the / menu over a text that ends in the tag.
     if (!(await paste())) return 'a second long paste did not become a tag';
@@ -14464,6 +14475,16 @@ async function runTextKeepsChipsStep(win: BrowserWindow): Promise<string> {
     await settle(win);
     const both = await tray();
     if (!both.includes('Issue in one') || both.includes('Issue in two')) wrong.push(`of two issues #148 the tray shows "${both}"`);
+    // ↑ and ↓ take the pill's issue along, never the one under the box.
+    await js(`(() => { const box = ${box}; box.focus(); box.setSelectionRange(0, 0); })()`);
+    pressKey(win, 'Up');
+    if (!(await waitInPage(win, `!${issuePill}`, 3_000))) return '↑ did not take the issue out of the box';
+    await settle(win);
+    const browsing = await tray();
+    pressKey(win, 'Down');
+    if (!(await waitInPage(win, `!!${issuePill}`, 3_000))) return '↓ did not bring the issue back';
+    await settle(win);
+    for (const [when, chips] of [['after ↑', browsing], ['after ↓', await tray()]] as const) if (!chips.includes('Issue in one') || chips.includes('Issue in two')) wrong.push(`${when} the tray shows "${chips}"`);
     // Backspace takes the pill out with its own issue, not the one under the box.
     await js(`(() => { const box = ${box}; box.focus(); box.setSelectionRange(box.value.length, box.value.length); })()`);
     pressKey(win, 'Backspace');
@@ -14477,6 +14498,69 @@ async function runTextKeepsChipsStep(win: BrowserWindow): Promise<string> {
     await waitInPage(win, `!document.querySelector('${view}')`, 3_000);
     win.webContents.send(IpcChannel.draftsRelayed, { [key]: null });
     if (smokeSessionId) await js(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
+  }
+}
+
+/**
+ * A session that ended before it had a transcript starts again as a new one with the next message. That message, with a
+ * pasted text in it, went out, so nothing of it stays unsent. Both sessions are stand-ins, and nothing reaches an agent.
+ */
+async function runRestartSendsAllStep(win: BrowserWindow): Promise<string> {
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  const folder = join(app.getPath('userData'), 'smoke-restart');
+  mkdirSync(folder, { recursive: true });
+  const createdLog = join(app.getPath('userData'), 'smoke-created.jsonl');
+  const created = (): Array<{ sessionId: string; prompt: string }> => (existsSync(createdLog) ? readFileSync(createdLog, 'utf8').split('\n').filter(Boolean).map((line) => JSON.parse(line)) : []);
+  const before = created().length;
+  const started = () => created().slice(before).map((one) => one.sessionId);
+  const opened = (id: string) => waitInPage(win, `!!document.querySelector('[data-current-session="${id}"] [data-composer]')`, 10_000);
+  /** Every draft the window holds, as it tells a new pop-out. */
+  const drafts = () =>
+    new Promise<Record<string, { text: string } | null>>((resolve) => {
+      ipcMain.once(IpcChannel.relayDrafts, (_event, all) => resolve(all as Record<string, { text: string } | null>));
+      win.webContents.send(IpcChannel.draftsRequested);
+    });
+  try {
+    engine.send({ type: 'smokeStubCreate', on: true });
+    openDeepLink(`seshboard://new-session?cwd=${encodeURIComponent(folder)}`);
+    const start = '[data-new-session-view] [data-composer]';
+    if (!(await waitInPage(win, `document.querySelector('[data-folder-select]')?.dataset.value === ${JSON.stringify(folder)} && document.querySelector('${start}') && !document.querySelector('${start}').disabled`, 8_000))) return 'New session did not open on the folder';
+    await setFieldValue(win, start, 'Smoke first try');
+    await js(`document.querySelector('${start}').focus()`);
+    pressKey(win, 'Return', ['meta']);
+    if (!(await until(() => started().length === 1, 8_000))) return 'the first session did not start';
+    const first = started()[0]!;
+    if (!(await opened(first))) return 'the first session did not open';
+    engine.send({ type: 'smokeQueueHost', sessionId: first, cwd: folder, state: 'closed' });
+    const box = `document.querySelector('[data-current-session="${first}"] [data-composer]')`;
+    if (!(await waitInPage(win, `${box}?.value === 'Smoke first try'`, 5_000))) return `the message did not come back to the session's box (${String(await js(`${box}?.value`))})`;
+    await setFieldValue(win, `[data-current-session="${first}"] [data-composer]`, 'try again with ');
+    await settle(win);
+    await js(`(() => {
+      const box = ${box};
+      box.focus();
+      box.setSelectionRange(box.value.length, box.value.length);
+      const data = new DataTransfer();
+      data.setData('text/plain', Array.from({ length: 40 }, (_, i) => 'again line ' + (i + 1)).join('\\n'));
+      box.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    })()`);
+    if (!(await waitInPage(win, `!!document.querySelector('[data-current-session="${first}"] [data-tag-kind="paste"]')`, 3_000))) return 'a long paste did not become a tag';
+    await settle(win);
+    pressKey(win, 'Return');
+    if (!(await until(() => started().length === 2, 8_000))) return 'the message did not start the session again';
+    const second = created().at(-1)!;
+    if (!(await opened(second.sessionId))) return 'the new session did not open';
+    if (!second.prompt.includes('again line 40')) return 'the new session did not get the pasted text';
+    await settle(win);
+    const left = Object.entries(await drafts()).filter(([key, draft]) => draft && (key === first || key === `new:${folder}`));
+    return left.length ? `the message that started the session again stayed unsent: ${JSON.stringify(left).slice(0, 160)}` : 'ok: a message with a pasted text started a session that had ended again, and nothing of it stayed unsent';
+  } finally {
+    engine.send({ type: 'smokeStubCreate', on: false });
+    const ids = started();
+    for (const sessionId of ids) engine.send({ type: 'smokeQueueHost', sessionId, cwd: folder, state: 'closed' });
+    for (const id of ids) await waitInPage(win, `!document.querySelector('[data-session-list] [data-session-id="${id}"]')`, 5_000);
+    if (smokeSessionId) await js(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
+    win.webContents.send(IpcChannel.draftsRelayed, Object.fromEntries([...ids, `new:${folder}`].map((key) => [key, null])));
   }
 }
 
@@ -21468,6 +21552,20 @@ async function runAskStep(win: BrowserWindow): Promise<string> {
   await js(`${askButton}.click()`);
   if (!(await answered('half up'))) return await fail('/btw did not ask in the panel');
   if (await js(has('[data-btw-token]'))) return await fail('the token stayed after /btw asked');
+  // A pasted text goes along in the place of its tag.
+  await js(`${box}.focus()`);
+  await win.webContents.insertText('/btw what is wrong in ');
+  await js(`(() => {
+    const data = new DataTransfer();
+    data.setData('text/plain', Array.from({ length: 40 }, (_, i) => 'asked line ' + (i + 1)).join('\\n'));
+    ${box}.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+  })()`);
+  if (!(await waitInPage(win, has('[data-tag-kind="paste"]'), 3_000))) return await fail('a long paste after /btw did not become a tag');
+  await settle(win);
+  await js(`${askButton}.click()`);
+  if (!(await waitInPage(win, `${lastItem}?.textContent.includes('what is wrong in') && ${lastItem}.dataset.askItem === 'done'`, 10_000))) return await fail('/btw with a pasted text did not ask');
+  const withPaste = (await js(`${lastItem}.querySelector('[data-ask-question]').textContent`)) as string;
+  if (!withPaste.includes('asked line 40') || /Pasted text|[\u2004\u2005]/.test(withPaste)) return await fail(`/btw asked "${withPaste.slice(0, 60)}" without the pasted text`);
   await close();
   await js(`${box}.focus()`);
   await win.webContents.insertText('/btw ');
@@ -23217,6 +23315,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('link with an issue and autostart=1 fills in New session and never starts; another repository is refused', () => runGithubLinkStep(win), { timeoutMs: 45_000 });
   await step('VS Code companion', () => runCompanionStep(win));
   await step('message box keeps its chips: a pasted text through ↑ and ↓ and under a / prompt, two issues with one number', () => runTextKeepsChipsStep(win));
+  await step('restart: a message with a pasted text starts an ended session again, and nothing stays unsent', () => runRestartSendsAllStep(win));
   await step('browser extension', () => runBrowserExtensionStep(win));
   await step('queue', () => runQueueStep(win));
   await step('answer while working: under a message in Up next and in the conversation, waiting, then as text, gone with a removed message', () => runMidTurnReplyStep(win), { timeoutMs: 45_000 });

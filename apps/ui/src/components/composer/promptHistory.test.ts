@@ -58,6 +58,16 @@ describe('PromptHistory', () => {
     expect(history.recall('newer', 'third', 5, [])).toMatchObject({ text: 'third, edited', chips: [] });
   });
 
+  it('says what is behind an earlier message, until you edit that or come back', () => {
+    const history = new PromptHistory(entries);
+    expect(history.behind('my draft')).toBeNull();
+    history.recall('older', 'my draft', 8, []);
+    expect(history.behind('third')).toEqual({ text: 'my draft', context: [] });
+    expect(history.behind('third, edited')).toBeNull();
+    history.recall('newer', 'third', 5, []);
+    expect(history.behind('my draft')).toBeNull();
+  });
+
   it('puts the draft back on Esc', () => {
     const history = new PromptHistory(entries);
     history.recall('older', 'my draft', 8, []);

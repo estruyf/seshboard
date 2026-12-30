@@ -87,6 +87,11 @@ export class PromptHistory {
     return this.backToDraft();
   }
 
+  /** Your draft while the box holds an earlier message you haven't edited, for keeping it (`Draft.behind`); null when the box's `text` is yours. */
+  behind(text: string): { text: string; context: readonly ContextItem[] } | null {
+    return this.browsing && text === this.shown ? { text: this.draft, context: this.draftChips } : null;
+  }
+
   /** The box was emptied or filled from elsewhere (sent, a link's prompt): start over. */
   reset(): void {
     this.index = -1;

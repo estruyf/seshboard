@@ -121,6 +121,26 @@ describe('context chips', () => {
     expect(store().drafts['s-1']!.context).toHaveLength(1);
   });
 
+  it('forgets what was behind an earlier message once that is sent', () => {
+    store().setDraft('s-1', { text: 'an earlier message', attachments: [], behind: { text: 'mine', context: [] } });
+    const sent = store().drafts['s-1']!;
+    store().addContext('s-1', [file('/repo/added.ts')]);
+    store().draftSent('s-1', sent);
+    expect(store().drafts['s-1']).toMatchObject({ text: '', context: [file('/repo/added.ts')] });
+    expect(store().drafts['s-1']!.behind).toBeUndefined();
+  });
+
+  it('brings your own text back when the box is left on an earlier message', () => {
+    store().setDraft('s-1', { text: 'an earlier message', attachments: [], behind: { text: 'mine', context: [file('/repo/a.ts')] } });
+    store().leaveHistory('s-1');
+    expect(store().drafts['s-1']).toMatchObject({ text: 'mine', context: [file('/repo/a.ts')] });
+    expect(store().drafts['s-1']!.behind).toBeUndefined();
+    store().setDraft('s-1', { text: 'an earlier message', attachments: [], behind: { text: '', context: [] } });
+    store().removeContext('s-1', store().drafts['s-1']!.context!.map((chip) => chip.id));
+    store().leaveHistory('s-1');
+    expect(store().drafts['s-1']).toBeUndefined();
+  });
+
   it('forgets a draft once its last chip goes and nothing is typed', () => {
     store().addContext('s-1', [file('/repo/a.ts')]);
     const [chip] = store().drafts['s-1']!.context!;

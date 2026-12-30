@@ -2,7 +2,7 @@ import { isAbsolutePath, isWorktreeBase, toPlainText, type ContextItem, type Hos
 import { fillMessage, type FillState } from '../components/savedPrompts/fillModel.ts';
 import type { Choices } from '../components/newSession/choices.ts';
 import { addChips, chipsSummary, type ContextChip } from '../components/composer/contextItems.ts';
-import { trimText } from '../components/composer/tags.ts';
+import { stripTagPads, trimText } from '../components/composer/tags.ts';
 import { spokenAge } from '../components/sidebar/rowLabel.ts';
 
 /** How long a draft has to stay put before it counts as unsent, so a stray keystroke doesn't mark a session. */
@@ -46,6 +46,8 @@ export interface Draft<A = unknown> {
   context?: ContextChip[];
   /** A saved prompt being filled in: its text and values; `text` is then what goes after it. */
   fill?: FillState;
+  /** ↑ put an earlier message in the box: what you were writing, with its chips. That is what is kept once you leave the box (`ownDraft`). */
+  behind?: { text: string; context: readonly ContextItem[] };
   /**
    * The first prompt of a session that never started (Claude Code failed before it wrote a transcript): the folder it
    * was started in. With `form`, it lets the prompt go back to New session there once the session is gone (a restart).
@@ -56,6 +58,15 @@ export interface Draft<A = unknown> {
 /** There is something to send: text, or images or context without text. */
 export const hasContent = (draft: { text: string; attachments: readonly unknown[]; context?: readonly unknown[]; fill?: unknown }) =>
   draft.text.trim() !== '' || draft.attachments.length > 0 || (draft.context?.length ?? 0) > 0 || !!draft.fill;
+
+/** The draft as it is kept: what you were writing, not the earlier message ↑ put over it. Null when that was nothing. */
+export function ownDraft<A>(draft: Draft<A>): Draft<A> | null {
+  if (!draft.behind) return draft;
+  const { behind, context: tray, ...rest } = draft;
+  const context = addChips(tray ?? [], behind.context);
+  const own = { ...rest, text: behind.text, ...(context.length ? { context } : {}) };
+  return hasContent(own) ? own : null;
+}
 
 /** What a draft would send: with a saved prompt, the prompt filled in so far and the text after it. */
 export const draftMessage = (draft: { text: string; fill?: FillState }) => (draft.fill ? fillMessage(draft.fill, draft.text) : draft.text);
@@ -72,7 +83,7 @@ export function isCountingDraft(draft: Pick<Draft, 'text' | 'attachments' | 'upd
 export function draftPreview(text: string, max = DRAFT_PREVIEW_MAX): string {
   const body = text.trim();
   const end = body.indexOf('\n');
-  const line = (end < 0 ? body : body.slice(0, end)).replace(/\s+/g, ' ').trim();
+  const line = stripTagPads(end < 0 ? body : body.slice(0, end)).replace(/\s+/g, ' ').trim();
   return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
 }
 
@@ -83,13 +94,15 @@ const sameAttachments = (a: readonly unknown[], b: readonly unknown[]) => a.leng
  * changed (a box mounting with its draft writes it back), else the new text with a fresh time. Emptying the
  * box ends counting; editing a draft that counted keeps it counted, so its pen doesn't blink while you type.
  */
-export function nextDraft<A>(previous: Draft<A> | undefined, next: { text: string; attachments: A[]; context?: ContextChip[]; fill?: FillState | null }, now: number): Draft<A> | null {
+export function nextDraft<A>(previous: Draft<A> | undefined, next: { text: string; attachments: A[]; context?: ContextChip[]; fill?: FillState | null; behind?: Draft['behind'] | null }, now: number): Draft<A> | null {
   // The message box only says what is typed and attached; the chips change on their own (added from the editor).
   const context = next.context ?? previous?.context;
   // A saved prompt being filled: null when the box has none, left out when only the chips changed.
   const fill = next.fill === undefined ? previous?.fill : (next.fill ?? undefined);
+  // The same for your own text behind an earlier message.
+  const behind = next.behind === undefined ? previous?.behind : (next.behind ?? undefined);
   if (!hasContent({ ...next, context, fill })) return null;
-  if (previous && previous.text === next.text && sameAttachments(previous.attachments, next.attachments) && sameAttachments(previous.context ?? [], context ?? []) && previous.fill === fill) return previous;
+  if (previous && previous.text === next.text && sameAttachments(previous.attachments, next.attachments) && sameAttachments(previous.context ?? [], context ?? []) && previous.fill === fill && previous.behind?.text === behind?.text && previous.behind?.context === behind?.context) return previous;
   return {
     text: next.text,
     attachments: next.attachments,
@@ -100,6 +113,7 @@ export function nextDraft<A>(previous: Draft<A> | undefined, next: { text: strin
     form: previous?.form,
     ...(context?.length ? { context } : {}),
     ...(fill ? { fill } : {}),
+    ...(behind ? { behind } : {}),
     ...(previous?.startIn ? { startIn: previous.startIn } : {}),
   };
 }
@@ -196,7 +210,9 @@ export interface StoredDrafts {
 /** The drafts worth saving: those with text or context (images stay behind; a box with only images has nothing to keep). */
 function storedDrafts(drafts: Readonly<Record<string, Draft>>): Record<string, StoredDraft> {
   const out: Record<string, StoredDraft> = {};
-  for (const [key, draft] of Object.entries(drafts)) {
+  for (const [key, inBox] of Object.entries(drafts)) {
+    const draft = ownDraft(inBox);
+    if (!draft) continue;
     if (draft.text.trim() === '' && !draft.context?.length && !draft.fill) continue;
     // Chips get new ids when they are read back.
     const context = draft.context?.map(({ id: _id, ...item }) => item as ContextItem);
@@ -394,7 +410,8 @@ export function settleFirstPrompts<A>(
 }
 
 /** A prompt back in New session, after one written there meanwhile (which keeps its choices): neither is lost. */
-function intoNewSession<A>(existing: Draft<A> | undefined, prompt: Draft<A>): Draft<A> {
+function intoNewSession<A>(there: Draft<A> | undefined, prompt: Draft<A>): Draft<A> {
+  const existing = there && ownDraft(there);
   const { startIn: _startIn, ...back } = prompt;
   if (!existing || !hasContent(existing)) return { ...back, counted: true };
   const context = addChips(existing.context ?? [], back.context ?? []);
