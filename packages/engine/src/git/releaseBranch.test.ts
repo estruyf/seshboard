@@ -37,6 +37,14 @@ describe('letting a worktree\'s branch go', () => {
     expect((await git(join(scratch, 'again'), ['rev-parse', 'HEAD'])).trim()).toBe(head);
   });
 
+  // Windows has no folder with a line break in its name.
+  it.runIf(process.platform !== 'win32')('lets go of the branch of a worktree with a line break in its name, never of the folder its first line names', async () => {
+    const odd = `${tree}\nagain`;
+    await git(repo, ['worktree', 'add', '-q', '-b', 'feat/odd', odd]);
+    expect(await releaseBranch(odd, [])).toEqual({ released: 'feat/odd' });
+    expect((await git(tree, ['branch', '--show-current'])).trim()).toBe('feat/review');
+  });
+
   it('never touches the main checkout, a detached worktree or one where a session works', async () => {
     expect(await releaseBranch(repo, [])).toMatchObject({ skipped: 'MAIN' });
     expect((await git(repo, ['branch', '--show-current'])).trim()).toBe('main');

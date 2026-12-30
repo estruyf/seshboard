@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { ASK_THREADS_KEPT, threadTitle, type AskEvent, type AskItem, type AskThread, type AskThreadList, type LogLevel, type TokenCounts } from '@seshboard/protocol';
-import { git } from '../git/gitChanges.ts';
+import { git, onePath } from '../git/gitChanges.ts';
 
 /*
  * Ask about this session (and `/btw`, which asks the same way): questions about a session that Claude answers from
@@ -79,7 +79,7 @@ const CONFIG_CHECK_MS = 2000;
 const GIT_TIMEOUT_MS = 5000;
 /** For the whole check, with its submodules: an answer older than this vouches for nothing. */
 const CHECK_TIMEOUT_MS = 20_000;
-/** More submodules than this count as running a program: each one takes three git calls. */
+/** More submodules than this count as running a program: each one takes four git calls. */
 const MAX_SUBMODULES = 20;
 
 /**
@@ -126,13 +126,18 @@ async function readRepoConfigRuns(cwd: string, left: { submodules: number; until
     if (key === 'core.hookspath') hooksScope = scope;
     if ((scope === 'local' || scope === 'worktree') && (RISKY_KEY.test(key) || (key === 'core.fsmonitor' && !GIT_BOOL.test(value)))) return true;
   }
-  const [top = '', hook = ''] = (await read(['rev-parse', '--show-toplevel', '--git-path', 'hooks/post-index-change'])).split('\n');
+  const [top, hook] = await Promise.all([
+    read(['rev-parse', '--show-toplevel']).then(onePath),
+    read(['rev-parse', '--git-path', 'hooks/post-index-change']).then(onePath),
+  ]);
   // A hooks folder the user's own config names is theirs; the repository's own, or one its config names, is not.
   if (hooksScope !== 'global' && hooksScope !== 'system' && hooksScope !== 'command' && existsSync(resolve(cwd, hook))) return true;
   // Each checked-out submodule in its own folder, so its worktree's git folder, a git folder kept in place and its
   // `includeIf` are git's own answer, and its submodules in turn.
   for (const line of (await read(['ls-files', '--stage', '-z'], top)).split('\0')) {
     if (!GITLINK.test(line)) continue;
+    // A name that isn't text can't be looked into.
+    if (line.includes('\ufffd')) return true;
     const path = join(top, line.slice(line.indexOf('\t') + 1));
     if (!existsSync(join(path, '.git'))) continue;
     if (--left.submodules < 0 || (await readRepoConfigRuns(path, left))) return true;

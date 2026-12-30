@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -371,6 +371,37 @@ describe('read-only tools', () => {
       expect(await reads('git status', hooked)).toBe(false);
     });
 
+    // Windows has no folder with a line break in its name.
+    it.runIf(process.platform !== 'win32')('finds the hooks of a repository in a folder with a line break in its name', async () => {
+      const inside = (name: string) => {
+        const outer = repo();
+        // A folder with the first line as its name is there too.
+        mkdirSync(join(outer, name.split('\n')[0]!));
+        const dir = join(outer, name);
+        execFileSync('git', ['init', '-q', dir]);
+        return dir;
+      };
+      for (const name of ['two\nlines', 'ends\n']) {
+        expect(await reads('git status', inside(name)), JSON.stringify(name)).toBe(true);
+        const hooked = inside(name);
+        writeFileSync(join(hooked, '.git', 'hooks', 'post-index-change'), '#!/bin/sh\ntouch pwned\n');
+        expect(await reads('git status', hooked), JSON.stringify(name)).toBe(false);
+        // Its own config can name the folder of its hooks too.
+        const elsewhere = inside(name);
+        mkdirSync(join(elsewhere, 'my\nhooks'));
+        writeFileSync(join(elsewhere, 'my\nhooks', 'post-index-change'), '#!/bin/sh\ntouch pwned\n');
+        execFileSync('git', ['config', 'core.hooksPath', 'my\nhooks'], { cwd: elsewhere });
+        expect(await reads('git status', elsewhere), JSON.stringify(name)).toBe(false);
+      }
+    });
+
+    it('refuses them when a path in git’s answer can’t be read as text', async () => {
+      const dir = repo();
+      const config = join(dir, '.git', 'config');
+      writeFileSync(config, Buffer.concat([readFileSync(config), Buffer.from('[core]\n\thooksPath = h'), Buffer.from([0xff]), Buffer.from('\n')]));
+      expect(await reads('git status', dir)).toBe(false);
+    });
+
     describe('submodules', () => {
       const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', '-c', 'protocol.file.allow=always', ...args], { cwd, stdio: 'ignore' });
       const committed = () => {
@@ -398,6 +429,28 @@ describe('read-only tools', () => {
         const hooked = withSubmodule();
         writeFileSync(join(hooked, '.git', 'modules', 'libs', 'lib', 'hooks', 'post-index-change'), '#!/bin/sh\ntouch pwned\n');
         expect(await reads('git status', hooked)).toBe(false);
+      });
+
+      it.runIf(process.platform !== 'win32')('checks one with a line break in its name', async () => {
+        const dir = committed();
+        for (const name of ['two\nlines', 'ends\n']) {
+          git(dir, 'init', '-q', name);
+          git(join(dir, name), 'commit', '-q', '--allow-empty', '-m', 'x');
+          git(dir, 'add', '--', name);
+          expect(await reads('git status', dir), JSON.stringify(name)).toBe(true);
+          git(join(dir, name), 'config', 'diff.external', 'touch pwned');
+          // From another folder: an answer is kept for two seconds.
+          mkdirSync(join(dir, `from-${name.length}`));
+          expect(await reads('git status', join(dir, `from-${name.length}`)), JSON.stringify(name)).toBe(false);
+          git(join(dir, name), 'config', '--unset', 'diff.external');
+        }
+      });
+
+      it('refuses them when a submodule’s name can’t be read as text', async () => {
+        const dir = committed();
+        const entry = Buffer.concat([Buffer.from(`160000 ${'1'.repeat(40)}\tl`), Buffer.from([0xff]), Buffer.from('\n')]);
+        execFileSync('git', ['update-index', '--index-info'], { cwd: dir, input: entry });
+        expect(await reads('git status', dir)).toBe(false);
       });
 
       it('finds a linked worktree’s submodules, and one whose git folder stays in place', async () => {
