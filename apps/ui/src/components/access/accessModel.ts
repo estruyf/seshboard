@@ -129,6 +129,8 @@ export const visible = (text: string): string => text.replace(/(?! )[\p{Cc}\p{Cf
 /** The folder or file of a rule: `//` is the disk's root, and `/**` at the end is everything in it. */
 const rulePath = (content: string): string => (/^\*{1,2}$/.test(content) ? 'any file in its folder' : content.replace(/^\/\//, '/').replace(/(?!^)(?:\/\*{1,2})+\/?$/, ''));
 
+const FILE_TOOL_ALONE = new Map([['Write', 'Writing whole files'], ['NotebookEdit', 'Changing notebooks'], ['Grep', 'Searching in files'], ['Glob', 'Finding files by name'], ['LS', 'Listing folders']]);
+
 /** Whose rules on a path with a single slash start at the session's folder. The others start where their settings file is. */
 const FROM_ITS_FOLDER: ReadonlySet<AccessRule['from']> = new Set(['project', 'local', 'session']);
 
@@ -146,10 +148,13 @@ export function ruleText(rule: string, from: AccessRule['from']): { kind: UsingK
   }
   // Claude Code never matches a file against another file tool's rule, such as Write(path): that one shows as written.
   const single = /^\/(?!\/)/.test(content);
-  if (((tool === 'Read' || tool === 'Edit') && (!single || FROM_ITS_FOLDER.has(from))) || (!content && FILE_TOOLS.has(tool))) {
-    const verb = tool === 'Read' || tool === 'Grep' || tool === 'Glob' || tool === 'LS' ? 'Reading' : 'Changing';
-    return said(`${verb} ${content && content !== '//**' ? rulePath(single ? content.slice(1) : content) : 'any file'}`);
+  if ((tool === 'Read' || tool === 'Edit') && (!single || FROM_ITS_FOLDER.has(from))) {
+    return said(`${tool === 'Read' ? 'Reading' : 'Changing'} ${content && content !== '//**' ? rulePath(single ? content.slice(1) : content) : 'any file'}`);
   }
+  // Alone, one of the other file tools is only that tool: with Write blocked, Edit still changes files.
+  const alone = content ? undefined : FILE_TOOL_ALONE.get(tool);
+  if (alone) return said(alone);
+  if (tool === 'WebFetch' && content === 'domain:*') return said('Fetching any site');
   if (tool === 'WebFetch' && (!content || content.startsWith('domain:'))) return said(content ? `Fetching from ${content.slice('domain:'.length)}` : 'Fetching any site');
   if (tool === 'WebSearch' && !content) return said('Searching the web');
   const server = content ? undefined : /^mcp__(.+?)(?:__\*)?$/.exec(tool)?.[1];

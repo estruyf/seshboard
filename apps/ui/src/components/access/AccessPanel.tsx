@@ -22,7 +22,7 @@ import { Button } from '../ui/Button.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { SectionHeader } from '../ui/SectionHeader.tsx';
 import { useScrollEdge } from '../ui/useScrollEdge.ts';
-import { accessLimit, folderDetail, folderText, notListed, ruleGroups, siteDetail, siteRows, siteText, usingNow, type UsingKind } from './accessModel.ts';
+import { accessLimit, folderDetail, folderText, notListed, ruleGroups, siteDetail, siteRows, siteText, usingNow, type RuleGroup, type UsingKind } from './accessModel.ts';
 
 const USING_ICON: Record<UsingKind, ReactNode> = {
   command: <SquareTerminal size={14} aria-hidden />,
@@ -78,12 +78,14 @@ function TakeBack({ label, busyLabel, name, scope, run }: { label: string; busyL
   return (
     <Button
       size="sm"
-      className="shrink-0"
-      disabled={busy}
+      className="shrink-0 aria-disabled:opacity-50"
+      // Not `disabled`: that drops the focus, and Esc and Tab then no longer start here.
+      aria-disabled={busy || undefined}
       aria-busy={busy || undefined}
       aria-label={`${label}: ${name}${scope ? `, ${scope}` : ''}`}
       data-tooltip={scope ? `${label} ${scope}` : undefined}
       onClick={() => {
+        if (busy) return;
         setBusy(true);
         void run()
           .catch((e: Error) => toast(`${label} didn't work: ${e.message}`))
@@ -115,11 +117,13 @@ function AddFolder({ inProject, onAdd }: { inProject: boolean; onAdd(scope: Fold
         ref={button}
         size="sm"
         icon={<FolderPlus size={13} aria-hidden />}
-        disabled={busy}
+        className="aria-disabled:opacity-50"
+        aria-disabled={busy || undefined}
         aria-busy={busy || undefined}
         aria-haspopup={inProject ? 'menu' : undefined}
         aria-expanded={inProject ? menu !== null : undefined}
         onClick={(event) => {
+          if (busy) return;
           if (!inProject) return add('session');
           const rect = event.currentTarget.getBoundingClientRect();
           setMenu(menu ? null : { x: rect.right - 240, y: rect.bottom + 4 });
@@ -147,9 +151,8 @@ function AddFolder({ inProject, onAdd }: { inProject: boolean; onAdd(scope: Fold
 }
 
 /** Every permission rule, by what it does. A long group starts with its first few. */
-function Rules({ rules }: { rules: readonly AccessRule[] }) {
+function Rules({ groups }: { groups: readonly RuleGroup[] }) {
   const [open, setOpen] = useState<ReadonlySet<string>>(new Set());
-  const groups = useMemo(() => ruleGroups(rules), [rules]);
   if (groups.length === 0) return <Quiet>None.</Quiet>;
   return groups.map(({ behavior, title, rows }) => {
     const all = open.has(behavior) || rows.length <= RULES_SHOWN;
@@ -226,6 +229,7 @@ export function AccessPanel({ sessionId, cwd, items, working, permissions, agent
   const watching = useRemote((s) => s.status?.watching);
   const watchers = (watching ?? []).filter((w) => w.sessionId === sessionId);
   const scroller = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLElement>(null);
   const edge = useScrollEdge(scroller);
 
   // Read again when something changed, and when a turn starts or ends: the settings files have no event of their own.
@@ -274,10 +278,20 @@ export function AccessPanel({ sessionId, cwd, items, working, permissions, agent
   const limit = accessLimit({ agent, mode, sandbox: access?.sandbox ?? null, elsewhere });
   const missing = access && notListed({ runsHere, files: access.folders !== null && !access.live });
   const path = (value: string) => tildify(value, home);
+  const rules = useMemo(() => access?.rules && ruleGroups(access.rules), [access?.rules]);
 
   const addFolder = async (scope: FolderScope) => {
     const picked = await window.seshboard?.pickFolder(cwd ?? undefined);
     if (picked && client && cwd) await client.call('session.access.addFolder', { sessionId, cwd, path: picked, scope });
+  };
+
+  /** Its row goes with it, before or after the answer, so the focus moves to the panel. */
+  const removeFolder = async (path: string, scope: FolderScope) => {
+    if (!client || !cwd) return;
+    const button = document.activeElement;
+    const inside = panel.current?.contains(button);
+    await client.call('session.access.removeFolder', { sessionId, cwd, path, scope });
+    if (inside && (document.activeElement === button || document.activeElement === document.body)) panel.current?.focus();
   };
 
   const onKeyDown = (event: KeyboardEvent<HTMLElement>) => {
@@ -287,7 +301,7 @@ export function AccessPanel({ sessionId, cwd, items, working, permissions, agent
   };
 
   return (
-    <aside aria-label="Access" tabIndex={-1} onKeyDown={onKeyDown} className={sidePanelClass(full)} style={full ? undefined : { width }} data-access-panel>
+    <aside ref={panel} aria-label="Access" tabIndex={-1} onKeyDown={onKeyDown} className={sidePanelClass(full)} style={full ? undefined : { width }} data-access-panel>
       {!full && <PanelResizeEdge width={width} onWidth={onWidth} label="Access panel width" />}
       <header className="edge-b @container/toolbar flex shrink-0 items-start gap-2 px-3 pt-2.5 pb-2" data-scrolled={!edge.atTop || undefined}>
         <KeyRound size={16} aria-hidden className="mt-0.5 shrink-0 text-accent-ink" />
@@ -334,7 +348,7 @@ export function AccessPanel({ sessionId, cwd, items, working, permissions, agent
                   action={
                     added &&
                     client &&
-                    cwd && <TakeBack label="Remove" busyLabel="Removing…" name={path(folderText(folder))} scope={added === 'project' ? 'for every session in this project' : undefined} run={() => client.call('session.access.removeFolder', { sessionId, cwd, path: folder.path, scope: added })} />
+                    cwd && <TakeBack label="Remove" busyLabel="Removing…" name={path(folderText(folder))} scope={added === 'project' ? 'for every session in this project' : undefined} run={() => removeFolder(folder.path, added)} />
                   }
                   data-access-folder={folder.path}
                 />
@@ -391,8 +405,8 @@ export function AccessPanel({ sessionId, cwd, items, working, permissions, agent
           )}
         </Section>
         {access && (
-          <Section title="Permission rules" count={access.rules?.length || null} hook="rules">
-            {access.rules ? <Rules rules={access.rules} /> : <Quiet>{`${agent} keeps its own rules. Seshboard can't read them.`}</Quiet>}
+          <Section title="Permission rules" count={rules?.reduce((sum, group) => sum + group.rows.length, 0) || null} hook="rules">
+            {rules ? <Rules groups={rules} /> : <Quiet>{`${agent} keeps its own rules. Seshboard can't read them.`}</Quiet>}
           </Section>
         )}
         {links.length > 0 && (

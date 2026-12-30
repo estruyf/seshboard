@@ -198,9 +198,17 @@ describe('readFolderAccess', () => {
     const read = (managedOnly: boolean) => readFolderAccess({ ...at, granted: [], live: answer(managedOnly) });
     expect(read(false).rules.map((r) => r.from)).toEqual(['user', 'managed', 'seshboard', 'claude']);
     expect(read(false).folders).toEqual([{ path: home('a'), can: 'read', from: 'user' }, { path: home('org'), can: 'folder', from: 'managed' }]);
-    // Only its own rules count: yours opens nothing.
+    // Only its own rules count: yours opens nothing, on a card neither, and blocks nothing.
+    const card = (behavior: 'allow' | 'deny', toolName: string, name: string) => ({ type: 'addRules' as const, behavior, destination: 'session' as const, rules: [{ toolName, ruleContent: `~/${name}/**` }] });
+    const granted = [card('allow', 'Read', 'card'), card('deny', 'Read', 'org')];
+    expect(readFolderAccess({ ...at, granted, live: answer(true) }).folders).toEqual([{ path: home('org'), can: 'folder', from: 'managed' }]);
+    expect(readFolderAccess({ ...at, granted, live: answer(false) }).folders.map((f) => f.path)).toEqual([home('a'), home('card')]);
     expect(read(true).folders).toEqual([{ path: home('org'), can: 'folder', from: 'managed' }]);
     expect(read(true).rules[0]).toMatchObject({ ignored: true });
+    // Every source it names, and only the organisation's directories: the others come from their own place.
+    const sources = ['projectSettings', 'localSettings', 'session', 'command', 'flagSettings', 'new-one'];
+    const named = parseLiveAccess({ state: { rules: sources.map((source) => ({ rule: 'x', behavior: 'ask', source })), workspaceDirectories: [{ path: home('flag'), source: 'localSettings' }] } });
+    expect([named?.rules.map((r) => r.from), named?.managedDirectories]).toEqual([['project', 'local', 'session', 'session', 'seshboard', 'claude'], []]);
     // A settings file it couldn't read counts for nothing.
     const skipped = parseLiveAccess({ state: { rules: [], errors: [{ file: join(at.configDir, 'settings.json'), path: 'x', message: 'no' }] } });
     expect(readFolderAccess({ ...at, granted: [], live: skipped }).folders).toEqual([]);

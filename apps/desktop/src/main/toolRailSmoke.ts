@@ -287,8 +287,10 @@ export async function runAccessPanelStep(win: BrowserWindow, shot: (name: string
     }
     if (!(await waitInPage(win, `!!${row}?.querySelector('[data-access-take-back]')`, 5_000))) return `the added folder has no row with Remove (${await js(`${panel}.innerText`)})`;
     await shot('access-panel');
+    await js(`${row}.querySelector('[data-access-take-back]').focus()`);
     await js(`${row}.querySelector('[data-access-take-back]').click()`);
     if (!(await waitInPage(win, `!${row}`, 5_000))) return 'Remove left the added folder in the list';
+    if (!(await js(`${panel}.contains(document.activeElement)`))) return 'Remove took the focus out of the panel';
   } else await shot('access-panel');
   await js(`${panel}.focus()`);
   await js(`document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);

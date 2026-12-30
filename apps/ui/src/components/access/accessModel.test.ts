@@ -118,7 +118,12 @@ describe('ruleText', () => {
     expect(said('Read(//Users/me/docs/**)')).toEqual(['file', 'Reading /Users/me/docs']);
     expect(said('Edit(src/*.ts)')).toEqual(['file', 'Changing src/*.ts']);
     expect(said('Read(//**)')).toEqual(['file', 'Reading any file']);
-    expect(said('Write')).toEqual(['file', 'Changing any file']);
+    expect(said('Edit')).toEqual(['file', 'Changing any file']);
+    // Only that tool: Edit still changes files with Write blocked.
+    expect(said('Write')).toEqual(['file', 'Writing whole files']);
+    expect(said('Grep')).toEqual(['file', 'Searching in files']);
+    expect(said('WebFetch(domain:*)')).toEqual(['web', 'Fetching any site']);
+    expect(said('Bash(git * main:*)')).toEqual(['command', 'Commands like git * main:*']);
     expect(said('WebFetch(domain:example.com)')).toEqual(['web', 'Fetching from example.com']);
     expect(said('WebFetch')).toEqual(['web', 'Fetching any site']);
     expect(said('WebSearch')).toEqual(['web', 'Searching the web']);
@@ -141,6 +146,7 @@ describe('ruleGroups', () => {
   const rule = (text: string, behavior: AccessRule['behavior'], from: AccessRule['from'] = 'user', ignored = false): AccessRule => ({ rule: text, behavior, from, ignored });
 
   it('puts what is blocked first, then what asks, and leaves an empty group out', () => {
+    expect(ruleGroups([rule('a', 'allow'), rule('b', 'ask'), rule('c', 'deny')]).map((g) => g.title)).toEqual(['Blocked', 'Asks first', 'Goes without asking']);
     const groups = ruleGroups([rule('Bash(ls)', 'allow'), rule('WebFetch', 'deny', 'managed'), rule('Bash(ls)', 'allow', 'local'), rule('Bash(ls)', 'allow')]);
     expect(groups.map((g) => [g.title, g.rows.map((r) => r.detail)])).toEqual([
       ['Blocked', ['Your organisation']],

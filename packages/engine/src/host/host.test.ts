@@ -839,7 +839,12 @@ describe('HostManager', () => {
     query.listPermissionRules = async () => Promise.reject(new Error('unknown request'));
     expect(await t.manager.permissionRules(id)).toBeNull();
     expect(await t.manager.permissionRules('not-running')).toBeNull();
+    // One that hangs doesn't keep the panel waiting.
+    query.listPermissionRules = () => new Promise(() => {});
+    expect(await t.manager.permissionRules(id)).toBeNull();
+    query.listPermissionRules = async () => ({ state: { rules: [] } });
     t.manager.closeAll();
+    expect(await t.manager.permissionRules(id)).toBeNull();
   });
 
   it('brokers permission prompts and applies "always allow"', async () => {
