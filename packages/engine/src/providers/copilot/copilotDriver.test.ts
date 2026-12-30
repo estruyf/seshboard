@@ -461,6 +461,7 @@ describe('copilotDriver', () => {
       sdk.session.send = async ({ prompt, mode }) => {
         const id = `m${++sent}`;
         if (mode === 'immediate') lane.set(id, prompt);
+        sdk.calls.push(`${mode ?? 'turn'}:${prompt}`);
         return id;
       };
       sdk.session.abort = async () => {
@@ -468,7 +469,8 @@ describe('copilotDriver', () => {
         sdk.calls.push('abort');
         sdk.emit({ type: 'session.idle', data: { aborted: true } });
       };
-      sdk.session.rpc.queue.withdrawMessage = async ({ messageId, expectedPrompt }) => ({ removed: lane.get(messageId) === expectedPrompt && lane.delete(messageId) });
+      // The runtime gives nothing back for an empty prompt.
+      sdk.session.rpc.queue.withdrawMessage = async ({ messageId, expectedPrompt }) => (sdk.calls.push('withdraw'), { removed: expectedPrompt !== '' && lane.get(messageId) === expectedPrompt && lane.delete(messageId) });
       const { log, events } = recorder();
       events.dropped = (ids) => void log.states.push(`dropped ${ids.join(',')}`);
       const session = await copilotDriver({ binary, env, createClient: sdk.createClient }).start({ cwd: '/work/demo', model: null, permissionMode: 'default' }, events);
@@ -478,7 +480,20 @@ describe('copilotDriver', () => {
         lane.delete(id);
         sdk.emit({ type: 'user.message', id: `e-${id}`, data: { messageId: id, content: 'read' } });
       };
-      return { sdk, session, log, read };
+      /** Holds the next answer to `withdrawMessage` until the function this returns is called. */
+      const holdWithdraw = () => {
+        const real = sdk.session.rpc.queue.withdrawMessage;
+        let answer = () => {};
+        const held = new Promise<void>((resolve) => (answer = resolve));
+        sdk.session.rpc.queue.withdrawMessage = async (params) => {
+          sdk.session.rpc.queue.withdrawMessage = real;
+          const result = await real(params);
+          await held;
+          return result;
+        };
+        return answer;
+      };
+      return { sdk, session, log, read, holdWithdraw };
     };
 
     it('says so before the turn ends, in the order they were sent, and leaves out one it read', async () => {
@@ -503,8 +518,6 @@ describe('copilotDriver', () => {
 
       const closed = await running();
       const last = await closed.session.send('one', [], true);
-      const withdraw = closed.sdk.session.rpc.queue.withdrawMessage;
-      closed.sdk.session.rpc.queue.withdrawMessage = (params) => (closed.sdk.calls.push('withdraw'), withdraw(params));
       await closed.session.close();
       expect(closed.log.states).toEqual(['running', `dropped ${last}`]);
       expect(closed.sdk.calls.slice(-2)).toEqual(['withdraw', 'disconnect']);
@@ -528,10 +541,115 @@ describe('copilotDriver', () => {
       sdk.session.rpc.queue.withdrawMessage = async ({ messageId }) => (asked.push(messageId), { removed: true });
       await session.send('one', [], true);
       sdk.emit({ type: 'session.idle', data: {} });
+      // It ended while Copilot was still taking one in.
+      const late = session.send('late', [], true);
+      sdk.emit({ type: 'session.idle', data: {} });
+      await late;
       sdk.session.send = async () => Promise.reject(new Error('Not now'));
       await expect(session.send('two', [], true)).rejects.toThrow('Not now');
       await session.interrupt();
       expect(asked).toEqual([]);
+    });
+
+    it('takes one with only an image back too', async () => {
+      const { session, log } = await running();
+      const id = await session.send('', [{ type: 'image', mediaType: 'image/png', data: 'iVBO' }], true);
+      await session.interrupt();
+      expect(log.states).toEqual(['running', `dropped ${id}`, 'idle']);
+    });
+
+    it('also for a Stop on a question, a plan or a form', async () => {
+      type Sdk = ReturnType<typeof fakeSdk>;
+      const cards: Array<(sdk: Sdk) => unknown> = [
+        (sdk) => sdk.options().onUserInputRequest!({ question: 'Which?', choices: ['a'] }, { sessionId: 's' }),
+        (sdk) => sdk.options().onExitPlanModeRequest!({ summary: 'Plan', planContent: '# Plan', actions: ['exit_only'], recommendedAction: 'exit_only', requestId: 'x1' }, { sessionId: 's' }),
+        (sdk) => sdk.options().onElicitationRequest!({ sessionId: 's', requestId: 'e1', message: 'Which repo?', mode: 'form', requestedSchema: { type: 'object', properties: { repo: { type: 'string' } } } }),
+      ];
+      for (const ask of cards) {
+        const { sdk, session, log } = await running();
+        const id = await session.send('one', [], true);
+        void ask(sdk);
+        await vi.waitFor(() => expect(log.permissions).toHaveLength(1));
+        session.respond(log.permissions[0]!.requestId, { behavior: 'deny', interrupt: true });
+        await vi.waitFor(() => expect(log.states.slice(-2)).toEqual([`dropped ${id}`, 'idle']));
+      }
+    });
+
+    it('stops only its own turn: not the next one, when this one ends while it asks for the message', async () => {
+      const { sdk, session, log, holdWithdraw } = await running();
+      const id = await session.send('one', [], true);
+      const answer = holdWithdraw();
+      const stop = session.interrupt();
+      sdk.emit({ type: 'session.idle', data: {} });
+      await session.send('next', []);
+      answer();
+      await stop;
+      expect(sdk.calls).toContain('turn:next');
+      expect(sdk.calls).not.toContain('abort');
+      expect(log.states).toContain(`dropped ${id}`);
+    });
+
+    it('still stops a turn that goes on after an idle, as in autopilot', async () => {
+      const { sdk, session, holdWithdraw } = await running();
+      await session.send('one', [], true);
+      const answer = holdWithdraw();
+      const stop = session.interrupt();
+      sdk.emit({ type: 'session.idle', data: { mode: 'autopilot' } });
+      answer();
+      await stop;
+      expect(sdk.calls.at(-1)).toBe('abort');
+    });
+
+    it('sends its stop before the session closes, never after', async () => {
+      const { sdk, session, log, holdWithdraw } = await running();
+      const id = await session.send('one', [], true);
+      const answer = holdWithdraw();
+      const stop = session.interrupt();
+      const close = session.close();
+      expect(sdk.calls.slice(-3)).toEqual(['withdraw', 'abort', 'disconnect']);
+      answer();
+      await Promise.all([stop, close]);
+      expect(sdk.calls.slice(-3)).toEqual(['withdraw', 'abort', 'disconnect']);
+      expect(log.states).toContain(`dropped ${id}`);
+    });
+
+    it('waits for the same messages when Stop is pressed twice', async () => {
+      const { sdk, session, log, holdWithdraw } = await running();
+      const id = await session.send('one', [], true);
+      const answer = holdWithdraw();
+      const stops = [session.interrupt(), session.interrupt()];
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      expect(sdk.calls).not.toContain('abort');
+      answer();
+      await Promise.all(stops);
+      expect(log.states.slice(0, 3)).toEqual(['running', `dropped ${id}`, 'idle']);
+      expect(sdk.calls.filter((call) => call === 'withdraw')).toHaveLength(1);
+    });
+
+    it('says which came back before a turn that ends by itself is over, though another is still on its way', async () => {
+      const { sdk, session, log } = await running();
+      const first = await session.send('one', [], true);
+      let accept = (_id: string) => {};
+      sdk.session.send = () => new Promise((resolve) => (accept = resolve));
+      const second = session.send('two', [], true);
+      const stop = session.interrupt();
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      sdk.emit({ type: 'session.idle', data: {} });
+      expect(log.states).toEqual(['running', `dropped ${first}`, 'idle']);
+      accept('m9');
+      await Promise.all([second, stop]);
+      expect(log.states.filter((state) => state.startsWith('dropped'))).toHaveLength(1);
+    });
+
+    it('refuses one sent while the messages are being taken back: the stop comes right after', async () => {
+      const { sdk, session, holdWithdraw } = await running();
+      await session.send('one', [], true);
+      const answer = holdWithdraw();
+      const stop = session.interrupt();
+      await expect(session.send('two', [], true)).rejects.toThrow('was stopped before');
+      expect(sdk.calls).not.toContain('abort');
+      answer();
+      await stop;
     });
 
     it('refuses one sent while the turn is being stopped, and takes messages again after', async () => {
@@ -545,19 +663,26 @@ describe('copilotDriver', () => {
       await expect(session.send('two', [], true)).resolves.toBe('m2');
     });
 
-    it('stops all the same when Copilot does not answer', async () => {
-      const { sdk, session } = await running();
-      await session.send('one', [], true);
-      sdk.session.rpc.queue.withdrawMessage = () => new Promise(() => {});
-      vi.useFakeTimers();
-      try {
-        const stop = session.interrupt();
-        await vi.advanceTimersByTimeAsync(TAKE_BACK_MS);
-        await stop;
-      } finally {
-        vi.useRealTimers();
+    it('stops and closes all the same when Copilot does not answer for one of them, and says which others came back', async () => {
+      for (const end of ['interrupt', 'close'] as const) {
+        const { sdk, session, log } = await running();
+        const first = await session.send('one', [], true);
+        await session.send('two', [], true);
+        const real = sdk.session.rpc.queue.withdrawMessage;
+        sdk.session.rpc.queue.withdrawMessage = (params) => (params.messageId === first ? real(params) : new Promise(() => {}));
+        vi.useFakeTimers();
+        try {
+          const ended = session[end]();
+          // A close doesn't wait for the answers before it lets go.
+          if (end === 'close') expect(sdk.calls.at(-1)).toBe('disconnect');
+          await vi.advanceTimersByTimeAsync(TAKE_BACK_MS);
+          await ended;
+        } finally {
+          vi.useRealTimers();
+        }
+        expect(sdk.calls).toContain(end === 'close' ? 'disconnect' : 'abort');
+        expect(log.states.slice(0, 2)).toEqual(['running', `dropped ${first}`]);
       }
-      expect(sdk.calls).toContain('abort');
     });
   });
 

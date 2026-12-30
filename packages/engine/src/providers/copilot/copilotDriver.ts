@@ -834,37 +834,56 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
       };
       /** Messages steered into the turn under way that Copilot hasn't read yet, with the id it gave each once it answered (`id` null: it refused the message). */
       const unread = new Map<{ text: string; id: Promise<string | null> }, string | null>();
-      /** Takes back what Copilot hasn't read, as stopping its turn would throw that away: it goes to Up next. */
-      const takeBack = async () => {
+      /** Messages being taken back, in the order they were sent, with their id once Copilot gave them back. */
+      const back = new Map<object, string | null>();
+      /** Says which messages came back: they go to Up next. */
+      const giveBack = () => {
+        const ids: string[] = [];
+        for (const [message, id] of back) {
+          if (id === null) continue;
+          back.delete(message);
+          ids.push(id);
+        }
+        if (ids.length) events.dropped?.(ids);
+      };
+      let takingBack: Promise<unknown> = Promise.resolve();
+      /** Takes back what Copilot hasn't read, as stopping its turn would throw that away. A second Stop waits for the first one's messages too. */
+      const takeBack = () => {
         const waiting = [...unread];
         unread.clear();
-        const back = waiting.map(async ([{ text, id }, known]) => {
+        const all = waiting.map(async ([message, known]) => {
+          back.set(message, null);
           // Asked at once when its id is known: a close goes out right after this.
-          const messageId = known ?? (await id);
+          const messageId = known ?? (await message.id);
           // A Copilot that is too old to give one back refuses this: the message is lost, as it was before.
-          const removed = messageId !== null && (await session.rpc.queue.withdrawMessage({ messageId, expectedPrompt: text }).then((r) => r.removed, () => false));
-          return removed ? [messageId] : [];
+          const removed = messageId !== null && (await session.rpc.queue.withdrawMessage({ messageId, expectedPrompt: message.text }).then((r) => r.removed, () => false));
+          if (removed) back.set(message, messageId);
+          else back.delete(message);
         });
-        await withinTime(
-          Promise.all(back).then((ids) => {
-            if (ids.flat().length) events.dropped?.(ids.flat());
-          }),
-          TAKE_BACK_MS,
-        );
+        return (takingBack = Promise.all([takingBack, withinTime(Promise.all(all).then(giveBack), TAKE_BACK_MS).then(giveBack)]));
       };
       /** Stops under way: a steer sent meanwhile would be thrown away with the turn. */
       let stopping = 0;
+      /** How many messages were sent to start a turn. */
+      let turns = 0;
+      let closed = false;
       /** Stops the turn, without what waits in it. */
       const stopTurn = async () => {
+        const turn = turns;
         stopping++;
         try {
-          if (unread.size) await takeBack();
-          await session.abort();
+          if (unread.size || stopping > 1) await takeBack();
+          // An abort names no turn, only the session: once this one ended and the next message went out, or the session
+          // closed (and maybe opened again), it would stop another one. An idle alone says too little: in autopilot
+          // Copilot can go on after it.
+          if (turn === turns && !closed) await session.abort();
         } finally {
           stopping--;
         }
       };
       const off = session.on((event) => {
+        // The host forgets a turn's messages when it ends, so it hears first which ones came back.
+        if (event.type === 'session.idle' || event.type === 'session.error') giveBack();
         live.handle(event);
         if (event.type === 'user.message') for (const [message, id] of unread) if (id !== null && id === event.data?.messageId) unread.delete(message);
         // Its turn is over: what was steered into it was read, or starts the next one.
@@ -952,6 +971,7 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
           await (action === 'enable' ? session.rpc.mcp.enable(params) : action === 'disable' ? session.rpc.mcp.disable(params) : session.rpc.mcp.restartServer(params));
         },
         async send(text: string, attachments: readonly ImageAttachment[], steer?: boolean) {
+          if (!steer) turns++;
           const command = !steer && !attachments.length ? parseCommand(text, await sessionCommands()) : null;
           if (command) return runCommand(text, command.name, command.input);
           const blobs = attachments.map((a) => ({ type: 'blob' as const, data: a.data, mimeType: a.mediaType, ...(a.name ? { displayName: a.name } : {}) }));
@@ -961,8 +981,10 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
           const options = { prompt: text, ...(all.length ? { attachments: all } : {}) };
           if (!steer) return session.send(options);
           if (stopping) throw new Error(STOPPED);
-          const sent = session.send({ ...options, mode: 'immediate' });
-          const message = { text, id: sent.catch(() => null) };
+          // Copilot can't take back a message without text, so one with only an image gets a space. The transcript trims it.
+          const prompt = text || ' ';
+          const sent = session.send({ ...options, prompt, mode: 'immediate' });
+          const message = { text: prompt, id: sent.catch(() => null) };
           unread.set(message, null);
           const id = await sent;
           // Not when a Stop took it meanwhile.
@@ -1039,11 +1061,15 @@ export function copilotDriver(options: CopilotDriverOptions): CopilotDriver {
           if (decision.behavior === 'deny' && decision.interrupt) void stopTurn().catch(() => {});
         },
         async close() {
+          closed = true;
           dropAll();
           off();
+          // A Stop that still waits for its messages leaves its abort to this: later it could reach the session opened again.
+          const given = takeBack();
+          if (stopping) void session.abort().catch(() => {});
           if (running.get(session.sessionId) === session) running.delete(session.sessionId);
           // Not one after the other: a disconnect that waits could end the same session once it is open here again.
-          await Promise.all([takeBack(), session.disconnect()]).finally(release);
+          await Promise.all([given, session.disconnect()]).finally(release);
         },
       };
     }),
