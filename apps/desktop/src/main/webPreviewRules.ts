@@ -1,4 +1,4 @@
-import { browserNavigation, externalSchemeAllowed, isBrowserPartition, isCanvasPartition, isProfilePartition, localPreviewUrl, webPageUrl, type BrowserProfileReset } from '@seshboard/protocol/client';
+import { browserNavigation, externalSchemeAllowed, isBrowserPartition, isCanvasPartition, isProfilePartition, isRemoteCanvasPartition, localPreviewUrl, webPageUrl, type BrowserProfileReset } from '@seshboard/protocol/client';
 
 /**
  * What main does with a key typed in the web preview's page: hand it to the app (`forward`), reload the page, or go
@@ -108,7 +108,7 @@ export function guardPreferences(preferences: Electron.WebPreferences, partition
   preferences.partition = partition;
   // The browser's pages have a canvas of their own, as in a browser: white, or dark for a page that says it is dark.
   // A see-through one (Electron's default) comes out black in a picture (pageStream.ts, browserShot.ts).
-  if (!isCanvasPartition(partition)) preferences.transparent = false;
+  if (!isCanvasPartition(partition) && !isRemoteCanvasPartition(partition)) preferences.transparent = false;
   // For the page alone: the app's window still goes full screen with a video in it (measured on macOS, Electron 44).
   preferences.disableHtmlFullscreenWindowResize = true;
 }
@@ -122,11 +122,53 @@ export function guardPreferences(preferences: Electron.WebPreferences, partition
 export function webviewAllowed(params: WebviewAttach, browser = false, preview = true): boolean {
   // A project's canvas (docs/canvases.md): its own partition, and a page on this computer, whatever the browser's settings.
   if (isCanvasPartition(params.partition)) return !params.src || params.src === 'about:blank' || localPreviewUrl(params.src) !== null;
+  // One of another computer's canvases: the port the engine opened for it, by number, and never a blank page first.
+  if (isRemoteCanvasPartition(params.partition)) return remoteCanvasHome(params.src) !== null;
   if (!isBrowserPartition(params.partition) || (!browser && !preview)) return false;
   if (isProfilePartition(params.partition) && !browser) return false;
   if (!params.src || params.src === 'about:blank') return true;
   return (browser ? webPageUrl(params.src) : localPreviewUrl(params.src)) !== null;
 }
+
+/** The port here a canvas of another computer shows through (`http://127.0.0.1:<port>`), from its page's address; null for any other address. */
+export function remoteCanvasHome(src: string | undefined): string | null {
+  if (!src || !URL.canParse(src)) return null;
+  const url = new URL(src);
+  return url.protocol === 'http:' && url.hostname === '127.0.0.1' && url.port !== '' && !url.username && !url.password ? url.origin : null;
+}
+
+/** A name on the internet: no address by number, no name of this computer, and none only a local network knows. */
+const isPublicName = (host: string): boolean => /\.[a-z][a-z0-9-]*\.?$/i.test(host) && !/(?:^|\.)(?:localhost|local|lan|home|internal|intranet|corp|arpa|test|invalid)\.?$/i.test(host);
+
+/**
+ * What a page of another computer's canvas may ask for from here (docs/canvases.md, On another device): its own canvas,
+ * and the web over https. Never another port of this computer or a device on its network: that code was trusted on the
+ * other computer, not on this one. Only https, so a name that leads to an address in here has no certificate for it.
+ */
+export function remoteCanvasRequest(url: string, home: string | null): boolean {
+  if (!URL.canParse(url)) return false;
+  const to = new URL(url);
+  switch (to.protocol) {
+    case 'data:':
+    case 'blob:':
+      return true;
+    case 'http:':
+    case 'ws:':
+      return home !== null && to.port === new URL(home).port && (to.hostname === '127.0.0.1' || to.hostname === 'localhost');
+    case 'https:':
+    case 'wss:':
+      return isPublicName(to.hostname);
+    default:
+      return false;
+  }
+}
+
+/** Where a link or a new window of such a page goes: its own canvas stays in the page, a web page opens in the browser, anything else nowhere. */
+export const remoteCanvasLeaves = (url: string, home: string | null): 'stay' | 'browser' | 'block' => {
+  if (!/^https?:/i.test(url) || !URL.canParse(url)) return 'block';
+  if (remoteCanvasRequest(url, home)) return new URL(url).protocol === 'http:' ? 'stay' : 'browser';
+  return isPublicName(new URL(url).hostname) ? 'browser' : 'block';
+};
 
 /** What main clears of a browser profile's partition for Reset or Delete (`BrowserProfileReset`, less the history). */
 export interface PartitionClearing {

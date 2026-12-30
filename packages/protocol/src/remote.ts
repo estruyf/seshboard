@@ -29,7 +29,8 @@ import { COLOR_PATTERN } from './color.ts';
 import { ActiveHours, AutomationSwitch } from './triggerSchema.ts';
 import { TERMINAL_SIZE, TerminalInfo as LocalTerminalInfo, TerminalKind } from './terminal.ts';
 import { THEME_NAME_MAX, THEME_TOKENS } from './themeFormat.ts';
-import { PAGE_KEYS, REMOTE_ATTACHMENT_BYTES, REMOTE_CHANGED_FILES, REMOTE_DEVICE_NAME_MAX, REMOTE_FILE_PATHS, REMOTE_GREP_LIMIT, REMOTE_IMAGE_BYTES, REMOTE_MAX_FILES, REMOTE_MAX_IMAGES } from './remoteConstants.ts';
+import { CanvasIcon, CanvasState } from './canvases.ts';
+import { PAGE_KEYS, REMOTE_ATTACHMENT_BYTES, REMOTE_CANVAS_BODY_CHARS, REMOTE_CANVAS_UPLOAD_CHARS, REMOTE_CHANGED_FILES, REMOTE_DEVICE_NAME_MAX, REMOTE_FILE_PATHS, REMOTE_GREP_LIMIT, REMOTE_IMAGE_BYTES, REMOTE_MAX_FILES, REMOTE_MAX_IMAGES } from './remoteConstants.ts';
 import { RemoteLimitStanding } from './usageLimit.ts';
 import { WorktreePullRequest } from './worktrees.ts';
 import { UsageBreakdown, UsageGroup, UsagePeriod, UsageRow, UsageSnapshot, WindowCost } from './usage.ts';
@@ -832,18 +833,55 @@ export const RemoteAutomation = z.object({
 export type RemoteAutomation = z.infer<typeof RemoteAutomation>;
 
 /** A dev server a session runs on its computer: the address it printed, and what started it (a terminal's title, a command's description). */
+/** An open canvas of one connection (`canvases.open`), as that computer names it: nothing can be read from it. */
+const CanvasHandle = z.string().min(1).max(100);
+
+/**
+ * A canvas of a session or a companion there (docs/canvases.md, On another device). No folder, no file and no address:
+ * `key` is what `canvases.open` takes, and means nothing elsewhere.
+ */
+export const RemoteCanvas = z.object({
+  key: z.string().min(1).max(100),
+  /** Its folder's name, `~` first for one of the user's own: how a conversation names it (`open_canvas`). */
+  id: z.string().max(200),
+  name: z.string().max(200),
+  description: z.string().max(2_000).nullable(),
+  icon: CanvasIcon.catch(null),
+  /** Its project, where a companion has canvases of several. */
+  project: z.string().max(200).nullable(),
+  /** The companion's own canvas. */
+  own: z.boolean(),
+  /** Someone said yes to this exact code on that computer. A phone or another computer never does that. */
+  trusted: z.boolean(),
+  /** It works on a project nobody picked yet, which is done on that computer. */
+  needsProject: z.boolean(),
+  /** Someone stopped it there: it stays stopped until they start it again. */
+  held: z.boolean(),
+  state: CanvasState.catch('stopped'),
+  /** Why its last run ended, while `failed`. */
+  error: z.string().max(2_000).nullable(),
+  badge: z.string().max(12).nullable(),
+});
+export type RemoteCanvas = z.infer<typeof RemoteCanvas>;
+
+const CanvasBody = z.string().max(REMOTE_CANVAS_BODY_CHARS);
+/** A piece of an answer's body in base64, and whether there is more (`canvases.read`). */
+const CanvasPiece = { body: CanvasBody, more: z.boolean() };
+
 export const SessionServer = z.object({ port: z.number().int().min(1).max(65_535), url: z.string().max(2_000), title: z.string().max(200) });
 export type SessionServer = z.infer<typeof SessionServer>;
 
 /**
  * What a `stream` socket is for (#551): one connection to a server from `servers.list` (a port that isn't in the
  * session's list is refused), one terminal from `terminals.list`, or the page a session's agent has open, live (only
- * for a computer that sees those, as `browser.picture`).
+ * for a computer that sees those, as `browser.picture`), or a canvas's page.
  */
 export const RemoteStreamRequest = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('server'), sessionId: SessionId, port: SessionServer.shape.port }),
   z.object({ kind: z.literal('terminal'), id: z.string().max(100) }),
   z.object({ kind: z.literal('page'), sessionId: SessionId }),
+  // One connection to the page of a canvas this computer opened (`canvases.open`): the only kind that needs no Full access.
+  z.object({ kind: z.literal('canvas'), handle: CanvasHandle }),
 ]);
 export type RemoteStreamRequest = z.infer<typeof RemoteStreamRequest>;
 
@@ -1518,6 +1556,39 @@ export const remoteContract = {
      * its own Missed setting. With `REMOTE_FEATURE_AUTOMATION`.
      */
     'automation.setSwitch': { params: z.object({ what: z.enum(['triggers', 'schedules']), on: z.boolean(), off: z.enum(['hour', 'tomorrow', 'manual']).optional() }), result: z.object({}) },
+    /**
+     * The canvases of a session, or of a companion's chat: all it reaches there. In a companion's app only that
+     * companion's (`appAccess.ts`). `canvases.changed` follows for this session until the connection ends. With
+     * `REMOTE_FEATURE_CANVASES`, as the five below.
+     */
+    'canvases.list': { params: z.object({ sessionId: SessionId }), result: z.object({ canvases: z.array(RemoteCanvas).max(200) }) },
+    /**
+     * Opens one, and starts it when it isn't running. Never one that isn't trusted there (`UNTRUSTED`) or that someone
+     * stopped (`HELD`). The handle is this connection's. `origin` is the canvas's address on that
+     * computer (for links the page writes in full; it reaches nothing from here), and `path` its page on it.
+     */
+    'canvases.open': { params: z.object({ sessionId: SessionId, canvas: z.string().min(1).max(100) }), result: z.object({ handle: CanvasHandle, canvas: RemoteCanvas, origin: z.string().max(300), path: z.string().max(4_096), title: z.string().max(200).nullable() }) },
+    /**
+     * One request of an open canvas's page, to that canvas's own address and no other. That computer makes the request
+     * itself: it sets the address, the origin and the cookies, and follows only redirects within the canvas
+     * (`elsewhere` is one that leaves it). `path` in the answer is where it ended.
+     */
+    'canvases.request': {
+      params: z.object({
+        handle: CanvasHandle,
+        method: z.string().regex(/^[A-Za-z]{1,20}$/),
+        path: z.string().min(1).max(8_192),
+        headers: z.array(z.tuple([z.string().max(200), z.string().max(8_192)])).max(100).default([]),
+        body: z.string().max(REMOTE_CANVAS_UPLOAD_CHARS).default(''),
+      }),
+      result: z.object({ request: z.string().max(100), status: z.number().int(), statusText: z.string().max(500), headers: z.array(z.tuple([z.string(), z.string()])), path: z.string(), elsewhere: z.string().max(8_192).nullable(), ...CanvasPiece }),
+    },
+    /** The next piece of an answer. It waits a while for one, and then says there is none yet (an empty `body`). */
+    'canvases.read': { params: z.object({ handle: CanvasHandle, request: z.string().min(1).max(100) }), result: z.object(CanvasPiece) },
+    /** Ends a request whose answer nobody reads any more. */
+    'canvases.cancel': { params: z.object({ handle: CanvasHandle, request: z.string().min(1).max(100) }), result: z.object({}) },
+    /** The page is closed: the canvas stops by itself after a while, as when a window closes it. */
+    'canvases.close': { params: z.object({ handle: CanvasHandle }), result: z.object({}) },
     /** The theme in use on the computer (null until the app showed one); `theme.changed` follows each change. With `REMOTE_FEATURE_THEME`. */
     'theme.get': { params: z.object({}), result: z.object({ theme: RemoteTheme.nullable() }) },
   },
@@ -1558,6 +1629,8 @@ export const remoteContract = {
     'app.icon': z.object({ key: z.string().max(50) }),
     /** A trigger, a switch or a schedule changed on the computer (`automation.get`). */
     'automation.changed': RemoteAutomation,
+    /** The canvases of a session this connection listed changed (`canvases.list`): all of them again. */
+    'canvases.changed': z.object({ sessionId: z.string(), canvases: z.array(RemoteCanvas).max(200) }),
     /** Someone picked another theme on the computer, or edited the one in use. */
     'theme.changed': RemoteTheme,
     /** Seshboard's updater there moved on (`app.update.get`); to paired computers only. */
@@ -1637,6 +1710,8 @@ export const RemoteSettings = z.object({
 });
 export type RemoteSettings = z.infer<typeof RemoteSettings>;
 
+/** A companion as its own app on a phone: which companion, and the name you gave the app. */
+const CompanionAppName = z.object({ companionId: z.string(), name: z.string() });
 export const RemoteStatus = z.object({
   /** False when this build doesn't offer Remote. */
   available: z.boolean(),
@@ -1662,7 +1737,7 @@ export const RemoteStatus = z.object({
     ])
     .nullable(),
   /** Paired devices: phones, browsers on a computer, and Seshboard on other computers. */
-  devices: z.array(z.object({ id: z.string(), name: z.string(), kind: z.enum(['phone', 'browser', 'computer']).default('phone'), createdAt: z.number(), lastSeenAt: z.number().nullable(), /** A computer's: what its agents may do here (#419). */ agents: AgentPolicySchema.optional(), /** A computer's: what it may do here (#551). */ access: z.enum(COMPUTER_ACCESS).optional(), /** A computer's: it sees the pages agents open here. */ browser: z.boolean().optional(), /** A computer's: when it last saw one, `now` while it watches; null: never. */ sawPage: z.union([z.literal('now'), z.number()]).nullable().optional() })),
+  devices: z.array(z.object({ id: z.string(), name: z.string(), kind: z.enum(['phone', 'browser', 'computer']).default('phone'), createdAt: z.number(), lastSeenAt: z.number().nullable(), /** A computer's: what its agents may do here (#419). */ agents: AgentPolicySchema.optional(), /** A computer's: what it may do here (#551). */ access: z.enum(COMPUTER_ACCESS).optional(), /** A computer's: it sees the pages agents open here. */ browser: z.boolean().optional(), /** A computer's: when it last saw one, `now` while it watches; null: never. */ sawPage: z.union([z.literal('now'), z.number()]).nullable().optional(), /** It is one companion's app on a phone: the companion, and what you called the app. */ app: CompanionAppName.nullable().optional() })),
   /** The projects you added, by the ids a paired computer knows them by, for a computer's agents' projects (#419). */
   agentProjects: z.array(z.object({ id: z.string(), name: z.string() })).optional(),
   connections: z.array(z.object({ deviceId: z.string(), name: z.string(), since: z.number() })),
@@ -1682,7 +1757,7 @@ export const RemoteStatus = z.object({
   pairing: z.object({
     offer: z.object({ expiresAt: z.number() }).nullable(),
     /** `back`: a computer this one just paired with pairs back (#419); the app asks with its own card. */
-    request: z.object({ id: z.string(), name: z.string(), code: z.string(), expiresAt: z.number(), back: z.literal(true).optional() }).nullable(),
+    request: z.object({ id: z.string(), name: z.string(), code: z.string(), expiresAt: z.number(), back: z.literal(true).optional(), /** It asks to be this companion's app, which gets that chat only. */ app: CompanionAppName.optional() }).nullable(),
     locked: z.boolean(),
   }),
 });

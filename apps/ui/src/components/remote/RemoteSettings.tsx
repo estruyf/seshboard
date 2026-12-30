@@ -13,6 +13,7 @@ import { usePreferences } from '../../state/preferencesStore.ts';
 import { useRemote } from '../../state/remoteStore.ts';
 import { useFlash } from '../ui/useFlash.ts';
 import { LinkDialog, PairDialog } from './PairDialog.tsx';
+import { deviceName } from '../../state/connectedDevices.ts';
 import { ConfirmStrip, ConnectedNow, ListRow, RenameField } from './RemoteRows.tsx';
 import { AccessRow } from './AccessRow.tsx';
 import { AgentsStrip } from './AgentsStrip.tsx';
@@ -351,13 +352,14 @@ function Devices({ status, client, onPair, onError }: { status: RemoteStatus; cl
                       }}
                     />
                   ) : (
-                    device.name
+                    deviceName(device)
                   )
                 }
                 status={
                   <>
                     {connected.has(device.id) ? <ConnectedNow /> : device.lastSeenAt ? `last connected ${remoteAge(device.lastSeenAt)}` : 'not connected yet'}
                     {` · paired ${remoteAge(device.createdAt)}`}
+                    {device.app && ' · opens this companion’s chat only'}
                     {/* A computer not joined to a tile: it runs an older Seshboard, or this computer doesn't reach it. */}
                     {device.kind === 'computer' && ' · not with a computer under Other computers'}
                   </>
@@ -392,7 +394,7 @@ function Devices({ status, client, onPair, onError }: { status: RemoteStatus; cl
                       onClick={() => setRevoking(device.id)}
                       data-remote-revoke
                     >
-                      Revoke
+                      {device.app ? 'Turn off' : 'Revoke'}
                     </Button>
                   </>
                 }
@@ -401,8 +403,8 @@ function Devices({ status, client, onPair, onError }: { status: RemoteStatus; cl
                     <AccessRow device={device} name={device.name} client={client} otherAsks={revoking === device.id} onAsk={() => setRevoking(null)} onError={onError} />
                     {revoking === device.id ? (
                       <ConfirmStrip
-                        question={`Revoke ${device.name}? It disconnects now and has to pair again.`}
-                        action="Revoke"
+                        question={device.app ? `Turn off ${deviceName(device)}? It stops working on that phone now.` : `Revoke ${device.name}? It disconnects now and has to pair again.`}
+                        action={device.app ? 'Turn off' : 'Revoke'}
                         returnTo={returnTo}
                         onCancel={() => setRevoking(null)}
                         onConfirm={() => {

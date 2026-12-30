@@ -1126,7 +1126,8 @@ export function SettingsView() {
           <div className="drag flex h-13 shrink-0 items-center justify-end px-6">
             <Button variant="quiet" iconOnly icon={<X size={15} aria-hidden />} shortcut="settings.close" onClick={close} data-close-settings aria-label="Close settings" className="no-drag" />
           </div>
-          <div ref={scroller} className="min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
+          {/* `relative`: what is placed absolutely on a page (an `sr-only` label) belongs to this scroller, not to the frame around it. */}
+          <div ref={scroller} className="relative min-h-0 flex-1 overflow-y-auto [scrollbar-gutter:stable]">
             {/* The Overview's search stays over its results while you type, so the keyboard stays in it. */}
             {place === 'overview' && (
               <div className={`mx-auto min-w-0 ${SETTINGS_PAGE} ${SETTINGS_WIDTH}`}>

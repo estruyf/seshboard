@@ -21,6 +21,14 @@ export interface RemoteDevice {
   lastAddress: string | null;
   /** When it last saw the page an agent has open here (#551); null: never. */
   pageSeenAt: number | null;
+  /** It is one companion's app on a phone, which gets that companion's chat and nothing else (`appAccess.ts`). Null: any other device. */
+  app: DeviceApp | null;
+}
+
+export interface DeviceApp {
+  companionId: string;
+  /** What you called the app: its name on the phone and on its notifications. */
+  name: string;
 }
 
 /** Any device ever paired with a key, revoked or not, for the log's line about a refused key. */
@@ -45,6 +53,8 @@ interface Row {
   created_at: number;
   last_seen_at: number | null;
   page_seen_at: number | null;
+  app_companion: string | null;
+  app_name: string | null;
   revoked_at: number | null;
 }
 
@@ -53,7 +63,7 @@ interface Row {
  * key is refused, and can't be paired again by accident under its old id) but leaves the list.
  */
 export class DeviceStore {
-  private readonly statements: Record<'list' | 'byKey' | 'insert' | 'touch' | 'rename' | 'access' | 'setAccess' | 'browser' | 'setBrowser' | 'sawPage' | 'revoke' | 'retireKey', StatementSync>;
+  private readonly statements: Record<'list' | 'byKey' | 'insert' | 'touch' | 'rename' | 'access' | 'setAccess' | 'browser' | 'setBrowser' | 'sawPage' | 'revoke' | 'retireKey' | 'appName', StatementSync>;
   /** Whether a device is connected now: it is in use, however long ago it connected. The server sets it. */
   connected: (id: string) => boolean = () => false;
 
@@ -64,7 +74,7 @@ export class DeviceStore {
     this.statements = {
       list: db.prepare('SELECT * FROM remote_devices WHERE revoked_at IS NULL ORDER BY created_at'),
       byKey: db.prepare('SELECT * FROM remote_devices WHERE public_key = ?'),
-      insert: db.prepare('INSERT INTO remote_devices (id, name, kind, public_key, created_at, last_seen_at, revoked_at) VALUES (?, ?, ?, ?, ?, ?, NULL)'),
+      insert: db.prepare('INSERT INTO remote_devices (id, name, kind, public_key, created_at, last_seen_at, app_companion, app_name, revoked_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, NULL)'),
       touch: db.prepare('UPDATE remote_devices SET last_seen_at = ?, last_address = COALESCE(?, last_address) WHERE id = ? AND revoked_at IS NULL'),
       rename: db.prepare('UPDATE remote_devices SET name = ? WHERE id = ? AND revoked_at IS NULL'),
       access: db.prepare('SELECT access FROM remote_devices WHERE id = ? AND kind = ? AND revoked_at IS NULL'),
@@ -73,6 +83,7 @@ export class DeviceStore {
       setBrowser: db.prepare("UPDATE remote_devices SET browser = ? WHERE id = ? AND access = 'full' AND kind = 'computer' AND revoked_at IS NULL"),
       sawPage: db.prepare('UPDATE remote_devices SET page_seen_at = ? WHERE id = ? AND revoked_at IS NULL'),
       revoke: db.prepare('UPDATE remote_devices SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL'),
+      appName: db.prepare('UPDATE remote_devices SET app_name = ? WHERE id = ?'),
       retireKey: db.prepare("UPDATE remote_devices SET public_key = public_key || ':revoked:' || id WHERE id = ?"),
     };
   }
@@ -82,21 +93,28 @@ export class DeviceStore {
     return (this.statements.list.all() as unknown as Row[]).filter((row) => !this.expire(row)).map(toDevice);
   }
 
-  /** Stores a device after Allow on the Mac. A key that was revoked before can be paired again, as a new device. */
-  add(name: string, publicKey: Uint8Array, kind: DeviceKind = 'phone'): RemoteDevice {
+  /**
+   * Stores a device after Allow on the Mac. A key that was revoked before can be paired again, as a new device. `app`: the
+   * companion's app it was let in as. A key that is paired as anything else is a new device too, so what it may do always
+   * follows what you allowed last (the server ends the earlier one first).
+   */
+  add(name: string, publicKey: Uint8Array, kind: DeviceKind = 'phone', app: DeviceApp | null = null): RemoteDevice {
     const key = toBase64Url(publicKey);
     const existing = this.statements.byKey.get(key) as unknown as Row | undefined;
     const at = this.now();
     // Allowed again for a key it already has: the same row. Its access goes back to Sessions in `RemoteHub` (`onPaired`).
-    if (existing && existing.revoked_at === null && !this.expire(existing)) return toDevice(existing);
+    if (existing && existing.revoked_at === null && !this.expire(existing) && existing.app_companion === (app?.companionId ?? null)) {
+      if (app) this.statements.appName.run(app.name, existing.id);
+      return { ...toDevice(existing), app };
+    }
     if (existing) {
       // The UNIQUE key: a revoked row gives its key up to the new pairing.
       this.statements.revoke.run(at, existing.id);
       this.statements.retireKey.run(existing.id);
     }
     const id = randomUUID();
-    this.statements.insert.run(id, name, kind, key, at, at);
-    return { id, name, kind, createdAt: at, lastSeenAt: at, lastAddress: null, pageSeenAt: null };
+    this.statements.insert.run(id, name, kind, key, at, at, app?.companionId ?? null, app?.name ?? null);
+    return { id, name, kind, createdAt: at, lastSeenAt: at, lastAddress: null, pageSeenAt: null, app };
   }
 
   /** The device with this key, when it may connect (paired, not revoked, not expired). */
@@ -170,4 +188,4 @@ export class DeviceStore {
   }
 }
 
-const toDevice = (row: Row): RemoteDevice => ({ id: row.id, name: row.name, kind: row.kind === 'computer' || row.kind === 'browser' ? row.kind : 'phone', createdAt: row.created_at, lastSeenAt: row.last_seen_at, lastAddress: row.last_address ?? null, pageSeenAt: row.page_seen_at });
+const toDevice = (row: Row): RemoteDevice => ({ id: row.id, name: row.name, kind: row.kind === 'computer' || row.kind === 'browser' ? row.kind : 'phone', createdAt: row.created_at, lastSeenAt: row.last_seen_at, lastAddress: row.last_address ?? null, pageSeenAt: row.page_seen_at, app: row.app_companion === null ? null : { companionId: row.app_companion, name: row.app_name ?? '' } });

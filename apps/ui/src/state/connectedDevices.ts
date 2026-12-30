@@ -49,6 +49,9 @@ export const actionOf = (event: FromDeviceEvent, at: number): LastAction => ({
   at,
 });
 
+/** A device as the app names it: a companion's own app by what it is called there, "Coach on iPhone". */
+export const deviceName = (device: Pick<RemoteStatus['devices'][number], 'name' | 'app'>): string => (device.app ? `${device.app.name} on ${device.name}` : device.name);
+
 /**
  * The connected devices: `connections` joined with `devices` for the kind and the pairing date, one row per device
  * with its earliest `since`, the first to connect first. A connection whose device isn't listed (revoked a moment
@@ -64,7 +67,7 @@ export function connectedRows(status: Pick<RemoteStatus, 'devices' | 'connection
   for (const device of status.devices) {
     const at = since.get(device.id);
     if (at === undefined) continue;
-    rows.push({ id: device.id, name: device.name, kind: device.kind, since: at, createdAt: device.createdAt, lastAction: lastActions.get(device.id) ?? null });
+    rows.push({ id: device.id, name: deviceName(device), kind: device.kind, since: at, createdAt: device.createdAt, lastAction: lastActions.get(device.id) ?? null });
   }
   return rows.sort((a, b) => a.since - b.since || a.name.localeCompare(b.name));
 }

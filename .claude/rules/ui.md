@@ -78,6 +78,8 @@ With more than one Claude profile, the rail on a session row shows the profile's
 4. **Cards are tinted, not outlined.** Notices, the catch-up card and the tray use a tint (a tone, or `bg-text/6` where `bg-card` would be white on white) without a border. The message box keeps its border, since it's where you type.
 5. **Buttons without boxes,** except the main action on screen (Commit, Send, Queue).
 
+**Frames around a scroller.** Use `overflow-clip`, not `overflow-hidden`, on a box that only frames a scroller, and `relative` on the scroller. `scrollIntoView` also scrolls a hidden box, and nobody can scroll that back.
+
 Focus rings and lines that show selection stay. In Windows high contrast (`forced-colors: active`) the borders come back (`forced-colors:border-l` on a surface that meets another).
 
 **Surfaces and borders.** Cards (`rounded-xl border border-border bg-card`) are for things that need a decision or hold input: your prompt, a plan, a permission or question card, the message box. Tool runs, agent reports and to-do lists in the conversation are a quiet timeline without borders. Floating things (menus, popovers, dialogs, sheets) use the `overlay` utility. A picked project shows in its own colour (`useProjectColor` in `components/ProjectIcon.tsx`, the colour of its icon): in New session, the route strip's border and the message box's frame.

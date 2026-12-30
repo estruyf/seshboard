@@ -15,7 +15,7 @@ export const RESCUED: Record<string, readonly string[]> = {
   profiles: ['claude_profiles'],
   'project actions': ['project_actions', 'action_order', 'trusted_commands'],
   'pins and session details': [
-    'session_flags', 'owned_sessions', 'continued_sessions', 'session_settings', 'session_folders', 'session_parents', 'session_github', 'orchestrators', 'orchestrator_workers', 'agent_links',
+    'session_flags', 'owned_sessions', 'continued_sessions', 'session_settings', 'session_folders', 'access_folders', 'session_parents', 'session_github', 'orchestrators', 'orchestrator_workers', 'agent_links',
     'provider_forks', 'provider_notes', 'question_folders', 'ask_threads', 'side_questions', 'mid_turn_replies', 'session_highlights', 'highlight_collected', 'catchup',
   ],
   'app settings': ['app_state'],

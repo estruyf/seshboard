@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, utimesSync, writeFileSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { homedir, tmpdir } from 'node:os';
-import { basename, join, resolve } from 'node:path';
+import { basename, join, parse, resolve, sep } from 'node:path';
 import { MessageChannel, type MessagePort } from 'node:worker_threads';
 import { DatabaseSync } from 'node:sqlite';
 import { openCacheDatabase } from './db/database.ts';
@@ -1374,6 +1374,9 @@ describe('engine over a MessagePort', () => {
     const read = () => client.call('session.access', { sessionId: SESSION_ID, cwd: folder });
     expect(await read()).toEqual({
       folders: [{ path: join(dataDir, 'docs'), can: 'folder', from: 'user' }],
+      rules: [],
+      live: false,
+      inProject: true,
       sites: [{ site, kind: 'site', from: 'project' }, { site: other, kind: 'site', from: 'project' }, { site, kind: 'scripts', from: 'project' }],
       browser: false,
       sandbox: false,
@@ -1384,6 +1387,115 @@ describe('engine over a MessagePort', () => {
     expect((await read()).sites).toEqual([{ site: other, kind: 'site', from: 'project' }, { site, kind: 'scripts', from: 'project' }]);
     await until(async () => changed.length === 2);
     expect(changed).toEqual([null, null]);
+  });
+
+  it('adds a folder to a session or its project, moves it between them, and removes it', async () => {
+    const source = (dataDir: string): SessionSource => ({ ...fakeSource, list: async () => [{ sessionId: SESSION_ID, summary: 'Refactor parser', lastModified: 42, cwd: join(dataDir, 'shop') }] });
+    const { client, dataDir } = connect({ source });
+    const [cwd, docs] = [join(dataDir, 'shop'), join(dataDir, 'docs')];
+    for (const dir of [cwd, docs, join(cwd, 'src')]) mkdirSync(dir);
+    await until(async () => (await client.call('sessions.list', {})).sessions.length === 1);
+    const at = { sessionId: SESSION_ID, cwd };
+    const read = async (sessionId = SESSION_ID) => (await client.call('session.access', { sessionId, cwd })).folders;
+    const row = (added: 'session' | 'project') => [{ path: docs, can: 'folder', from: 'added', added }];
+    // Outside an added project there is only the session to add it to.
+    expect((await client.call('session.access', at)).inProject).toBe(false);
+    await expect(client.call('session.access.addFolder', { ...at, path: docs, scope: 'project' })).rejects.toThrow('not in a project');
+    await client.call('projects.add', { path: cwd });
+    const changed: Array<string | null> = [];
+    client.on('session.accessChanged', ({ sessionId }) => changed.push(sessionId));
+    await client.call('session.access.addFolder', { ...at, path: `${docs}${sep}`, scope: 'session' });
+    expect([await read(), await read('another-session')]).toEqual([row('session'), []]);
+    await client.call('session.access.addFolder', { ...at, path: docs, scope: 'project' });
+    // Adding it to the session again changes nothing: its project has it.
+    await client.call('session.access.addFolder', { ...at, path: docs, scope: 'session' });
+    expect([await read(), await read('another-session')]).toEqual([row('project'), row('project')]);
+    await client.call('session.access.removeFolder', { ...at, path: docs, scope: 'project' });
+    expect(await read()).toEqual([]);
+    await until(async () => changed.length === 3);
+    expect(changed).toEqual([SESSION_ID, null, null]);
+    for (const [path, why] of [[join(dataDir, 'gone'), 'does not exist'], [join(cwd, 'src'), 'already works in'], [parse(cwd).root, 'whole disk']] as const) {
+      await expect(client.call('session.access.addFolder', { ...at, path, scope: 'session' })).rejects.toThrow(why);
+    }
+    // The project's folders go with it.
+    await client.call('session.access.addFolder', { ...at, path: docs, scope: 'project' });
+    await client.call('projects.remove', { root: cwd });
+    await client.call('projects.add', { path: cwd });
+    expect(await read()).toEqual([]);
+    // In a terminal it never got them, so the panel doesn't say it has them.
+    await client.call('session.access.addFolder', { ...at, path: docs, scope: 'session' });
+    const registry = join(dataDir, 'claude', 'sessions');
+    mkdirSync(registry, { recursive: true });
+    writeFileSync(join(registry, `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId: SESSION_ID, cwd, status: 'idle' }));
+    await client.call('sessions.refresh', {});
+    expect(await read()).toEqual([]);
+  });
+
+  it('gives a running session the folders of the project it is in, also when that changes', async () => {
+    const sent: string[][] = [];
+    const base = fakeSdk([]);
+    let refuse = false;
+    const sdk: SdkRuntime = {
+      ...base,
+      query: (args) =>
+        Object.assign(base.query(args), {
+          async *[Symbol.asyncIterator]() {
+            yield { type: 'system', subtype: 'init', session_id: args.options.sessionId, cwd: args.options.cwd, model: 'opus', permissionMode: 'default', tools: [], slash_commands: [] };
+            await new Promise(() => {});
+          },
+          listPermissionRules: async () => ({ state: { rules: [{ rule: 'WebFetch', behavior: 'deny', source: 'policySettings' }] } }),
+          applyFlagSettings: async (settings: { permissions?: { additionalDirectories: string[] } }) => {
+            if (refuse) throw new Error('bad settings');
+            if (settings.permissions) sent.push(settings.permissions.additionalDirectories);
+          },
+        }) as never,
+    };
+    const { client, dataDir } = connect({ sdk });
+    // The real path, as git writes it in a worktree.
+    const home = realpathSync.native(dataDir);
+    const [repo, cwd, a, b, c, tree] = [join(home, 'repo'), join(home, 'repo', 'app'), join(home, 'a'), join(home, 'b'), join(home, 'c'), join(home, 'tree')];
+    for (const dir of [repo, cwd, a, b, c]) mkdirSync(dir);
+    execFileSync('git', ['init', '-q'], { cwd: repo });
+    for (const path of [repo, cwd]) await client.call('projects.add', { path });
+    // The deepest project counts, before the session is in any list as after.
+    await client.call('session.access.addFolder', { sessionId: 'none', cwd: repo, path: a, scope: 'project' });
+    await client.call('session.access.addFolder', { sessionId: 'none', cwd, path: b, scope: 'project' });
+    const { sessionId } = await client.call('session.create', { cwd, prompt: 'Hello' });
+    const at = { sessionId, cwd };
+    const paths = async () => (await client.call('session.access', at)).folders?.map((f) => f.path);
+    await until(async () => sent.length === 1);
+    // Claude Code lists the sessions Seshboard runs too: this one still has them. Adding its project again changes nothing.
+    const registry = join(dataDir, 'claude', 'sessions');
+    mkdirSync(registry, { recursive: true });
+    writeFileSync(join(registry, `${process.pid}.json`), JSON.stringify({ pid: process.pid, sessionId, cwd, status: 'idle' }));
+    await client.call('sessions.refresh', {});
+    await client.call('projects.add', { path: cwd });
+    expect([sent, await paths()]).toEqual([[[b]], [b]]);
+    // Its rules are the ones it says it has, your organisation's too.
+    await until(async () => (await client.call('session.access', at)).live);
+    expect((await client.call('session.access', at)).rules).toEqual([{ rule: 'WebFetch', behavior: 'deny', from: 'managed', ignored: false }]);
+    // Its project goes: it is in the one above now, with that one's folders, and an open panel reads that.
+    const changed: Array<string | null> = [];
+    client.on('session.accessChanged', ({ sessionId: about }) => changed.push(about));
+    await client.call('projects.remove', { root: cwd });
+    await until(async () => sent.length === 2 && changed.length > 0);
+    expect(changed).toEqual([null]);
+    expect([sent[1], await paths()]).toEqual([[a], [a]]);
+    // Refused by the session: an add isn't kept, and what you removed is back.
+    await client.call('session.access.addFolder', { ...at, path: b, scope: 'session' });
+    expect(sent[2]).toEqual([a, b]);
+    refuse = true;
+    await expect(client.call('session.access.addFolder', { ...at, path: c, scope: 'project' })).rejects.toThrow('bad settings');
+    // What was there before a refused add stays, also when it was the session's own.
+    for (const path of [a, b]) await expect(client.call('session.access.addFolder', { ...at, path, scope: 'project' })).rejects.toThrow('bad settings');
+    // A worktree outside the repository is in its project all the same.
+    const git = (...args: string[]) => execFileSync('git', ['-c', 'user.name=T', '-c', 'user.email=t@example.com', ...args], { cwd: repo });
+    git('commit', '-q', '--allow-empty', '-m', 'one');
+    git('worktree', 'add', '-q', tree);
+    expect(await client.call('session.access', { sessionId: 'none', cwd: tree })).toMatchObject({ inProject: true, folders: [{ path: a, added: 'project' }] });
+    expect((await client.call('session.access', at)).folders).toMatchObject([{ path: a, added: 'project' }, { path: b, added: 'session' }]);
+    await expect(client.call('session.access.removeFolder', { ...at, path: a, scope: 'project' })).rejects.toThrow('bad settings');
+    expect(await paths()).toEqual([a, b]);
   });
 
   it('starts every Claude Code session with the fallback model of its project, else its profile, else the global one', async () => {
