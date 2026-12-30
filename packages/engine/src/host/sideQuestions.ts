@@ -31,6 +31,13 @@ const READ_TOOLS = new Set(['Read', 'Grep', 'Glob', 'LS']);
 const READ_GIT = /^git[ \t]+(?:--no-pager[ \t]+)?(?:status|diff|log|show)(?:[ \t]+[^;&|`$<>()\\\n\r]*)?$/;
 
 /**
+ * Options that write a file or can run a program the check of the config doesn't look for: the manual's viewer
+ * (`--help`; `-h` only prints), a merge driver, and what the config of a submodule names, also of one that is only in
+ * the history. Git takes no shorter form of these.
+ */
+const REFUSED_WORDS: ReadonlySet<string> = new Set(['--output', '--help', '--remerge-diff', '--diff-merges', '--submodule=diff']);
+
+/**
  * Whether a tool call only reads: Read, Grep, Glob, or a git status, diff, log or show that writes no file, in a
  * folder whose repository config doesn't make git run a program (`repoConfigRunsPrograms`). `cwd` is the folder the
  * call runs in; without one, no git command counts as a read.
@@ -41,14 +48,14 @@ export async function isReadOnlyTool(name: string, input: Record<string, unknown
   return cwd !== null && !(await repoConfigRunsPrograms(cwd));
 }
 
-/** Whether a command is a git status, diff, log or show that writes no file and opens no manual, by its words alone (not the repository's config). */
+/** Whether a command is a git status, diff, log or show without the options of `REFUSED_WORDS`, by its words alone (not the repository's config). */
 export function isReadGit(command: string): boolean {
   const trimmed = command.trim();
   if (!READ_GIT.test(trimmed)) return false;
   const words = shellWords(trimmed);
   // `--output` writes the diff or log to a file. It is looked for in the words the shell hands git, so quotes
-  // (`"--output=x"`) don't hide it. `--help` opens the manual in the viewer or browser the config names (`-h` only prints).
-  return words !== null && !words.some((word) => word === '--output' || word.startsWith('--output=') || word === '--help');
+  // (`"--output=x"`) don't hide it.
+  return words !== null && !words.some((word) => REFUSED_WORDS.has(word) || word.startsWith('--output=') || word.startsWith('--diff-merges='));
 }
 
 /** What a gate says when it refuses a git read for the repository's own config, or for a folder that isn't one (`refusalFor`). */
@@ -64,15 +71,19 @@ export function refusalFor(name: string, input: Record<string, unknown>, reason:
 
 /**
  * Keys that make status, diff, log or show run a program: a diff tool or textconv, a filter (status and diff run its
- * clean), a merge driver (`--remerge-diff`), a pager, a signature check's program, a hook, and what a partial clone's
+ * clean), a pager, a signature check's program, a hook, and what a partial clone's
  * fetch of a missing object runs (its transport, credentials, alternates, and the clean-up after a fetch). As
  * `git config --list` names them (section and key in lower case, subsection as written: with any character but a line
  * break, so `s`). Gone through against `git help --config` of git 2.98: the other keys that name a program belong to
  * commands that aren't reads (difftool, commit, push, `--help`), or count only in the user's own config.
  */
-const RISKY_KEY = /^(?:core\.(?:pager|sshcommand|gitproxy|askpass|alternaterefscommand)|pager\..+|diff\.external|diff\..+\.(?:command|textconv)|filter\..+\.(?:clean|smudge|process)|merge\..+\.driver|hook\..+\.command|gpg\.(?:.+\.)?program|credential\.(?:.+\.)?helper|remote\..+\.(?:uploadpack|vcs)|protocol\.(?:.+\.)?allow|gc\.recentobjectshook)$/s;
-/** Hooks a read runs: one when it refreshes the index, and those of a partial clone's fetch. Git on Windows also takes them as `.exe`. */
-const READ_HOOKS = ['post-index-change', 'reference-transaction', 'pre-auto-gc'].flatMap((name) => [name, `${name}.exe`]);
+const RISKY_KEY = /^(?:core\.(?:pager|sshcommand|gitproxy|askpass|alternaterefscommand)|pager\..+|diff\.external|diff\..+\.(?:command|textconv)|filter\..+\.(?:clean|smudge|process)|hook\..+\.command|gpg\.(?:.+\.)?program|credential\.(?:.+\.)?helper|remote\..+\.(?:uploadpack|vcs)|protocol\.(?:.+\.)?allow|gc\.recentobjectshook)$/s;
+/** The hook a read runs when it refreshes the index. */
+const READ_HOOKS = ['post-index-change'];
+/** In a partial clone also those of the fetch of a missing object. Not in any other: husky writes a `pre-auto-gc` in every repository. */
+const PARTIAL_CLONE_HOOKS = [...READ_HOOKS, 'reference-transaction', 'pre-auto-gc'];
+/** What makes a repository a partial clone. */
+const PARTIAL_CLONE_KEY = /^(?:extensions\.partialclone|remote\..+\.(?:promisor|partialclonefilter))$/s;
 /** `core.fsmonitor` as a boolean is git's own daemon; any other value is a program it runs. */
 const GIT_BOOL = /^(?:true|false|yes|no|on|off|1|0|)$/i;
 /** Folders checked lately: when the check started, and its answer. A later call never gets one from before `CONFIG_CHECK_MS`, also while it still runs. */
@@ -88,7 +99,8 @@ const MAX_SUBMODULES = 20;
 
 /**
  * Whether the repository at `cwd` makes a git read run a program, through its own config (`.git/config`, a worktree's
- * `config.worktree` and the files they include) or a hook (`READ_HOOKS`). Its submodules count the same way, each checked in its own folder: git status goes into each one checked out. Someone else, or an agent's earlier write, can put these there. The user's own global and system config
+ * `config.worktree` and the files they include) or a hook (`READ_HOOKS`). Its submodules count the same way, each checked in its own folder: git status goes into each one checked out.
+ * Someone else, or an agent's earlier write, can put these there. The user's own global and system config
  * are their choices (git-lfs's filter, a global difftastic) and don't count. Reading the config runs nothing. A folder
  * that can't be read, or isn't in a repository, counts as one that does.
  */
@@ -125,16 +137,28 @@ async function readRepoConfigRuns(cwd: string, left: { submodules: number; until
     return git(where, args, { timeout, maxBuffer: 64 * 1024 * 1024 });
   };
   let hooksScope: string | null = null;
+  let hookNames = READ_HOOKS;
+  let mergeDriver = false;
+  // Of these the last value counts, the user's own too: with it git runs what the repository or its submodules name.
+  let diffMerges = '';
+  let diffSubmodule = '';
   for (const { scope, key, value } of configEntries(await read(['config', '--list', '--show-scope', '--includes', '-z']))) {
+    const own = scope === 'local' || scope === 'worktree';
+    if (own && (RISKY_KEY.test(key) || (key === 'core.fsmonitor' && !GIT_BOOL.test(value)))) return true;
+    if (own && /^merge\..+\.driver$/s.test(key)) mergeDriver = true;
     if (key === 'core.hookspath') hooksScope = scope;
-    if ((scope === 'local' || scope === 'worktree') && (RISKY_KEY.test(key) || (key === 'core.fsmonitor' && !GIT_BOOL.test(value)))) return true;
+    else if (key === 'log.diffmerges') diffMerges = value;
+    else if (key === 'diff.submodule') diffSubmodule = value;
+    else if (PARTIAL_CLONE_KEY.test(key)) hookNames = PARTIAL_CLONE_HOOKS;
   }
+  // Refused as words too (`REFUSED_WORDS`). A merge driver alone is fine: only a remerge runs it.
+  if (diffSubmodule === 'diff' || (mergeDriver && /^r(?:emerge)?$/.test(diffMerges))) return true;
   const [top, hooks] = await Promise.all([
     read(['rev-parse', '--show-toplevel']).then(onePath),
     read(['rev-parse', '--git-path', 'hooks']).then(onePath),
   ]);
-  // A hooks folder the user's own config names is theirs; the repository's own, or one its config names, is not.
-  if (hooksScope !== 'global' && hooksScope !== 'system' && hooksScope !== 'command' && READ_HOOKS.some((hook) => existsSync(resolve(cwd, hooks, hook)))) return true;
+  // A hooks folder the user's own config names is theirs; the repository's own, or one its config names, is not. Git on Windows also takes a hook as `.exe`.
+  if (hooksScope !== 'global' && hooksScope !== 'system' && hooksScope !== 'command' && hookNames.some((hook) => existsSync(resolve(cwd, hooks, hook)) || existsSync(resolve(cwd, hooks, `${hook}.exe`)))) return true;
   // Each checked-out submodule in its own folder, so its worktree's git folder, a git folder kept in place and its
   // `includeIf` are git's own answer, and its submodules in turn.
   for (const line of (await read(['ls-files', '--stage', '-z'], top)).split('\0')) {

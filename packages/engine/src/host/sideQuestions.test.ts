@@ -280,6 +280,11 @@ describe('read-only tools', () => {
       'git --no-pager log --help',
       'git show "--help"',
       "git diff --he'lp'",
+      // A merge driver, and the config of a submodule.
+      'git log --remerge-diff',
+      'git show --diff-merges=remerge',
+      'git log --diff-merges remerge',
+      'git diff "--submodule=diff"',
     ]) {
       expect(isReadGit(command), command).toBe(false);
     }
@@ -381,7 +386,6 @@ describe('read-only tools', () => {
       'filter.x\u2028y.clean',
       'filter.x\u2029y.process',
       'diff.x\u2028y.textconv',
-      'merge.x.driver',
       'hook.x.command',
       'remote.origin.vcs',
       'gc.recentObjectsHook',
@@ -389,12 +393,45 @@ describe('read-only tools', () => {
       expect(await reads('git status', repo([key, 'touch pwned']))).toBe(false);
     });
 
-    it.each(['post-index-change', 'reference-transaction', 'pre-auto-gc'])('refuses them with a %s hook, also as the .exe git takes on Windows', async (hook) => {
-      for (const file of [hook, `${hook}.exe`]) {
-        const hooked = repo();
-        writeFileSync(join(hooked, '.git', 'hooks', file), '');
-        expect(await reads('git status', hooked), file).toBe(false);
+    it('refuses them with a post-index-change hook, also as the .exe git takes on Windows, and in a partial clone with those of its fetch', async () => {
+      const hooked = (file: string, ...config: string[][]) => {
+        const dir = repo(...config);
+        writeFileSync(join(dir, '.git', 'hooks', file), '');
+        return dir;
+      };
+      for (const end of ['', '.exe']) {
+        expect(await reads('git status', hooked(`post-index-change${end}`)), end).toBe(false);
+        for (const hook of ['reference-transaction', 'pre-auto-gc']) {
+          expect(await reads('git log -p', hooked(`${hook}${end}`)), `${hook}${end}`).toBe(true);
+          for (const partial of [['remote.origin.promisor', 'true'], ['remote.origin.partialCloneFilter', 'blob:none'], ['extensions.partialClone', 'origin']]) {
+            expect(await reads('git log -p', hooked(`${hook}${end}`, partial)), `${hook}${end} ${partial[0]}`).toBe(false);
+          }
+        }
       }
+    });
+
+    it('lets them through with husky’s hooks, and with a merge driver that only a merge runs', async () => {
+      const husky = repo(['core.hooksPath', '.husky/_']);
+      mkdirSync(join(husky, '.husky', '_'), { recursive: true });
+      // What husky 9 writes, whatever the project uses.
+      const hooks = ['pre-commit', 'pre-merge-commit', 'prepare-commit-msg', 'commit-msg', 'post-commit', 'applypatch-msg', 'pre-applypatch', 'post-applypatch', 'pre-rebase', 'post-rewrite', 'post-checkout', 'post-merge', 'pre-push', 'pre-auto-gc'];
+      for (const hook of [...hooks, 'h', 'husky.sh']) writeFileSync(join(husky, '.husky', '_', hook), '#!/usr/bin/env sh\n');
+      const recipe = repo(['merge.ours.driver', 'true']);
+      for (const command of ['git status', 'git log -p', 'git diff', 'git show HEAD']) {
+        expect(await reads(command, husky), command).toBe(true);
+        expect(await reads(command, recipe), command).toBe(true);
+      }
+      expect(await reads('git log -m -p', repo(['merge.ours.driver', 'true'], ['log.diffMerges', 'first-parent']))).toBe(true);
+    });
+
+    it('leaves the hooks in a folder the user’s own config names to them', async () => {
+      const hooks = join(dirname(global), 'hooks');
+      mkdirSync(hooks);
+      writeFileSync(join(hooks, 'post-index-change'), '#!/bin/sh\n');
+      const dir = repo();
+      execFileSync('git', ['config', '--file', global, 'core.hooksPath', hooks]);
+      expect(await reads('git status', dir)).toBe(true);
+      expect(await reads('git status', repo(['core.hooksPath', hooks]))).toBe(false);
     });
 
     // The real commands: each one runs the repository's program, and the gate keeps it from running.
@@ -408,6 +445,25 @@ describe('read-only tools', () => {
       const attributes = (dir: string, line: string) => writeFileSync(join(dir, '.git', 'info', 'attributes'), `${line}\n`);
       const hook = (dir: string, name: string, program: string) => writeFileSync(join(dir, '.git', 'hooks', name), `#!/bin/sh\n${program}\n`, { mode: 0o755 });
 
+      /** `dir` with a merge that a remerge would do again with the program. */
+      const merged = (dir: string, program: string) => {
+        git(dir, 'checkout', '-q', '-b', 'other', 'HEAD~1');
+        commit(dir, 'three');
+        git(dir, 'merge', '-q', '-s', 'ours', '-m', 'merged', '-');
+        git(dir, 'config', 'merge.x.driver', program);
+        attributes(dir, '* merge=x');
+      };
+      /** A submodule that names the program, now only in the history of `dir`; its folder is still there. */
+      const hadSubmodule = (dir: string, program: string) => {
+        const lib = repo();
+        commit(lib, 'one');
+        git(dir, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', lib, 'lib');
+        git(dir, 'commit', '-q', '-m', 'lib');
+        git(dir, 'rm', '-q', '--cached', 'lib');
+        git(dir, 'commit', '-q', '-m', 'no lib');
+        git(join(dir, 'lib'), 'config', 'diff.external', program);
+      };
+
       it.each<[string, string, (dir: string, program: string) => string | void]>([
         ['a filter with a line separator in its name', 'git diff', (dir, program) => {
           git(dir, 'config', 'filter.x\u2028y.clean', `${program}; cat`);
@@ -418,12 +474,38 @@ describe('read-only tools', () => {
           git(dir, 'config', 'diff.x\u2029y.textconv', `${program}; cat`);
           attributes(dir, '* diff=x\u2029y');
         }],
-        ['a merge driver', 'git show --remerge-diff', (dir, program) => {
-          git(dir, 'checkout', '-q', '-b', 'other', 'HEAD~1');
-          commit(dir, 'three');
-          git(dir, 'merge', '-q', '-s', 'ours', '-m', 'merged', '-');
-          git(dir, 'config', 'merge.x.driver', program);
-          attributes(dir, '* merge=x');
+        ['a merge driver', 'git show --remerge-diff', merged],
+        ['a merge driver, with remerge in the config', 'git show -m', (dir, program) => {
+          merged(dir, program);
+          git(dir, 'config', 'log.diffMerges', 'remerge');
+        }],
+        ['a merge driver, with remerge in the user’s own config', 'git show -m', (dir, program) => {
+          merged(dir, program);
+          git(dir, 'config', '--file', global, 'log.diffMerges', 'r');
+        }],
+        ['a submodule from the history', 'git log -p --submodule=diff', hadSubmodule],
+        ['a submodule from the history, with its diff in the config', 'git log -p', (dir, program) => {
+          hadSubmodule(dir, program);
+          git(dir, 'config', 'diff.submodule', 'diff');
+        }],
+        ['a submodule from the history whose folder is gone', 'git log -p', (dir, program) => {
+          hadSubmodule(dir, program);
+          rmSync(join(dir, 'lib'), { recursive: true });
+          git(dir, 'config', 'diff.submodule', 'diff');
+        }],
+        ['a submodule from the history, with its diff in the user’s own config', 'git log -p', (dir, program) => {
+          hadSubmodule(dir, program);
+          git(dir, 'config', '--file', global, 'diff.submodule', 'diff');
+        }],
+        ['a filter of a submodule', 'git status', (dir, program) => {
+          const lib = repo();
+          commit(lib, 'one');
+          git(dir, '-c', 'protocol.file.allow=always', 'submodule', 'add', '-q', lib, 'lib');
+          git(join(dir, 'lib'), 'config', 'filter.x.clean', `${program}; cat`);
+          writeFileSync(join(dir, '.git', 'modules', 'lib', 'info', 'attributes'), '* filter=x\n');
+          // The same size at another time: git has to read it, through the filter.
+          writeFileSync(join(dir, 'lib', 'a.txt'), 'two');
+          utimesSync(join(dir, 'lib', 'a.txt'), 1, 1);
         }],
         ['a viewer for the manual', 'git status --help', (dir, program) => {
           git(dir, 'config', 'help.format', 'man');
