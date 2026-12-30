@@ -4800,7 +4800,10 @@ export function createEngine(options: EngineOptions): Engine {
   type CreateSessionParams = Parameters<Handlers<Contract>['session.create']>[0];
   /** The worktrees made here, by the session each is for: `made` is git's work, `again` whether a message sent again has it. */
   const worktreesMade = new Map<string, MadeWorktree>();
-  type MadeWorktree = { name: string; made: Promise<{ path: string; branch: string }>; settled: boolean; again: boolean };
+  type MadeWorktree = { name: string; path: string; made: Promise<{ path: string; branch: string }>; settled: boolean; again: boolean };
+  /** The folders git is making now: one is taken before it is on disk. */
+  const making = new Set<string>();
+  const worktreeTaken = (path: string) => making.has(path) || existsSync(path);
   /**
    * The worktree for a message sent again after its session ended before it got in its own (stopped while git made it, or
    * a post-checkout hook failed). `left` is that worktree, to use as it is, or still being made. When another start has
@@ -4813,10 +4816,11 @@ export function createEngine(options: EngineOptions): Engine {
     const ended = host?.state === 'closed' || host?.state === 'error';
     // Its own session counts too: one that got in it has used it.
     const used = () => sessionPlaces().some((p) => p.cwd !== null && isSameOrInside(p.cwd, path));
-    if (first && ended && (!before.settled || (await isWholeWorktree(path))) && !used()) return { asked: { ...requested, name: before.name }, left: before };
+    // `restartOf` can name a session of another repository.
+    if (first && ended && path === before.path && (!before.settled || (await isWholeWorktree(path))) && !used()) return { asked: { ...requested, name: before.name }, left: before };
     // Git may have made its branch only.
     const branch = await git(root, ['rev-parse', '--verify', '--quiet', `refs/heads/worktree-${requested.name}`], { allowExitCodes: [1] }).catch(() => '');
-    const taken = !first || !ended || branch.trim() !== '' || existsSync(worktreePath(root, requested.name));
+    const taken = !first || !ended || branch.trim() !== '' || worktreeTaken(worktreePath(root, requested.name));
     return { asked: taken ? { ...requested, name: randomWorktreeName() } : requested, left: null };
   };
   /** `smokeStubCreate`: the starts the smoke test asked for, while it is on. */
@@ -4899,7 +4903,12 @@ export function createEngine(options: EngineOptions): Engine {
       const root = resolver.resolve(params.cwd).root;
       const path = worktreePath(root, asked!.name);
       // Said at once, before the session opens, as git would say it after.
-      if (!left && existsSync(path)) throw new RpcError('GIT_FAILED', `There is a worktree named ${asked!.name} already. Give this one another name.`);
+      if (!left) {
+        if (worktreeTaken(path)) throw new RpcError('GIT_FAILED', `There is a worktree named ${asked!.name} already. Give this one another name.`);
+        making.add(path);
+        // An earlier start that got no folder here has no claim on this one.
+        for (const earlier of worktreesMade.values()) if (earlier.path === path) earlier.again = true;
+      }
       const base = asked!.baseRef;
       const plan = { path, branch: typeof base === 'object' && base.pullRequest ? base.branch : `worktree-${asked!.name}` };
       planned = plan;
@@ -4916,10 +4925,13 @@ export function createEngine(options: EngineOptions): Engine {
         setupBranch = result.branch;
         return result;
       })();
-      const entry = { name: asked!.name, made: done, settled: false, again: false };
+      const entry = { name: asked!.name, path, made: done, settled: false, again: false };
       madeHere = entry;
       // Whoever waits for it says what went wrong.
-      done.catch(() => {}).finally(() => (entry.settled = true));
+      done.catch(() => {}).finally(() => {
+        entry.settled = true;
+        if (!left) making.delete(path);
+      });
       return done;
     };
     /** The worktree being made in the background: Claude Code's session opens meanwhile, and starts in it once it is there. */

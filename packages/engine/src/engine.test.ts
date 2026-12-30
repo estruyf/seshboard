@@ -2884,11 +2884,17 @@ describe('Claude profiles', () => {
       await git(repo, ['-c', 'user.name=T', '-c', 'user.email=t@example.com', '-c', 'commit.gpgsign=false', 'commit', '-qm', 'first']);
       await client.call('projects.add', { path: repo });
       // `restartOf` is the session a message is sent again to; without it, New session asks.
-      const start = async (restartOf?: string) => (await client.call('session.create', { cwd: repo, prompt: 'hi', worktree: { name: 'fox', baseRef: { branch: 'main' } }, ...(restartOf ? { restartOf } : {}) })).sessionId;
+      const start = async (restartOf?: string, branch = 'main') => (await client.call('session.create', { cwd: repo, prompt: 'hi', worktree: { name: 'fox', baseRef: { branch } }, ...(restartOf ? { restartOf } : {}) })).sessionId;
       const failed = (id: string) => until(async () => (await client.call('hosts.list', {})).hosts.find((h) => h.sessionId === id)?.state === 'error');
       return { client, created, repo, start, failed, folders: () => readdirSync(join(repo, '.claude', 'worktrees')), fox: join(repo, '.claude', 'worktrees', 'fox') };
     };
     const failingHook = (repo: string) => writeFileSync(join(repo, '.git', 'hooks', 'post-checkout'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
+    /** Git is busy with a worktree until `go`, then the hook ends with `then`. */
+    const waitingHook = (repo: string, then: string) => {
+      const go = join(repo, '.git', 'go');
+      writeFileSync(join(repo, '.git', 'hooks', 'post-checkout'), `#!/bin/sh\nfor i in $(seq 200); do [ -e '${go.replaceAll('\\', '/')}' ] && break; sleep 0.05; done\n${then}\n`, { mode: 0o755 });
+      return () => writeFileSync(go, '');
+    };
 
     it('is used by the next start when that one was stopped while git made it', async () => {
       const { client, created, repo, start, folders, fox } = await setUp();
@@ -2951,15 +2957,72 @@ describe('Claude profiles', () => {
 
     it('fails for the next start too when git, still at it then, leaves files out', async () => {
       const { client, created, repo, start, failed, fox } = await setUp();
-      const go = join(repo, '.git', 'go');
-      writeFileSync(join(repo, '.git', 'hooks', 'post-checkout'), `#!/bin/sh\nfor i in $(seq 200); do [ -e '${go.replaceAll('\\', '/')}' ] && break; sleep 0.05; done\nrm a.txt\nexit 1\n`, { mode: 0o755 });
+      const go = waitingHook(repo, 'rm a.txt\nexit 1');
       const stopped = await start();
       await until(async () => existsSync(join(fox, 'a.txt')));
       await client.call('session.close', { sessionId: stopped });
       const next = await start(stopped);
-      writeFileSync(go, '');
+      go();
       await failed(next);
       expect(created).toEqual([]);
+    });
+
+    it('is refused to a second New session before git has made its folder', async () => {
+      const { repo, start } = await setUp();
+      await git(repo, ['branch', 'dev']);
+      const starts = await Promise.allSettled([start(), start(undefined, 'dev')]);
+      expect(starts.map((s) => s.status)).toEqual(['fulfilled', 'rejected']);
+      expect((starts[1] as PromiseRejectedResult).reason).toMatchObject({ code: 'GIT_FAILED' });
+    });
+
+    it('is not for an earlier start of the same name that never got a folder', async () => {
+      const { created, repo, start, failed } = await setUp();
+      const first = await start(undefined, 'gone');
+      await failed(first);
+      failingHook(repo);
+      await failed(await start());
+      await failed(await start(first, 'gone'));
+      expect(created).toEqual([]);
+    });
+
+    it('is not for a start in another repository', async () => {
+      const { client, created, repo, start, fox } = await setUp();
+      const other = await setUp();
+      const go = waitingHook(repo, '');
+      const stopped = await start();
+      await client.call('session.close', { sessionId: stopped });
+      await client.call('session.create', { cwd: other.repo, prompt: 'hi', worktree: { name: 'fox', baseRef: { branch: 'main' } }, restartOf: stopped });
+      go();
+      await until(async () => created.length === 1);
+      expect([created[0]!.cwd === fox, created[0]!.cwd]).toEqual([false, other.fox]);
+    });
+
+    it('stays with the first that sent again when a second one fails', async () => {
+      const { client, created, repo, start, fox } = await setUp();
+      const go = waitingHook(repo, '');
+      const stopped = await start();
+      await client.call('session.close', { sessionId: stopped });
+      await start(stopped);
+      await expect(client.call('session.create', { cwd: repo, prompt: 'hi', worktree: { name: 'fox', baseRef: { branch: 'main' } }, profileId: 'gone', restartOf: stopped })).rejects.toThrow();
+      await start(stopped);
+      go();
+      await until(async () => created.length === 2);
+      expect(created.filter((c) => c.cwd === fox)).toHaveLength(1);
+    });
+
+    it('gets another name when only its folder is left', async () => {
+      const { created, repo, start, failed, fox } = await setUp();
+      failingHook(repo);
+      const first = await start();
+      await failed(first);
+      rmSync(join(repo, '.git', 'hooks', 'post-checkout'));
+      await git(fox, ['switch', '-q', '--detach']);
+      await git(repo, ['branch', '-q', '-D', 'worktree-fox']);
+      rmSync(join(fox, 'a.txt'));
+      await start(first);
+      await until(async () => created.length === 1);
+      expect(dirname(created[0]!.cwd!)).toBe(dirname(fox));
+      expect(created[0]!.cwd).not.toBe(fox);
     });
 
     it('gets another name when only its branch is left', async () => {

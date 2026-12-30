@@ -75,6 +75,8 @@ describe('a start in a new worktree that failed', () => {
     await startNewSession({ ...restartAsNew(host(), fresh)!, prompt: 'Again' }, keep);
     expect(sent[0]).not.toHaveProperty('restartOf');
     expect(sent[1]).toMatchObject({ restartOf: 's1' });
+    // It belongs to that one start.
+    expect(startedWith.get('s1')).not.toHaveProperty('restartOf');
   });
 
   it('uses the worktree that was made before it failed', async () => {
