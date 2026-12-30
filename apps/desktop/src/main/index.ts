@@ -18413,7 +18413,7 @@ async function runSubSessionGroupsStep(win: BrowserWindow): Promise<string> {
   /** The labels as the list shows them: "pinned 1 · review 2 · open 3". */
   const shown = `${labels}.map((label) => label.dataset.subGroup + ' ' + label.innerText.match(/\\d+/)?.[0]).join(' · ')`;
   /**
-   * Read, unread and pinned show at once, ahead of the engine. Its word of the change before can still come in and take
+   * Read and unread show at once, ahead of the engine. Its word of the change before can still come in and take
    * the new one back for a moment, and the next key would then do the opposite. An answer comes after all it said before.
    */
   const settled = async () => {
@@ -18517,6 +18517,15 @@ async function runClaudeAppSubSessionsStep(win: BrowserWindow): Promise<string> 
   const row = `document.querySelector('[data-session-list] [data-session-id="${parent}"]')`;
   const nested = `!!document.querySelector('[data-session-list] [data-tree-child-row] [data-session-id="${child}"]')`;
   let forkFile: string | null = null;
+  /** Removes the Claude app's files and waits until the child is on its own. macOS can drop this event too, so again. */
+  const unlinked = async () => {
+    for (let i = 0; i < 4; i++) {
+      if (i > 0) for (const file of files) writeFileSync(file, '{}');
+      for (const file of files) rmSync(file, { force: true });
+      if (await waitInPage(win, `!${nested} && !!document.querySelector('[data-session-list] [data-session-id="${child}"]') && !${row}?.querySelector('[data-row-sub-sessions]')`, 4_000)) return true;
+    }
+    return false;
+  };
   try {
     mkdirSync(folder, { recursive: true });
     writeFileSync(files[0]!, JSON.stringify({ sessionId: 'local_smoke-parent', cliSessionId: parent, title: 'Refactor auth middleware' }));
@@ -18539,8 +18548,7 @@ async function runClaudeAppSubSessionsStep(win: BrowserWindow): Promise<string> 
     await js(`${bar}.querySelector('[data-sub-session-open]').click()`);
     if (!(await waitInPage(win, `!!document.querySelector('[data-current-session="${parent}"]')`, 5_000))) return 'Open in the Started by bar did not open the parent';
     if (await js(`!!document.querySelector('[data-current-session="${parent}"] [data-sub-session-of]')`)) return 'the parent shows a Started by bar of its own';
-    for (const file of files) rmSync(file, { force: true });
-    if (!(await waitInPage(win, `!${nested} && !!document.querySelector('[data-session-list] [data-session-id="${child}"]') && !${row}?.querySelector('[data-row-sub-sessions]')`, 8_000))) return 'with the Claude app’s files gone, the child did not go back on its own';
+    if (!(await unlinked())) return 'with the Claude app’s files gone, the child did not go back on its own';
 
     // A fork, as Claude Code writes one: the parent's records under a new id, each with `forkedFrom`.
     const projects = join(process.env.CLAUDE_CONFIG_DIR ?? '', 'projects');
@@ -18557,8 +18565,9 @@ async function runClaudeAppSubSessionsStep(win: BrowserWindow): Promise<string> 
     if (!(await waitInPage(win, `!!${forkBar} && ${forkBar}.innerText.includes('Forked from')`, 5_000))) return 'the fork’s view does not say Forked from its parent';
     return 'ok: the child nested under its parent, whose row said 1 sub-session; Started by named the parent and Open opened it; without the files the child stood on its own again; a fork with forkedFrom nested too and said Forked from';
   } finally {
-    for (const file of files) rmSync(file, { force: true });
     if (forkFile) rmSync(forkFile, { force: true });
+    // The step after this one starts from the same parent without sub-sessions.
+    if (existsSync(folder)) await unlinked();
     if (smokeSessionId) {
       await js(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
       await waitInPage(win, `!!document.querySelector('[data-current-session="${smokeSessionId}"]')`, 5_000);
@@ -23137,7 +23146,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('run as: a pipeline picked in New session, Run pipeline with its steps, ⌘↵ runs it, back to One session', () => runRunAsStep(win));
   await step('pipelines: Stop the run, archive the run with its steps, then delete it', () => runArchiveRunStep(win));
   await step('orchestrator: instructions saved in a project, Run as › Orchestrator, three sessions in the overview and under its row, the groups follow, the way back', () => runOrchestratorStep(win), { timeoutMs: 60_000 });
-  await step('claude app sub-sessions: a session the Claude app spawned and a fork nest under their parent, the row counts them, Started by and Forked from lead back', () => runClaudeAppSubSessionsStep(win));
+  await step('claude app sub-sessions: a session the Claude app spawned and a fork nest under their parent, the row counts them, Started by and Forked from lead back', () => runClaudeAppSubSessionsStep(win), { timeoutMs: 60_000 });
   await step('sub-session groups: six forks show by state under their parent, a label closes and opens its group, the setting turns the labels off', () => runSubSessionGroupsStep(win), { timeoutMs: 60_000 });
   await step('seshboard tools: an approval card for a pipeline a session drafted, Save saves it, Open in editor saves it from there, Deny keeps it', () => runSeshboardToolsStep(win));
   await step('mcp elicitation: an MCP server’s form, page and secret on one card, as text, ⌘↵ sends the values from a field, a secret offers Decline only', () => runElicitationStep(win));
