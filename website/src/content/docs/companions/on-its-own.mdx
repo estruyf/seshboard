@@ -16,13 +16,13 @@ Find all of this in **Settings › Companions**, on the companion's page, under 
 
 | Choice | What it does |
 |---|---|
-| **On demand** | Works only when you message it. |
+| **On demand** | Works when you message it, and does the [duties](#duties) you give it. |
 | **Check in** | Brings you a daily brief and tells you about events. Asks, never starts anything. |
 | **Proactive** | Like Check in, and acts on what it finds, within its [rules](/companions/overview/#what-it-may-do). |
 
-Under **On demand**, the brief, events, limits and duties are off.
+Under **On demand**, the brief and events are off. Duties run in every choice, each while its own switch is on, and the [limits](#limits) hold them. A paused companion runs nothing.
 
-**Check in** and **Proactive** work with a companion on Claude Code, GitHub Copilot, OpenAI Codex or Mistral Vibe. They are off for one on Google Antigravity, because its own settings can let tools run without asking. That companion works **On demand**.
+**Check in** and **Proactive** work with a companion on Claude Code, GitHub Copilot, OpenAI Codex or Mistral Vibe. They are off for one on Google Antigravity, because its own settings can let tools run without asking. That companion works **On demand**, and can't run duties yet.
 
 ## The brief
 
@@ -67,15 +67,19 @@ A duty is a standing order in your own words, such as "Every weekday at 9, go th
 
 3. Change what isn't right. **Try it now** shows what you would get.
 
-4. Press **Save**. Nothing runs before that.
+4. Press **Save**. Nothing runs before that. From then on it runs while its switch is on, also when the companion works **On demand**.
 
 </Steps>
 
 You can also say it in its chat: "every morning, check my open tasks". A card then offers **Review and save** or **Just this once**. When you ask to change a duty in the chat, a card shows the old and the new values, with **Change it**.
 
+**On demand** has no brief, so a duty set to **In the brief** waits, and says so. **Run it weekdays at 08:30** on the duty gives it the brief's days and time as its own. A duty you add there, or propose in the chat, gets its own time right away.
+
 When a duty finds nothing new, you get no message. Each duty has a switch, **Edit** and a ⋯ menu with **Run now** and **Delete…**. Its form lists its last runs.
 
 A companion can have up to 30 duties. Mails and messages to other people are always drafts, also with **Do it**.
+
+A duty on **Do it** may change things in its sources at level **Act**, also when the companion works **On demand** or **Check in**. In the brief it only drafts, unless the companion works **Proactive**.
 
 ## Sources
 

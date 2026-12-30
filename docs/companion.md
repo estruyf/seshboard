@@ -124,6 +124,16 @@ A card a companion puts in its chat on its own (its brief, an event, a duty's re
 - **No notification:** `unreadCardOnly` keeps such a chat out of the Dock's badge and the nudges.
 - **On another computer:** its list says when each companion last put a card (`newsAt`) and whether it asks (`asks`). `RemoteReadState` keeps the chat unread here until you read it here. A computer from before 1.6.0 final sends neither, so its cards mark nothing.
 
+#### Duties and the mode
+
+A duty runs while its own switch is on, in every mode (`tickDuties`, `dutyEvent`). The mode decides the brief and the events; a pause stops everything.
+
+- **In the brief, On demand:** there is no brief, so `waitsForBrief` gives the duty the status "Waits for a brief" (on the phone too, since the engine writes it) and Settings offers `ownTime`: the brief's days and time as the duty's own. A proposal or a change made On demand (`proposeDuty`, `propose_duty`, `update_duty`) gets `ownTime` right away.
+- **Do it:** a duty on its own schedule acts within its sources' levels in every mode, as it did under Check in: its outcome is what you chose for that duty. A duty in a Check in brief drafts at most (`runBrief`).
+- **From when it counts:** its last run or `since` (saved, switched on), whichever is later, so a time that passed while it was off never runs late.
+- **Upgrading (migration v132):** duties that were on under On demand did nothing before. The migration marks each companion with a duty on (`duties_untold`), and `tellDutiesRun` puts one card in the chat of those that work On demand, with Switch them off, before any of them runs. They count from that moment. A paused companion, or one whose agent can't run duties, hears it once it can.
+- Companions and their duties don't sync, and a paired phone or computer only shows the engine's status line and cards, so an older version there needs nothing.
+
 #### Limits
 
 How it works for you (Settings › Companions) has three limits for the brief, events and duties: quiet hours, wake-ups a day and tokens a day (`WorkLimits` in `packages/protocol/src/companionWork.ts`). Each has a box, and each is off by default (`null`, `DEFAULT_LIMITS`), so a new companion runs without limits while you watch "used today" and learn what it uses. Ticking a box turns the limit on at its last value, or at the suggested one the first time (`SUGGESTED_LIMITS`: 20:00 to 07:00, 6 wake-ups, 200k tokens).

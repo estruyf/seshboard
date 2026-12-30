@@ -6523,7 +6523,7 @@
     },
     {
       "id": "feature:companion-look",
-      "name": "How a companion works for you: On demand (only when you message it), Check in (a daily brief and a card for each event; it asks, never starts anything) or Proactive (it also acts on what it finds, within its rules). The brief runs on the days and time you pick and is one message with cards for what needs you today and how each duty went; a skipped brief says why with Run it now. Wakes on: a job in To follow up too long, the same CI step failing twice, new pull requests from others, commits since the last beta, a failed trigger or schedule, an unanswered question, each Tell me or Do it (Check in is locked to Tell me; Do it shows the rule it needs with Allow). Limits: quiet hours, wake-ups and tokens a day; old background looks move over",
+      "name": "How a companion works for you: On demand (when you message it, and on its duties), Check in (a daily brief and a card for each event; it asks, never starts anything) or Proactive (it also acts on what it finds, within its rules). The brief runs on the days and time you pick and is one message with cards for what needs you today and how each duty went; a skipped brief says why with Run it now. Wakes on: a job in To follow up too long, the same CI step failing twice, new pull requests from others, commits since the last beta, a failed trigger or schedule, an unanswered question, each Tell me or Do it (Check in is locked to Tell me; Do it shows the rule it needs with Allow). Limits: quiet hours, wake-ups and tokens a day; old background looks move over",
       "page": "companions/on-its-own"
     },
     {
@@ -6543,7 +6543,7 @@
     },
     {
       "id": "feature:companion-duties",
-      "name": "A companion's duties: standing orders in one sentence; it proposes the name, when (in the brief, at a time, every few hours, or on an event), sources and outcome (Tell me, Draft for me, Do it) with why for each, Try it now shows what you'd get, and only Save makes it live; / and @ in the sentence add sources, with Did you mean for a name it can't find; in the chat a Save as duty? card (or Update it for a duplicate) and a Change card for a change you ask for; nothing new sends nothing, and a source that stops working pauses it with one card until it works again; each duty card has Edit and a ⋯ menu (Edit, Run now, Delete), its chips open the form at that field, and a skill it can't find says why and offers Pick another skill, closest first",
+      "name": "A companion's duties: standing orders in one sentence; it proposes the name, when (in the brief, at a time, every few hours, or on an event), sources and outcome (Tell me, Draft for me, Do it) with why for each, Try it now shows what you'd get, and only Save makes it live; it runs while its own switch is on, in every mode (On demand too, where one in the brief waits and can get its own time); / and @ in the sentence add sources, with Did you mean for a name it can't find; in the chat a Save as duty? card (or Update it for a duplicate) and a Change card for a change you ask for; nothing new sends nothing, and a source that stops working pauses it with one card until it works again; each duty card has Edit and a ⋯ menu (Edit, Run now, Delete), its chips open the form at that field, and a skill it can't find says why and offers Pick another skill, closest first",
       "page": "companions/on-its-own"
     },
     {

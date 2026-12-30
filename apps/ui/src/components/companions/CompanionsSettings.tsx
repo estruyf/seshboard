@@ -24,7 +24,7 @@ import { basename, shortAge } from '../../lib/format.ts';
 import { Row } from './CompanionSettingsRow.tsx';
 import { SourcesRow } from './CompanionSources.tsx';
 import { DutiesSection } from './CompanionDuties.tsx';
-import { CompanionWorkSettings, OffWhileOnDemand, workIsOff } from './CompanionWorkSettings.tsx';
+import { CompanionWorkSettings } from './CompanionWorkSettings.tsx';
 import { BodyPicker, ColorSelect, LookSegments, useOtherBodies, VoiceSelect, type LookChoice, SELECT_FIELD } from './CompanionLookFields.tsx';
 import { lookDraft, showsBody } from '../../state/companions.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
@@ -384,9 +384,7 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
         </SettingsSection>
 
         <SettingsSection id="duties" index={index}>
-          <OffWhileOnDemand off={workIsOff(companion.work)} hook="companion-duties-frame">
-            <DutiesSection companion={companion} />
-          </OffWhileOnDemand>
+          <DutiesSection companion={companion} />
         </SettingsSection>
       </div>
 
