@@ -85,8 +85,10 @@ export function PhoneCompanionCard({ client, companionId, card, onOpenSession }:
 }
 
 /** A card's buttons: links open, a session opens, Review opens the duty sheet, the rest go to the computer. */
-function Buttons({ client, companionId, card, actions, item, onOpenSession, onReview }: { client: Client; companionId: string; card: RemoteCompanionCard; actions: readonly RemoteCardAction[]; item?: number; onOpenSession?: (id: string) => void; onReview: (action: RemoteCardAction) => void }) {
+function Buttons({ client, companionId, card, actions: all, item, onOpenSession, onReview }: { client: Client; companionId: string; card: RemoteCompanionCard; actions: readonly RemoteCardAction[]; item?: number; onOpenSession?: (id: string) => void; onReview: (action: RemoteCardAction) => void }) {
   const [busy, setBusy] = useState<string | null>(null);
+  // A companion's own app has no sessions to open.
+  const actions = onOpenSession ? all : all.filter((action) => action.kind !== 'open-session');
   if (!actions.length) return null;
   const press = async (action: RemoteCardAction) => {
     if (action.kind === 'open-session' && action.arg) return onOpenSession?.(action.arg);

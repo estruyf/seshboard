@@ -12,6 +12,8 @@ dist/
 tests/chaos-hunt*
 # The remote app, built into the website by `npm run website:build` (apps/remote).
 website/public/remote/
+# Its pages for companions' own apps, from the same build.
+website/public/apps/
 
 # Claude Code worktrees: git checkouts of their own, never part of the repository.
 .claude/worktrees/

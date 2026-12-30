@@ -15,6 +15,8 @@ export * from './canvasChange.ts';
 export * from './canvasGuide.ts';
 export * from './companionChat.ts';
 export * from './simpleChat.ts';
+export * from './canvasOffer.ts';
+export * from './remoteCanvases.ts';
 export * from './simpleReply.ts';
 export * from './companionAsks.ts';
 export * from './threadLine.ts';

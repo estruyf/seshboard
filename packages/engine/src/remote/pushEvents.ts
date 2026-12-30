@@ -75,6 +75,16 @@ export function finishedLine(card: CatchUp | null, agent = 'Claude'): string {
   return card.state === 'error' ? ['Finished with errors', ...parts].join(' · ') : parts.join(' · ');
 }
 
+/** A reply's first line as plain words, for a companion's app: it reads as a message from it. */
+export function replyLine(reply: string | null | undefined): string {
+  const line = (reply ?? '')
+    .split('\n')
+    // A heading, a list or a quote starts with its mark; a picture or a line of dashes says nothing here.
+    .map((text) => text.replace(/!\[[^\]]*\]\([^)]*\)/g, '').replace(/\[([^\]]*)\]\([^)]*\)/g, '$1').replace(/^\s*(?:#{1,6}|[-*+>]|\d+\.)\s+/, '').replace(/[*_`~]{1,3}(?=\S)|(?<=\S)[*_`~]{1,3}/g, '').trim())
+    .find((text) => /[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(text));
+  return line ? short(line, 160) : 'Sent you a reply.';
+}
+
 /** Turns host states into "this turn just ended", as the computer's notifications do. */
 export class TurnEnds {
   private readonly states = new Map<string, HostState>();

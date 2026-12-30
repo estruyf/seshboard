@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { BrowserWindow, nativeTheme } from 'electron';
+import { forbiddenServer, tryOut } from './remoteCanvasSmoke.ts';
 import { checkRemoteVisual } from './visualsSmoke.ts';
 import { setFieldValue, settle, until, waitInPage } from './pageDriver.ts';
 
@@ -1519,6 +1520,51 @@ export function runPhoneVisualStep(shot?: (win: BrowserWindow, name: string) => 
     await js(`${view}.querySelector('[data-remote-visual-view="source"]').click()`);
     if (!(await waitInPage(win, `${view}.querySelector('[data-remote-visual-source]')?.textContent.includes('sendPrompt')`, 3_000))) return 'Source did not show the chart’s code';
     return 'ok: the chart drew in a sandboxed frame, cut off from the app’s storage, scrolls sideways inside it, its button only wrote in the message box, and Source shows its code';
+  });
+}
+
+/**
+ * A canvas of a session (docs/canvases.md, On a phone): offered once its agent opened it, full screen when tapped, with
+ * its data and an action from the computer. Its page has no origin of its own, so it can't read this app, and Back
+ * returns to the chat.
+ */
+export function runPhoneCanvasStep(shotBoth: (win: BrowserWindow, name: string) => Promise<void>): Promise<string> {
+  return onPhone(async (js, win) => {
+    if (!(await waitInPage(win, "[...document.querySelectorAll('[data-remote-list] [data-remote-session]')].some((r) => r.innerText.includes('Tidy up the release notes'))", 10_000))) return 'the list has no session with canvases';
+    await js("[...document.querySelectorAll('[data-remote-list] [data-remote-session]')].find((r) => r.innerText.includes('Tidy up the release notes')).click()");
+    if (!(await waitInPage(win, "document.querySelector('[data-remote-session-view] [data-remote-canvases]')", 10_000))) return 'the session has no Canvases button';
+    await setFieldValue(win, '[data-remote-session-view] textarea', 'Show me the week');
+    await js("document.querySelector('[data-remote-send=ready]')?.click()");
+    if (!(await waitInPage(win, "document.querySelector('[data-remote-canvas-offer=this-week]')", 10_000))) return 'the canvas its agent opened is not offered';
+    if (await js("!!document.querySelector('[data-remote-canvas]')")) return 'the canvas took the screen by itself';
+    await js("document.querySelector('[data-remote-canvas-offer] button').click()");
+    if (!(await waitInPage(win, "document.querySelector('[data-remote-canvas]')?.dataset.remoteCanvasState === 'shown'", 20_000))) return `the canvas did not open (${String(await js("document.querySelector('[data-remote-canvas]')?.innerText ?? 'no canvas'"))})`;
+    const frame = () => win.webContents.mainFrame.framesInSubtree.filter((f) => f !== win.webContents.mainFrame).at(-1)!;
+    const there = (code: string) => frame().executeJavaScript(code);
+    const waitThere = async (code: string) => {
+      for (const end = Date.now() + 10_000; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 100))) if (await there(code).catch(() => false)) return true;
+      return false;
+    };
+    if (!(await waitThere("document.body?.dataset.ready === 'yes' && Number(document.getElementById('live').textContent) > 1"))) return 'its scripts, data or live updates did not come through';
+    const before = Number(await there("document.getElementById('count').textContent"));
+    await there("document.getElementById('add').click()");
+    if (!(await waitThere(`Number(document.getElementById('count').textContent) === ${before + 1}`))) return 'its button changed nothing on the computer';
+    await shotBoth(win, 'phone-canvas');
+    const inside = (await there(`(() => {
+      const refused = (f) => { try { f(); return false; } catch { return true; } };
+      return { origin: self.origin, parent: refused(() => parent.document), top: refused(() => top.localStorage), database: refused(() => top.indexedDB) };
+    })()`)) as { origin: string; parent: boolean; top: boolean; database: boolean };
+    if (inside.origin !== 'null' || !inside.parent || !inside.top || !inside.database) return `the canvas can reach the app: ${JSON.stringify(inside)}`;
+    const forbidden = await forbiddenServer();
+    try {
+      const out = (await there(tryOut(forbidden.port))) as Record<string, string>;
+      if (Object.values(out).some((how) => how !== 'refused') || forbidden.hits()) return `the canvas reached another server: ${JSON.stringify(out)}, ${forbidden.hits()} requests`;
+    } finally {
+      forbidden.close();
+    }
+    await js("document.querySelector('[data-remote-canvas-back]').click()");
+    if (!(await waitInPage(win, "!document.querySelector('[data-remote-canvas]') && document.querySelector('[data-remote-session-view]')", 5_000))) return 'Back did not return to the chat';
+    return 'ok: offered, full screen with its data, an action ran on the computer, it reaches neither the app nor another server, and Back returns to the chat';
   });
 }
 

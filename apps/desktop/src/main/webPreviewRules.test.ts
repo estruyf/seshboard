@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
-import { canvasPartition, WEB_PREVIEW_PARTITION } from '@seshboard/protocol/client';
-import { acceptsLocalCertificate, audibleHold, cookieOfSite, downloadFileName, partitionClearing, faviconCap, FAVICON_MAX_SIDE, guardPreferences, iconTooLarge, isAltGrCharacter, isEditingKey, keyForWindow, lacksPasskeys, needsCanvas, pageMenuEntries, pagePermissionAllowed, popupTarget, previewKeyAction, previewNavigation, webviewAllowed, type PreviewKeyInput } from './webPreviewRules.ts';
+import { canvasPartition, remoteCanvasPartition, WEB_PREVIEW_PARTITION } from '@seshboard/protocol/client';
+import { acceptsLocalCertificate, audibleHold, cookieOfSite, downloadFileName, partitionClearing, faviconCap, FAVICON_MAX_SIDE, guardPreferences, iconTooLarge, isAltGrCharacter, isEditingKey, keyForWindow, lacksPasskeys, needsCanvas, pageMenuEntries, pagePermissionAllowed, popupTarget, previewKeyAction, previewNavigation, remoteCanvasLeaves, remoteCanvasRequest, webviewAllowed, type PreviewKeyInput } from './webPreviewRules.ts';
 
 const key = (k: string, mods: Partial<PreviewKeyInput> = {}): PreviewKeyInput => ({ type: 'keyDown', key: k, meta: false, control: false, alt: false, shift: false, ...mods });
 
@@ -39,6 +39,30 @@ describe('webviewAllowed for a canvas', () => {
   it('never on another site, even with the browser on', () => {
     expect(webviewAllowed({ partition, src: 'https://example.com/' }, true, true)).toBe(false);
     expect(webviewAllowed({ partition: 'persist:canvas-nope', src: 'http://127.0.0.1:4100/' }, true, true)).toBe(false);
+  });
+});
+
+describe('a canvas of another computer', () => {
+  const partition = remoteCanvasPartition('a'.repeat(32));
+  const home = 'http://127.0.0.1:51234';
+  it('attaches on the port opened for it only, in its own partition', () => {
+    expect(webviewAllowed({ partition, src: `${home}/week?a=1` })).toBe(true);
+    for (const src of [undefined, 'about:blank', 'http://127.0.0.1/', 'http://localhost:51234/', 'https://127.0.0.1:51234/', 'https://example.com/', 'http://10.0.0.1:51234/', 'file:///etc/passwd']) expect(webviewAllowed({ partition, src }), src).toBe(false);
+    expect(webviewAllowed({ partition: `${partition}0`, src: `${home}/` })).toBe(false);
+  });
+  it('reaches its own canvas and the web over https', () => {
+    for (const url of [`${home}/api`, 'http://localhost:51234/api', 'ws://127.0.0.1:51234/live', 'https://cdn.jsdelivr.net/npm/x', 'wss://example.com/', 'data:,x', 'blob:http://127.0.0.1:51234/1']) expect(remoteCanvasRequest(url, home), url).toBe(true);
+  });
+  it('reaches nothing else on this computer or its network', () => {
+    const refused = ['http://127.0.0.1:22/', 'http://localhost:51235/', 'http://[::1]:51234/', 'https://127.0.0.1:51234/', 'https://localhost/', 'https://app.localhost/', 'https://2130706433/', 'https://0x7f.1/', 'https://192.168.1.1/', 'https://10.0.0.2/', 'https://[fe80::1]/', 'https://nas/', 'https://nas.local/', 'https://router.lan/', 'https://printer.home.arpa/', 'http://example.com/', 'ws://example.com/', 'ftp://example.com/', 'file:///etc/passwd', 'seshboard-file://x/y', 'not an address'];
+    for (const url of refused) expect(remoteCanvasRequest(url, home), url).toBe(false);
+    expect(remoteCanvasRequest(`${home}/`, null)).toBe(false);
+  });
+  it('keeps its own links in the page, opens web pages in the browser, and nothing else', () => {
+    expect(remoteCanvasLeaves(`${home}/about`, home)).toBe('stay');
+    expect(remoteCanvasLeaves('https://example.com/plan', home)).toBe('browser');
+    expect(remoteCanvasLeaves('http://example.com/plan', home)).toBe('browser');
+    for (const url of ['http://127.0.0.1:8080/', 'http://192.168.1.1/', 'https://localhost:3000/', 'slack://x', 'javascript:alert(1)', 'mailto:a@b.c']) expect(remoteCanvasLeaves(url, home), url).toBe('block');
   });
 });
 

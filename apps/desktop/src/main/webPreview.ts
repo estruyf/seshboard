@@ -3,13 +3,13 @@ import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeImage, net, session, shell, webContents, type DownloadItem, type Session, type WebContents } from 'electron';
 import { IpcChannel, PAGE_TAB_PREFERENCE, type WebPreviewEvent, type WebPreviewKeys } from '@seshboard/protocol/bridge';
-import { isBrowserPartition, isCanvasPartition, isLocalAbsolutePath, LOCAL_FILE_SCHEME, localPreviewUrl, opensInBrowser, siteActionsFor, webPageUrl, WEB_PREVIEW_PARTITION, type SiteAction, type StartFromPageRequest } from '@seshboard/protocol/client';
+import { isBrowserPartition, isCanvasPartition, isRemoteCanvasPartition, isLocalAbsolutePath, LOCAL_FILE_SCHEME, localPreviewUrl, opensInBrowser, siteActionsFor, webPageUrl, WEB_PREVIEW_PARTITION, type SiteAction, type StartFromPageRequest } from '@seshboard/protocol/client';
 import { KeptPages, pageHolds, type GivenPage, type KeptPage } from './keptPages.ts';
 import type { LocalFilePages } from './localFilePages.ts';
 import { pageDebuggers } from './pageDebugger.ts';
 import { sentByMain, usedElsewhere } from './pageInput.ts';
 import { cancelPick, elementAt, pickElement, PICKER_WORLD } from './pagePicker.ts';
-import { acceptsLocalCertificate, audibleHold, cookieOfSite, downloadFileName, faviconCap, guardPreferences, partitionClearing, iconTooLarge, keyForWindow, CANVAS_CSS, lacksPasskeys, needsCanvas, pageMenuEntries, type PageMenuEntryId, pagePermissionAllowed, popupTarget, previewKeyAction, previewNavigation, webviewAllowed } from './webPreviewRules.ts';
+import { acceptsLocalCertificate, audibleHold, cookieOfSite, downloadFileName, faviconCap, guardPreferences, partitionClearing, iconTooLarge, keyForWindow, CANVAS_CSS, lacksPasskeys, needsCanvas, pageMenuEntries, type PageMenuEntryId, pagePermissionAllowed, popupTarget, previewKeyAction, previewNavigation, remoteCanvasHome, remoteCanvasLeaves, remoteCanvasRequest, webviewAllowed } from './webPreviewRules.ts';
 
 /**
  * Pages whose keys go to their window (`keysToWindow`): the window's document took the focus from them, which Chromium
@@ -157,6 +157,8 @@ export const isBrowserSession = (candidate: Session): boolean => [...guardedSess
  */
 /** The sessions of canvases' partitions (docs/canvases.md), to tell a canvas's page from a browser tab's when it attaches. */
 const canvasSessions = new WeakSet<Session>();
+/** The port each canvas of another computer shows through now, by its partition's session. */
+const remoteCanvasHomes = new WeakMap<Session, string>();
 
 function guardPartition(partition: string, deps: WebPreviewGuardDeps): Session {
   const known = guardedSessions.get(partition);
@@ -167,7 +169,7 @@ function guardPartition(partition: string, deps: WebPreviewGuardDeps): Session {
   if (lacksPasskeys(process.platform)) pageSession.registerPreloadScript({ type: 'frame', filePath: deps.pagePreload });
   // A few harmless ones are allowed (`pagePermissionAllowed`); the check answers as the request does.
   // A canvas's page and a sign-in window have no place the window reports (`setPageOnScreen`).
-  const onScreen = (contents: WebContents | null) => isCanvasPartition(partition) || contents?.getType() !== 'webview' || pagesOnScreen.has(contents);
+  const onScreen = (contents: WebContents | null) => isCanvasPartition(partition) || isRemoteCanvasPartition(partition) || contents?.getType() !== 'webview' || pagesOnScreen.has(contents);
   pageSession.setPermissionRequestHandler((contents, permission, callback) => callback(pagePermissionAllowed(permission, onScreen(contents), usedElsewhere.has(contents.id))));
   pageSession.setPermissionCheckHandler((contents, permission) => pagePermissionAllowed(permission, onScreen(contents), contents !== null && usedElsewhere.has(contents.id)));
   pageSession.on('will-download', (event, item, contents) => {
@@ -178,6 +180,8 @@ function guardPartition(partition: string, deps: WebPreviewGuardDeps): Session {
   });
   // A dev server's self-signed certificate on this computer is fine; anywhere else Chromium's verdict stands (-3).
   pageSession.setCertificateVerifyProc((request, callback) => callback(request.errorCode !== 0 && acceptsLocalCertificate(request.hostname) ? 0 : -3));
+  // A canvas of another computer: it reaches that canvas and the web, nothing else on this computer or its network. Redirects come by here too.
+  if (isRemoteCanvasPartition(partition)) pageSession.webRequest.onBeforeRequest((request, callback) => callback({ cancel: !remoteCanvasRequest(request.url, remoteCanvasHomes.get(pageSession) ?? null) }));
   // Files on this computer, in the browser's partitions only (a canvas's page never reads files this way).
   if (isBrowserPartition(partition)) pageSession.protocol.handle(LOCAL_FILE_SCHEME, (request) => localFileResponse(request, deps));
   return pageSession;
@@ -344,9 +348,10 @@ export function installWebPreviewGuards(deps: WebPreviewGuardDeps): void {
         return;
       }
       // The tab's browser profile, checked by `webviewAllowed`; its session is guarded before the page's first request.
-      const partition = isBrowserPartition(params.partition) || isCanvasPartition(params.partition) ? params.partition : WEB_PREVIEW_PARTITION;
+      const partition = isBrowserPartition(params.partition) || isCanvasPartition(params.partition) || isRemoteCanvasPartition(params.partition) ? params.partition : WEB_PREVIEW_PARTITION;
       const pageSession = guardPartition(partition, deps);
       if (isCanvasPartition(partition)) canvasSessions.add(pageSession);
+      if (isRemoteCanvasPartition(partition)) remoteCanvasHomes.set(pageSession, remoteCanvasHome(params.src)!);
       const { [PAGE_TAB_PREFERENCE]: tabId } = preferences as Record<string, unknown>;
       guardPreferences(preferences, partition);
       attaching = typeof tabId === 'string' && isBrowserPartition(partition) ? keptPages.take(tabId, pageSession, params.src) : null;
@@ -357,7 +362,7 @@ export function installWebPreviewGuards(deps: WebPreviewGuardDeps): void {
     });
     // A canvas's page is guarded as a preview with the browser off: it stays on this computer, and other links open in the browser.
     contents.on('did-attach-webview', (_event, guest) => {
-      guardPage(contents, guest, canvasSessions.has(guest.session) ? { ...deps, browser: () => false } : deps);
+      guardPage(contents, guest, canvasSessions.has(guest.session) || remoteCanvasHomes.has(guest.session) ? { ...deps, browser: () => false } : deps);
       const kept = restoring.get(guest);
       if (kept) void restorePage(guest, kept.page);
     });
@@ -545,13 +550,23 @@ const SIDE_BUTTON = `new Promise((resolve) => {
 const SESHBOARD_WORLD = PICKER_WORLD;
 
 function guardPage(host: WebContents, guest: WebContents, deps: WebPreviewGuardDeps): void {
+  /** Where an address leads from this page; a canvas of another computer stays on its own port. */
+  const remoteCanvas = remoteCanvasHomes.has(guest.session);
+  const navigation = (url: string) => (remoteCanvas ? remoteCanvasLeaves(url, remoteCanvasHomes.get(guest.session)!) : previewNavigation(url, deps.browser()));
+  // No connections around the requests main checks (WebRTC's go straight to an address).
+  if (remoteCanvas) guest.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
   // Leaving the page: an outside page opens in the browser, an app's link with the system (after asking), anything else goes nowhere.
   const leave = (url: string) => {
-    const where = previewNavigation(url, deps.browser());
+    const where = navigation(url);
     if (where === 'browser') deps.openExternal(url);
     else if (where === 'system') void openAppLink(host, url, deps);
   };
   guest.setWindowOpenHandler(({ url, disposition }) => {
+    if (remoteCanvas) {
+      if (navigation(url) === 'stay') void guest.loadURL(url);
+      else leave(url);
+      return { action: 'deny' };
+    }
     switch (popupTarget(url, deps.browser(), disposition)) {
       case 'window':
         // A real window, sandboxed, in the page's own session, so a sign-in reaches back to the page that opened it.
@@ -605,13 +620,13 @@ function guardPage(host: WebContents, guest: WebContents, deps: WebPreviewGuardD
       .catch(() => {});
   });
   guest.on('will-navigate', (event, url) => {
-    if (previewNavigation(url, deps.browser()) === 'stay') return;
+    if (navigation(url) === 'stay') return;
     event.preventDefault();
     leave(url);
   });
   // A sign-in that redirects to its provider: with the browser off, the page stays and the provider opens in the browser.
   guest.on('will-redirect', (event, url, _inPlace, isMainFrame) => {
-    if (!isMainFrame || previewNavigation(url, deps.browser()) === 'stay') return;
+    if (!isMainFrame || navigation(url) === 'stay') return;
     event.preventDefault();
     leave(url);
   });
