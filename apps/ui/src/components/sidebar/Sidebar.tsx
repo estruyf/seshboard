@@ -209,7 +209,7 @@ function GroupHeader({ row, sort, selectAll, onToggle }: { row: Extract<SidebarL
         data-session-group={queue ? undefined : row.group}
       >
         {queue && <ListEnd size={12} className="shrink-0" aria-hidden />}
-        {label}
+        <span className="min-w-0 truncate">{label}</span>
         {minimal && row.count > 0 && <span className="font-normal tracking-normal text-faint tabular-nums">{row.count}</span>}
         {/* Waiting for you: how long the sessions waited, added up (Settings › Attention). Select all takes its place while picking: both don't fit. */}
         {row.kind === 'group' && row.waitedMs !== undefined && !selectAll && (

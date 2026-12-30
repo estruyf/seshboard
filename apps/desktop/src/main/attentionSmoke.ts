@@ -192,7 +192,11 @@ const WORD: Record<AttentionState, string> = { question: 'Question', permission:
  */
 export async function runAttentionListStep(win: BrowserWindow, deps: AttentionSmokeDeps): Promise<string> {
   const before = deps.preferences();
+  const stopPicking = () => js(win, "document.querySelector('[data-pick-box]') && document.querySelector('[data-session-list] [data-session-id]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
   const restore = async () => {
+    await stopPicking();
+    // A double-click on the edge puts the sidebar back at its default width.
+    await js(win, "document.querySelector('[data-sidebar-resize]')?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))");
     await js(win, 'window.__smoke?.attention?.clear()');
     deps.setPreferences({ minimalMode: before.minimalMode, themeId: before.themeId, attention: before.attention });
     await deps.setScheme(before.colorScheme === 'dark' ? 'dark' : 'light');
@@ -234,17 +238,39 @@ export async function runAttentionListStep(win: BrowserWindow, deps: AttentionSm
     if (Math.abs(total - sum) > 120_000) return `the header's total (${total}) is not the rows' waits added up (${sum})`;
     const header = await js<string>(win, "document.querySelector('[data-session-group=\"needs-you\"]')?.textContent ?? ''");
     if (!header.includes('Waiting for you') || !header.includes('in total')) return `the header reads "${header}"`;
-    // While picking, Select all takes the total's place and the header stays on one line.
+    // The header stays on one line with nothing overlapping, also at the narrowest width and while picking, when Select all takes the total's place.
+    const headerFit = () =>
+      js<string>(win, `(() => {
+        const h = document.querySelector('[data-session-group="needs-you"]');
+        const button = h.querySelector('[data-select-group]');
+        const parts = [...h.querySelector('[role="heading"]').children].filter((c) => !c.classList.contains('sr-only')).concat(button ?? []).map((c) => c.getBoundingClientRect());
+        if (button && h.querySelector('[data-waiting-total]')) return 'shows the total beside Select all';
+        if (parts.some((r) => r.height > 24)) return 'wraps';
+        if (parts.some((r, i) => i > 0 && r.left < parts[i - 1].right)) return 'has parts that overlap';
+        return parts.at(-1).right > h.getBoundingClientRect().right + 1 ? 'is wider than the list' : '';
+      })()`);
     const pick = (id: string) => js(win, `document.querySelector('[data-session-list] [data-session-id="${id}"]')?.dispatchEvent(new MouseEvent('click', { bubbles: true, ${MOD_KEY_PROPERTY}: true }))`);
+    const selectAll = "document.querySelector('[data-select-group=\"needs-you\"]')";
     await pick(question);
     await pick(permission);
-    if (!(await waitInPage(win, "!!document.querySelector('[data-select-group=\"needs-you\"]')", 3_000))) return 'picking waiting rows showed no Select all on their header';
+    if (!(await waitInPage(win, `!!${selectAll}`, 3_000))) return 'picking waiting rows showed no Select all on their header';
     await deps.shotNow('attention-list-picking');
-    const picking = await js<{ total: boolean; tall: number }>(win, `(() => { const h = document.querySelector('[data-session-group="needs-you"]'); const r = document.createRange(); r.selectNodeContents(h.querySelector('[role="heading"]')); return { total: !!h.querySelector('[data-waiting-total]'), tall: Math.max(r.getBoundingClientRect().height, h.querySelector('[data-select-group]').getBoundingClientRect().height) }; })()`);
-    await js(win, "document.querySelector('[data-session-list] [data-session-id]')?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))");
+    const picking = await headerFit();
+    if (picking) return `the header ${picking} while picking`;
+    // ← on the edge narrows the sidebar a step at a time and stops at 240px (one more would close it).
+    for (let i = 0; i < 5; i++) await js(win, "document.querySelector('[data-sidebar-resize]').dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowLeft', bubbles: true }))");
+    if (!(await waitInPage(win, "document.querySelector('[data-sidebar]').offsetWidth === 240", 3_000))) return 'the sidebar did not narrow to 240px';
+    await js(win, `${selectAll}.click()`);
+    if (!(await waitInPage(win, `${selectAll}?.textContent === 'Deselect all'`, 3_000))) return 'Select all did not turn into Deselect all';
+    await deps.shotNow('attention-list-picking-narrow');
+    const narrowPicking = await headerFit();
+    if (narrowPicking) return `the header ${narrowPicking} at 240px while picking`;
+    await stopPicking();
     if (!(await waitInPage(win, "!document.querySelector('[data-pick-box]')", 3_000))) return 'Escape did not stop picking';
-    if (picking.total) return 'the header still shows the total beside Select all';
-    if (picking.tall > 24) return `the header wraps while picking (${picking.tall}px tall)`;
+    await deps.shotNow('attention-list-narrow');
+    const narrow = await headerFit();
+    if (narrow) return `the header ${narrow} at 240px`;
+    await js(win, "document.querySelector('[data-sidebar-resize]').dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))");
     await deps.setScheme('light');
     await deps.shotNow('attention-list-light');
     deps.setPreferences({ themeId: 'black-and-white' });
