@@ -139,12 +139,17 @@ const FileDiff = memo(function FileDiff({ id, sessionId, root, cwd, base, path, 
   const [target, setTarget] = useState<CommentTarget | null>(kept.target);
   const [editing, setEditing] = useState<string | null>(kept.editing);
   const [restored, setRestored] = useState(true);
-  /** Lines picked, or an Edit: a new comment's text stays with its own lines and goes with them. */
-  const openEditor = (next: CommentTarget | null, edit: string | null) => {
-    const at = keptDraft(usePanelDrafts.getState().drafts, sessionId, draftField)?.at;
-    if (at && JSON.stringify(at) !== JSON.stringify(next)) usePanelDrafts.getState().drop(sessionId, draftField);
-    // A change to another comment is let go, as its editor closes.
-    for (const c of useDiffComments.getState().comments[sessionId] ?? []) if (c.id !== edit) usePanelDrafts.getState().drop(sessionId, editDraftField(c.id));
+  // The ⌘⇧M listener is from an earlier render.
+  const editingRef = useRef(editing);
+  editingRef.current = editing;
+  /** Lines picked, or an Edit: a new comment's text stays with its own lines and goes with them, unless you extend them. */
+  const openEditor = (next: CommentTarget | null, edit: string | null, extend = false) => {
+    const draft = keptDraft(usePanelDrafts.getState().drafts, sessionId, draftField);
+    if (draft && extend && next) usePanelDrafts.getState().write(sessionId, draftField, draft.text, null, next);
+    else if (draft?.at && JSON.stringify(draft.at) !== JSON.stringify(next)) usePanelDrafts.getState().drop(sessionId, draftField);
+    // A change to the comment whose editor closes is let go.
+    const closed = editingRef.current;
+    if (closed && closed !== edit) usePanelDrafts.getState().drop(sessionId, editDraftField(closed));
     setRestored(false);
     setTarget(next);
     setEditing(edit);
@@ -163,7 +168,8 @@ const FileDiff = memo(function FileDiff({ id, sessionId, root, cwd, base, path, 
     if (event.button !== 0) return;
     // A drag over the numbers picks lines, not text.
     event.preventDefault();
-    const from = event.shiftKey && pickFrom.current !== null ? pickFrom.current : index;
+    // After the panel opened again there is no last click: the kept lines are where Shift extends from.
+    const from = event.shiftKey ? (pickFrom.current ?? targetAnchor?.first ?? index) : index;
     pickFrom.current = from;
     dragTo({ from, to: index });
     const up = () => {
@@ -171,7 +177,7 @@ const FileDiff = memo(function FileDiff({ id, sessionId, root, cwd, base, path, 
       const picked = dragRef.current;
       dragTo(null);
       if (!picked) return;
-      openEditor(targetFromRows(rowsRef.current, picked.from, picked.to), null);
+      openEditor(targetFromRows(rowsRef.current, picked.from, picked.to), null, event.shiftKey);
     };
     window.addEventListener('mouseup', up);
   };
@@ -254,7 +260,7 @@ const FileDiff = memo(function FileDiff({ id, sessionId, root, cwd, base, path, 
         field={editDraftField(comment.id)}
         stale={stale}
         focus={!restored}
-      onFocus={() => setRestored(false)}
+        onFocus={() => setRestored(false)}
         target={comment}
         initial={comment.body}
         onSave={(body) => {
@@ -368,8 +374,15 @@ export const ChangesPanel = memo(function ChangesPanel({
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const openIn = useOpenIn();
-  // A file with a comment you were writing opens again, so what you typed is there.
-  const [open, setOpen] = useState<Set<string>>(() => new Set(draftPaths(usePanelDrafts.getState().drafts, sessionId, useDiffComments.getState().comments[sessionId] ?? [])));
+  const [open, setOpen] = useState<Set<string>>(() => new Set());
+  // A file with a comment you were writing opens again, so what you typed is there. Once the list says which checkout it is.
+  const reopened = useRef(false);
+  useEffect(() => {
+    if (!changes || reopened.current) return;
+    reopened.current = true;
+    const paths = draftPaths(usePanelDrafts.getState().drafts, sessionId, changes.root, useDiffComments.getState().comments[sessionId] ?? []);
+    if (paths.length) setOpen((current) => new Set([...current, ...paths]));
+  }, [changes]);
   const [reverting, setReverting] = useState<ChangedFile[] | null>(null);
   const [error, setError] = useState<string | null>(null);
   const wrap = useOverlay((s) => s.diffWrap);

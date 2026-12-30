@@ -3,7 +3,7 @@ import { MOD_LIMITS, type ModComponent } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { Button } from '../ui/Button.tsx';
 import { Select } from '../ui/Select.tsx';
-import { usePanelDrafts, type PanelField } from '../../state/panelDraftsStore.ts';
+import { drawingDrafts, modDraftField, usePanelDrafts } from '../../state/panelDraftsStore.ts';
 import { CodeBlock } from '../transcript/CodeBlock.tsx';
 import { Markdown } from '../transcript/Markdown.tsx';
 import { boxStyle, DEFAULT_CELLS, textStyle, type CellMetrics } from './modLayout.ts';
@@ -35,18 +35,24 @@ function useSend() {
     drawing,
     press: (press: ModPressRef, key: string | null, href?: string) => {
       if (!client) return;
+      const { sessionId, component, instanceId } = drawing;
+      // What this drawing's fields hold now: a button may have taken it (a mod's own Save), so it isn't kept after.
+      const held = href ? [] : drawingDrafts(usePanelDrafts.getState().drafts, sessionId, component, instanceId);
       client
-        .call('mods.press', { sessionId: drawing.sessionId, plugin: press.plugin, handle: press.handle, ...(key ? { key } : {}), ...(href ? { href } : {}) })
+        .call('mods.press', { sessionId, plugin: press.plugin, handle: press.handle, ...(key ? { key } : {}), ...(href ? { href } : {}) })
+        .then(({ handled }) => {
+          if (handled) for (const [field, text] of held) usePanelDrafts.getState().clear(sessionId, field, text);
+        })
         .catch((error: unknown) => drawing.onError?.(error));
     },
-    /** Whether it reached the mod. */
-    input: (press: ModPressRef, key: string, kind: 'change' | 'submit', value: string): Promise<boolean> => {
+    /** Whether the mod took it. `quiet`: a failure isn't reported, the field is gone. */
+    input: (press: ModPressRef, key: string, kind: 'change' | 'submit', value: string, quiet = false): Promise<boolean> => {
       if (!client) return Promise.resolve(false);
       return client
         .call('mods.input', { sessionId: drawing.sessionId, plugin: press.plugin, handle: press.handle, kind, value, key, component: drawing.component, instanceId: drawing.instanceId })
         .then(
-          () => true,
-          (error: unknown) => (drawing.onError?.(error), false),
+          ({ handled }) => handled,
+          (error: unknown) => (quiet || drawing.onError?.(error), false),
         );
     },
     select: (press: ModPressRef, key: string, value: string) => {
@@ -174,20 +180,33 @@ function ModInput({ node }: { node: Extract<ModNode, { kind: 'input' }> }) {
   const { sessionId, component, instanceId } = drawing;
   const [value, setValue] = useState(node.value);
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  /** The change the mod hasn't been told yet. */
+  const unsent = useRef<((quiet?: boolean) => void) | null>(null);
   // What you type is kept while the panel is closed, for this very field: without a key there is no telling which.
-  const field: PanelField | null = node.key && node.press ? `mod\n${JSON.stringify([component, instanceId, node.press.plugin, node.key, node.label, node.placeholder])}` : null;
+  const field = node.key && node.press ? modDraftField(component, instanceId, node.press.plugin, node.key, node.label, node.placeholder) : null;
   const settle = (next: string) => {
     clearTimeout(timer.current);
-    if (node.press) timer.current = setTimeout(() => input(node.press!, node.key, 'change', next), INPUT_SETTLE_MS);
+    const { press, key } = node;
+    unsent.current = press
+      ? (quiet) => {
+          unsent.current = null;
+          void input(press, key, 'change', next, quiet);
+        }
+      : null;
+    timer.current = setTimeout(() => unsent.current?.(), INPUT_SETTLE_MS);
   };
-  // A new drawing with another value replaces what is typed, also what was kept.
+  // A new drawing with another value replaces what is typed, also what was kept. Kept text is only shown: the mod has it.
   useEffect(() => {
-    const next = field ? usePanelDrafts.getState().restore(sessionId, field, node.value) : node.value;
-    setValue(next);
-    // Kept text the mod may never have heard: it gets it, as typed.
-    if (next !== node.value) settle(next);
+    setValue(field ? usePanelDrafts.getState().restore(sessionId, field, node.value) : node.value);
   }, [sessionId, field, node.value]);
-  useEffect(() => () => clearTimeout(timer.current), []);
+  // Closed or drawn again before the typing settled: the mod hears it now.
+  useEffect(
+    () => () => {
+      clearTimeout(timer.current);
+      unsent.current?.(true);
+    },
+    [],
+  );
   const change = (next: string) => {
     setValue(next);
     if (field) usePanelDrafts.getState().write(sessionId, field, next, node.value);
@@ -195,6 +214,7 @@ function ModInput({ node }: { node: Extract<ModNode, { kind: 'input' }> }) {
   };
   const submit = () => {
     clearTimeout(timer.current);
+    unsent.current = null;
     if (!node.press) return;
     const sent = value;
     void input(node.press, node.key, 'submit', sent).then((ok) => {

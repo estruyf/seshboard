@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest';
-import { commentDraftField, draftPaths, editDraftField, keptDraft, panelDraft, usePanelDrafts } from './panelDraftsStore.ts';
+import { useDiffComments } from './diffCommentsStore.ts';
+import { EMPTY_ROSTER, useMods } from './modsStore.ts';
+import { commentDraftField, drawingDrafts, draftPaths, editDraftField, keptDraft, modDraftField, panelDraft, usePanelDrafts } from './panelDraftsStore.ts';
 
 const store = () => usePanelDrafts.getState();
 const shown = (...args: Parameters<typeof panelDraft> extends [unknown, ...infer Rest] ? Rest : never) => panelDraft(store().drafts, ...args);
@@ -76,9 +78,10 @@ describe('a review comment or a mod field you are typing', () => {
   it('says which files to open again', () => {
     store().write('a', field, 'Use a const', null, at);
     store().write('a', editDraftField('comment-1'), 'Longer', 'Short');
-    const comments = [{ id: 'comment-1', path: 'src/b.ts' }, { id: 'comment-2', path: 'src/c.ts' }];
-    expect(draftPaths(store().drafts, 'a', comments)).toEqual(['src/a.ts', 'src/b.ts']);
-    expect(draftPaths(store().drafts, 'b', comments)).toEqual([]);
+    store().write('a', commentDraftField('/other', 'src/d.ts'), 'Elsewhere', null, at);
+    const comments = [{ id: 'comment-1', root: '/repo', path: 'src/b.ts' }, { id: 'comment-2', root: '/repo', path: 'src/c.ts' }];
+    expect(draftPaths(store().drafts, 'a', '/repo', comments)).toEqual(['src/a.ts', 'src/b.ts']);
+    expect(draftPaths(store().drafts, 'b', '/repo', comments)).toEqual([]);
   });
 
   it('goes along after /clear, changes to a comment too', () => {
@@ -93,5 +96,31 @@ describe('a review comment or a mod field you are typing', () => {
     expect(store().restore('a', 'mod\nnote', '')).toBe('half');
     expect(store().restore('a', 'mod\nnote', 'from the mod')).toBe('from the mod');
     expect(store().restore('a', 'mod\nnote', '')).toBe('');
+  });
+
+  it('goes with a comment that is removed or submitted', () => {
+    const { add, remove, clear } = useDiffComments.getState();
+    add('a', '/repo', 'src/a.ts', at, 'One');
+    add('a', '/repo', 'src/a.ts', at, 'Two');
+    const [one, two] = useDiffComments.getState().comments.a!;
+    store().write('a', editDraftField(one!.id), 'One, longer', 'One');
+    store().write('a', editDraftField(two!.id), 'Two, longer', 'Two');
+    remove('a', one!.id);
+    expect(store().drafts.size).toBe(1);
+    clear('a');
+    expect(store().drafts.size).toBe(0);
+  });
+
+  it("goes with a mod's pane that closed", () => {
+    const inPane = modDraftField('Pane', 'notes', 'mod', 'note', null, null);
+    const other = modDraftField('Pane', 'notes-2', 'mod', 'note', null, null);
+    store().write('a', inPane, 'half', '');
+    store().write('a', other, 'kept', '');
+    expect(drawingDrafts(store().drafts, 'a', 'Pane', 'notes')).toEqual([[inPane, 'half']]);
+    const pane = (id: string) => ({ id, plugin: 'mod', title: id });
+    const roster = (...ids: string[]) => ({ ...EMPTY_ROSTER, panes: ids.map(pane) }) as typeof EMPTY_ROSTER;
+    useMods.getState().setPanes('a', roster('notes', 'notes-2'));
+    useMods.getState().setPanes('a', roster('notes-2'));
+    expect([shown('a', inPane, ''), shown('a', other, '')]).toEqual(['', 'kept']);
   });
 });

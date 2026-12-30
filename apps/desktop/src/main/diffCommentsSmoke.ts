@@ -82,6 +82,12 @@ export async function runDiffCommentsStep(win: BrowserWindow, shot: (name: strin
   await reopen();
   if (!(await waitInPage(win, `${q('[data-diff-comment-input]')}?.value === 'Smoke half typed'`, 5_000))) return 'a half typed comment was gone after closing and opening Changes';
   if (await js(`document.activeElement === ${q('[data-diff-comment-input]')}`)) return 'a half typed comment took the keyboard when Changes opened';
+  // Shift-click extends the kept lines, and the text comes along.
+  if (lines > 1) {
+    await press(lines - 2, true);
+    if (!(await waitInPage(win, `${q('[data-diff-comment-editor]')}?.innerText.toLowerCase().includes('lines ')`, 2_000))) return 'Shift-click after opening Changes again did not extend the kept comment';
+    if (!(await waitInPage(win, `${q('[data-diff-comment-input]')}?.value === 'Smoke half typed'`, 1_000))) return 'Shift-click to extend lost what was typed';
+  }
   await js(`${q('[data-diff-comment-editor] button')}.click()`);
   await reopen();
   if (!(await waitInPage(win, q('[data-review-count="1"]'), 5_000)) || !(await openFirstDiff())) return 'Changes did not open again';
@@ -92,6 +98,22 @@ export async function runDiffCommentsStep(win: BrowserWindow, shot: (name: strin
   await setFieldValue(win, `${S} [data-diff-comment-input]`, 'Smoke half changed');
   await reopen();
   if (!(await waitInPage(win, `${q('[data-diff-comment-input]')}?.value === 'Smoke half changed'`, 5_000))) return 'a half changed comment was gone after closing and opening Changes';
+  // A click on a line of another file leaves it alone.
+  const second = `document.querySelectorAll('${S} [data-changed-file]')[1]`;
+  if (await js(`!!${second}`)) {
+    await js(`${second}.querySelector('[data-file-toggle]').click()`);
+    if (await waitInPage(win, `!!${second}.querySelector('[data-diff-line]')`, 5_000)) {
+      await js(`(() => {
+        ${second}.querySelector('[data-diff-line]').dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true, button: 0 }));
+        window.dispatchEvent(new MouseEvent('mouseup', { bubbles: true, button: 0 }));
+      })()`);
+      if (!(await waitInPage(win, `!!${second}.querySelector('[data-diff-comment-editor]')`, 2_000))) return 'a click in a second file did not open its editor';
+      await settle(win);
+      if (!(await js(`${q('[data-diff-comment-input]')}?.value === 'Smoke half changed'`))) return 'a click in another file dropped the change being typed to a comment';
+      await js(`${second}.querySelector('[data-diff-comment-editor] button').click()`);
+    }
+    await js(`${second}.querySelector('[data-file-toggle]').click()`);
+  }
   await js(`${q('[data-diff-comment-editor] button')}.click()`);
 
   // ⌘⇧M with text of a line selected.

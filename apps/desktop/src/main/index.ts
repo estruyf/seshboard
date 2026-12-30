@@ -21950,14 +21950,37 @@ async function runModsStep(win: BrowserWindow): Promise<string> {
   // What you type in the pane's field is there again after closing the pane.
   const field = '[data-mod-pane="smoke-pane"] [data-mod-input="note"]';
   if (!(await waitInPage(win, `!!document.querySelector('${field}') && !document.querySelector('${field}').disabled`, 5_000))) return 'failed: the pane has no text field';
-  await setFieldValue(win, field, 'Smoke half typed');
+  const pane = text('[data-mod-pane="smoke-pane"]');
+  const holds = (value: string) => waitInPage(win, `document.querySelector('${field}')?.value === '${value}'`, 5_000);
   // Another session takes the pane off the screen; coming back draws it again.
-  if (!smokeSessionId) return 'failed: no session to go to';
-  openSession(smokeSessionId);
-  if (!(await waitInPage(win, `!document.querySelector('${field}')`, 5_000))) return 'failed: the field stayed in another session';
-  openSession(started.sessionId);
-  if (!(await waitInPage(win, `!!document.querySelector('${field}')`, 10_000))) return 'failed: the pane did not open again';
-  if (!(await waitInPage(win, `document.querySelector('${field}').value === 'Smoke half typed'`, 3_000))) return 'failed: the text typed in the pane was gone';
+  const [elsewhere, here] = [smokeSessionId, started.sessionId];
+  if (!elsewhere) return 'failed: no session to go to';
+  const closeAndOpen = async () => {
+    openSession(elsewhere);
+    if (!(await waitInPage(win, `!document.querySelector('${field}')`, 5_000))) return false;
+    openSession(here);
+    return waitInPage(win, `!!document.querySelector('${field}')`, 10_000);
+  };
+  // Left before the typing settled: the mod hears it all the same.
+  await setFieldValue(win, field, 'Smoke half typed');
+  if (!(await closeAndOpen())) return 'failed: the pane did not open again';
+  if (!(await holds('Smoke half typed'))) return 'failed: the text typed in the pane was gone';
+  if (!(await waitInPage(win, `${pane}.includes('Heard 1: Smoke half typed')`, 5_000))) return 'failed: the mod did not hear the text of a pane closed at once';
+  // Drawn again and again, the field says nothing on its own.
+  if (!(await closeAndOpen()) || !(await holds('Smoke half typed'))) return 'failed: the text typed in the pane was gone the second time';
+  await new Promise((resolve) => setTimeout(resolve, 2_000));
+  if (!(await js(`${pane}.includes('Heard 1:')`))) return 'failed: the field sent its kept text to the mod again';
+  // What a button of the mod's own took isn't kept.
+  await js(`document.querySelector('[data-mod-pane="smoke-pane"] [data-mod-button="save"]').click()`);
+  if (!(await waitInPage(win, `${pane}.includes('Saved: Smoke half typed')`, 5_000))) return 'failed: a press in the pane did not reach the mod';
+  await settle(win);
+  if (!(await closeAndOpen()) || !(await holds(''))) return 'failed: text the mod saved came back in the field';
+  // Nor is what you submitted.
+  await setFieldValue(win, field, 'Smoke submitted');
+  await js(`document.querySelector('${field}').dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true, cancelable: true }))`);
+  if (!(await waitInPage(win, `${pane}.includes('Saved: Smoke submitted')`, 5_000))) return 'failed: Enter in the pane did not reach the mod';
+  await settle(win);
+  if (!(await closeAndOpen()) || !(await holds(''))) return 'failed: submitted text came back in the field';
   // Show mods off: everything goes, without a restart.
   const toggle = async () => {
     await js("document.querySelector('[data-open-settings]').click()");

@@ -82,17 +82,28 @@ export const commentDraftField = (root: string, path: string): PanelField => `co
 /** A change to a review comment. */
 export const editDraftField = (commentId: string): PanelField => `edit\n${commentId}`;
 
+/** A text field of a mod's drawing, by what says which field it is. */
+export const modDraftField = (component: string, instanceId: string, plugin: string, key: string, label: string | null, placeholder: string | null): PanelField =>
+  `mod\n${JSON.stringify([component, instanceId, plugin, key, label, placeholder])}`;
+
+/** What one drawing of a mod has kept, as [field, text]. */
+export function drawingDrafts(drafts: PanelDraftsState['drafts'], sessionId: string, component: string, instanceId: string): [PanelField, string][] {
+  const mine = keyOf(sessionId, '' as PanelField);
+  const prefix = keyOf(sessionId, `mod\n${JSON.stringify([component, instanceId]).slice(0, -1)},`);
+  return [...drafts].filter(([key]) => key.startsWith(prefix)).map(([key, draft]) => [key.slice(mine.length) as PanelField, draft.text]);
+}
+
 /** A field's draft, as it is kept. */
 export const keptDraft = (drafts: PanelDraftsState['drafts'], sessionId: string, field: PanelField) => drafts.get(keyOf(sessionId, field));
 
 /**
- * The files of a session with a comment you were writing or changing, so Changes opens them again: the editor is in the
+ * The files of a checkout with a comment you were writing or changing, so Changes opens them again: the editor is in the
  * file's diff. `comments`: the session's review comments.
  */
-export function draftPaths(drafts: PanelDraftsState['drafts'], sessionId: string, comments: readonly { id: string; path: string }[]): string[] {
-  const prefix = keyOf(sessionId, 'comment\n' as PanelField);
-  const fresh = [...drafts.keys()].filter((key) => key.startsWith(prefix)).map((key) => key.slice(key.lastIndexOf('\n') + 1));
-  return [...fresh, ...comments.filter((c) => drafts.has(keyOf(sessionId, editDraftField(c.id)))).map((c) => c.path)];
+export function draftPaths(drafts: PanelDraftsState['drafts'], sessionId: string, root: string, comments: readonly { id: string; root: string; path: string }[]): string[] {
+  const prefix = keyOf(sessionId, commentDraftField(root, ''));
+  const fresh = [...drafts.keys()].filter((key) => key.startsWith(prefix)).map((key) => key.slice(prefix.length));
+  return [...fresh, ...comments.filter((c) => c.root === root && drafts.has(keyOf(sessionId, editDraftField(c.id)))).map((c) => c.path)];
 }
 
 /** What a field shows: the draft, or the saved text it starts from. */

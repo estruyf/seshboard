@@ -6,6 +6,8 @@ import type { Register } from 'claude-code'
 
 const PANE = 'smoke-pane'
 const presses = atom({ plugin: 'smoke-mod', key: 'presses' } as const, 0)
+// The pane's field: how often it told the mod of a change, the last text, whether a line shows above it, what Save took.
+const note = atom({ plugin: 'smoke-mod', key: 'note' } as const, { changes: 0, text: '', busy: false, saved: '' })
 
 export const register: Register = on => {
   on('session.start', async ($, e, next) => {
@@ -41,13 +43,30 @@ export const register: Register = on => {
   })
 
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
-    const { Box, Input, Text } = $.ui.resolve(e)
+    const { Box, Button, Input, Text } = $.ui.resolve(e)
+    const state = await read($, note)
 
     return (
       <Box flexDirection="column">
         <Text bold>Smoke pane</Text>
         <Text dimColor>Drawn by smoke-mod.</Text>
-        <Input key="note" label="Note" value="" onSubmit={() => {}} />
+        <Text>
+          Heard {state.changes}: {state.text}. Saved: {state.saved}
+        </Text>
+        {/* A line that comes and goes above the field, as a mod at work shows one. */}
+        {state.busy && <Text>Working</Text>}
+        <Input
+          key="note"
+          label="Note"
+          value=""
+          onInput={async (text: string) => {
+            await update($, note, (n) => ({ ...n, changes: n.changes + 1, text, busy: true }))
+            await new Promise((resolve) => setTimeout(resolve, 300))
+            await update($, note, (n) => ({ ...n, busy: false }))
+          }}
+          onSubmit={(text: string) => update($, note, (n) => ({ ...n, saved: text }))}
+        />
+        <Button key="save" label="Save" onPress={() => update($, note, (n) => ({ ...n, saved: n.text }))} />
       </Box>
     )
   })
