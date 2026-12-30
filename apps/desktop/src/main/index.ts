@@ -44,6 +44,7 @@ import { remoteSimpleChatCheck, runSimpleChatStep } from './simpleChatSmoke.ts';
 import { runCompanionAppStep, type RemoteSwitch } from './companionAppSmoke.ts';
 import { runRemoteCanvasStep } from './remoteCanvasSmoke.ts';
 import { runThreadsStep } from './threadsSmoke.ts';
+import { runThreadAsksStep } from './threadAsksSmoke.ts';
 import { runCompanionNewsStep } from './companionNewsSmoke.ts';
 import { runSetupAgainStep, runSetupAgentsStep, runSetupLookStep, runSetupNotifyStep, runSetupReadyStep, runSetupSessionsStep, runSetupShellStep, type SetupSmoke } from './setupSmoke.ts';
 import { runDiffCommentsStep } from './diffCommentsSmoke.ts';
@@ -67,7 +68,7 @@ import { runNavRailCustomizeStep, runNavRailHeadersStep, runNavRailLayoutStep, r
 import { runAttentionChipStep, runAttentionListStep, runAttentionPrefsStep, runAttentionPushStep, runAttentionSettingsStep, runAttentionWaitingStep, runAttentionWizardStep, type AttentionSmokeDeps } from './attentionSmoke.ts';
 import { checkCompactedLine, runCompactedStep } from './compactedSmoke.ts';
 import { runSidebarCompactStep, runSidebarFoldProjectStep, runSidebarGroupByComputerStep, runSidebarGroupByProjectStep, type SidebarGroupSmokeDeps } from './sidebarGroupSmoke.ts';
-import { paletteCommand, pressSide, runBrowserDownloadStep, runBrowserFavoritesStep, runBrowserIntroStep, runBrowserLastTabStep, runBrowserLinkStep, runBrowserPaletteStep, runBrowserProfilesStep, runBrowserOutsideLinkStep, runBrowserSearchStep, runBrowserPickStep, runSideButtonsStep, runBrowserPinStep, runBrowserStopStep, runBrowserSuggestionsStep, runBrowserHistoryStep, runBrowserTextPageStep, runBrowserViewStep, runBrowserWindowStep, runSessionBrowserStep, type BrowserSmokeDeps } from './browserSmoke.ts';
+import { paletteCommand, pressSide, runBrowserDownloadStep, runBrowserFavoritesStep, runBrowserIntroStep, runBrowserLastTabStep, runBrowserLinkStep, runBrowserPaletteStep, runBrowserProfilesStep, runBrowserOutsideLinkStep, runBrowserSearchStep, runBrowserPickStep, runSideButtonsStep, runBrowserPinStep, runBrowserStopStep, runBrowserSuggestionsStep, runBrowserHistoryStep, runBrowserTextPageStep, runBrowserViewStep, runBrowserWindowStep, runPopoutProfilesStep, runSessionBrowserStep, type BrowserSmokeDeps } from './browserSmoke.ts';
 import { RendererQueue } from './rendererQueue.ts';
 import { runScreenshotTour } from './screenshotTour.ts';
 import { SmokeRun } from './smokeRunner.ts';
@@ -1963,7 +1964,8 @@ function loadRenderer(win: BrowserWindow, popout?: string, panelPage: 'menubar' 
 
   // The renderer is a local app: links open in the browser, never inside the window.
   win.webContents.setWindowOpenHandler(({ url }) => {
-    if (/^https?:\/\//.test(url)) void shell.openExternal(url);
+    // A scripted run never opens your browser: its steps read what would have gone there.
+    if (/^https?:\/\//.test(url)) scripted ? webPreviewOutside.push(url) : void shell.openExternal(url);
     return { action: 'deny' };
   });
   win.webContents.on('will-navigate', (event, url) => {
@@ -18526,6 +18528,19 @@ function writeSmokeFork(source: string, parent: string): { id: string; file: str
 }
 
 /**
+ * Removes files the engine watches and waits until the page shows it (`gone`). macOS can drop a file event when other
+ * watchers open or close at that moment, so they are written and removed again.
+ */
+async function removeWatched(win: BrowserWindow, files: readonly string[], gone: string): Promise<boolean> {
+  for (let i = 0; i < 4; i++) {
+    if (i > 0) for (const file of files) writeFileSync(file, '{}');
+    for (const file of files) rmSync(file, { force: true });
+    if (await waitInPage(win, gone, 4_000)) return true;
+  }
+  return false;
+}
+
+/**
  * Six forks of a demo session, one pinned and two unread: under their parent they show by state, a label closes its group
  * with a click and opens it with →, the closed parent says what is to review, a group set to start closed does, and with
  * Group sub-sessions by state off they are one plain list.
@@ -18549,7 +18564,16 @@ async function runSubSessionGroupsStep(win: BrowserWindow): Promise<string> {
   const waiting = join(process.env.CLAUDE_CONFIG_DIR ?? '', 'sessions', `${process.pid}.json`);
   /** The labels as the list shows them: "pinned 1 · review 2 · open 3". */
   const shown = `${labels}.map((label) => label.dataset.subGroup + ' ' + label.innerText.match(/\\d+/)?.[0]).join(' · ')`;
+  /**
+   * Read and unread show at once, ahead of the engine. Its word of the change before can still come in and take
+   * the new one back for a moment, and the next key would then do the opposite. An answer comes after all it said before.
+   */
+  const settled = async () => {
+    await js("window.__smoke?.engineClient?.call('appState.get', { key: 'smoke' }).then(() => {})");
+    await settle(win);
+  };
   const press = async (fork: { id: string }, key: string) => {
+    await settled();
     await js(`${list}.querySelector('[data-session-id="${fork.id}"]')?.focus()`);
     pressKey(win, key);
   };
@@ -18587,8 +18611,10 @@ async function runSubSessionGroupsStep(win: BrowserWindow): Promise<string> {
     const review = `${row}?.querySelector('[data-row-sub-sessions]')?.innerText.includes('to review')`;
     await press({ id: parent }, 'U');
     if (!(await waitInPage(win, `!${review}`, 5_000))) return 'U on the parent left its sub-sessions unread';
+    await settled();
     await js("[...document.querySelectorAll('[data-quick-action-toast]')].at(-1)?.querySelector('[data-toast-undo]')?.click()");
     if (!(await waitInPage(win, `${row}?.querySelector('[data-row-sub-sessions]')?.innerText.includes('2 to review')`, 5_000))) return 'Undo after U on the parent did not make its two sub-sessions unread again';
+    await settled();
     // Its menu does the same, without an Undo: the two are made unread again by hand for what follows.
     await js(`${row}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 200 }))`);
     if (!(await waitInPage(win, "!!document.querySelector('[role=menu] [data-mark-read]')", 3_000))) return 'the menu of a read parent with unread sub-sessions has no Mark as read';
@@ -18618,8 +18644,7 @@ async function runSubSessionGroupsStep(win: BrowserWindow): Promise<string> {
   } finally {
     updatePreferences({ subSessionGroups: before.subSessionGroups, subSessionGroupsClosed: before.subSessionGroupsClosed });
     rmSync(waiting, { force: true });
-    for (const { file } of forks) rmSync(file, { force: true });
-    await waitInPage(win, `!${row}?.querySelector('[data-row-sub-sessions]')`, 8_000);
+    if (forks.length) await removeWatched(win, forks.map((f) => f.file), `!${row}?.querySelector('[data-row-sub-sessions]')`);
   }
 }
 
@@ -18642,7 +18667,8 @@ async function runClaudeAppSubSessionsStep(win: BrowserWindow): Promise<string> 
   const files = [join(folder, 'local_smoke-parent.json'), join(folder, 'local_smoke-child.json')];
   const row = `document.querySelector('[data-session-list] [data-session-id="${parent}"]')`;
   const nested = `!!document.querySelector('[data-session-list] [data-tree-child-row] [data-session-id="${child}"]')`;
-  let forkFile: string | null = null;
+  /** Without `files` the child is on its own and the parent has no sub-sessions. */
+  const unlinked = () => removeWatched(win, files, `!${nested} && !!document.querySelector('[data-session-list] [data-session-id="${child}"]') && !${row}?.querySelector('[data-row-sub-sessions]')`);
   try {
     mkdirSync(folder, { recursive: true });
     writeFileSync(files[0]!, JSON.stringify({ sessionId: 'local_smoke-parent', cliSessionId: parent, title: 'Refactor auth middleware' }));
@@ -18665,15 +18691,14 @@ async function runClaudeAppSubSessionsStep(win: BrowserWindow): Promise<string> 
     await js(`${bar}.querySelector('[data-sub-session-open]').click()`);
     if (!(await waitInPage(win, `!!document.querySelector('[data-current-session="${parent}"]')`, 5_000))) return 'Open in the Started by bar did not open the parent';
     if (await js(`!!document.querySelector('[data-current-session="${parent}"] [data-sub-session-of]')`)) return 'the parent shows a Started by bar of its own';
-    for (const file of files) rmSync(file, { force: true });
-    if (!(await waitInPage(win, `!${nested} && !!document.querySelector('[data-session-list] [data-session-id="${child}"]') && !${row}?.querySelector('[data-row-sub-sessions]')`, 8_000))) return 'with the Claude app’s files gone, the child did not go back on its own';
+    if (!(await unlinked())) return 'with the Claude app’s files gone, the child did not go back on its own';
 
     // A fork, as Claude Code writes one: the parent's records under a new id, each with `forkedFrom`.
     const projects = join(process.env.CLAUDE_CONFIG_DIR ?? '', 'projects');
     const source = readdirSync(projects).map((dir) => join(projects, dir, `${parent}.jsonl`)).find((file) => existsSync(file));
     if (!source) return 'the parent’s transcript is not in the demo home';
     const { id: forkId, file } = writeSmokeFork(source, parent);
-    forkFile = file;
+    files.push(file);
     if (!(await waitInPage(win, `${row}?.querySelector('[data-row-sub-sessions]')?.dataset.rowSubSessions === '1' && !!${row}.querySelector('[data-tree-toggle]')`, 10_000))) return 'the parent’s row did not count the fork';
     if ((await js(`${row}.querySelector('[data-tree-toggle]').dataset.treeToggle`)) !== 'true') await js(`${row}.querySelector('[data-tree-toggle]').click()`);
     const fork = `document.querySelector('[data-session-list] [data-tree-child-row] [data-session-id="${forkId}"]')`;
@@ -18683,8 +18708,8 @@ async function runClaudeAppSubSessionsStep(win: BrowserWindow): Promise<string> 
     if (!(await waitInPage(win, `!!${forkBar} && ${forkBar}.innerText.includes('Forked from')`, 5_000))) return 'the fork’s view does not say Forked from its parent';
     return 'ok: the child nested under its parent, whose row said 1 sub-session; Started by named the parent and Open opened it; without the files the child stood on its own again; a fork with forkedFrom nested too and said Forked from';
   } finally {
-    for (const file of files) rmSync(file, { force: true });
-    if (forkFile) rmSync(forkFile, { force: true });
+    // The step after this one starts from the same parent without sub-sessions.
+    if (existsSync(folder)) await unlinked();
     if (smokeSessionId) {
       await js(`document.querySelector('[data-session-id="${smokeSessionId}"]')?.click()`);
       await waitInPage(win, `!!document.querySelector('[data-current-session="${smokeSessionId}"]')`, 5_000);
@@ -22162,6 +22187,9 @@ async function runCanvasStep(win: BrowserWindow): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
   openSession(smokeSessionId);
   if (!(await waitInPage(win, `document.querySelector('[data-current-session]')?.dataset.currentSession === ${JSON.stringify(smokeSessionId)}`, 5_000))) return 'failed: the session did not open';
+  // A page an earlier step left open would come to the front in place of the canvas.
+  const close = "document.querySelector('[data-current-session] [data-web-preview-close]')";
+  if (!(await waitInPage(win, `!${close} || (${close}.click(), false)`, 3_000))) return 'failed: the session kept its browser';
   const cwd = (await js("document.querySelector('[data-current-session]')?.dataset.cwd ?? ''")) as string;
   if (!isAbsolutePath(cwd) || !existsSync(cwd)) return `failed: the session's folder is not on this computer: ${cwd}`;
   const dir = join(cwd, '.seshboard', 'canvases', 'smoke-canvas');
@@ -22322,6 +22350,30 @@ async function runCanvasStep(win: BrowserWindow): Promise<string> {
     if (!refused?.text.includes('did not start them')) return `failed: Cancel did not refuse host.startSessions: ${refused?.text}`;
     if (!(await waitInPage(win, `!document.querySelector('[data-canvas-start-ask]')`, 3_000))) return 'failed: the dialog stayed after Cancel';
     await js(`document.querySelector('${button}').click()`);
+    // In a window of its own the session gets the canvas its agent opens too, in the theme's colours.
+    if (!(await waitInPage(win, `!document.querySelector('${panel}')`, 3_000))) return 'failed: the canvas did not close before the pop-out';
+    const terminalState = `document.querySelector('[data-current-session] [data-rail-tool="terminal"]')?.dataset.railState`;
+    const terminalBefore = await js(terminalState);
+    popOut(sessionId);
+    try {
+      const own = popouts.get(sessionId)!;
+      if (!(await waitInPage(own, `!!document.querySelector('${button}')`, 20_000))) return 'failed: the canvas has no button on the rail in the pop-out';
+      const openedThere = await call('open_canvas', { canvas: 'smoke-canvas' });
+      if (!openedThere || openedThere.error) return `failed: open_canvas with a pop-out said: ${openedThere?.text}`;
+      if (!(await waitInPage(own, `document.querySelector('${panel}')?.dataset.canvasView === 'page'`, 10_000))) return 'failed: open_canvas did not show the canvas in the pop-out';
+      const there = () => electronWebContents.getAllWebContents().find((contents) => contents.getType() === 'webview' && contents.hostWebContents === own.webContents && !!contents.session.storagePath?.includes('canvas-'));
+      let background = '';
+      for (const end = Date.now() + 8_000; Date.now() < end && background !== appBg; await new Promise((resolve) => setTimeout(resolve, 100))) background = String((await there()?.executeJavaScript("getComputedStyle(document.documentElement).getPropertyValue('--sb-bg').trim()").catch(() => '')) ?? '').toLowerCase();
+      if (background !== appBg) return `failed: in the pop-out the canvas's --sb-bg is "${background}", the app's "${appBg}"`;
+    } finally {
+      popouts.get(sessionId)?.close();
+      await until(() => !popouts.has(sessionId), 5_000);
+      openSession(sessionId);
+      await waitInPage(win, `!!document.querySelector('${button}')`, 5_000);
+      await js(`document.querySelector('${button}')?.dataset.railState === 'front' && document.querySelector('${button}').click()`);
+    }
+    // The terminals of actions that ran before don't open the panel in the new window, which would come back with the session.
+    if ((await js(terminalState)) !== terminalBefore) return `failed: the terminal was ${terminalBefore} before the pop-out and is ${await js(terminalState)} after it`;
     const logged = await call('canvas_log', { canvas: 'smoke-canvas' });
     if (!logged?.text.includes('seshboard Action ask ran')) return `failed: canvas_log said: ${logged?.text}`;
     const guide = await call('canvas_guide', {});
@@ -22803,7 +22855,9 @@ async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, "!!document.querySelector('[data-canvas-compose-clone=\"someone/not-here\"]')", 5_000))) return 'failed: a compose for a repository you do not have did not offer to clone it';
     // A session this canvas started shows in the pane, with its conversation.
     updatePreferences({ canvasSessions: { ...preferences.get().canvasSessions, [`~smoke-any\n${root}`]: [smokeSessionId] } });
-    if (!(await waitInPage(win, `!!document.querySelector('${pane} [data-canvas-chat-session-id=${JSON.stringify(smokeSessionId)}] [data-transcript-item]')`, 8_000))) return "failed: the pane did not show the session the canvas started";
+    // A page an earlier step left open in it covers the conversation in this narrow pane.
+    const started = `document.querySelector('${pane} [data-canvas-chat-session-id=${JSON.stringify(smokeSessionId)}]')`;
+    if (!(await waitInPage(win, `!!${started}?.querySelector('[data-transcript-item]') || (${started}?.querySelector('[data-web-preview-close]')?.click(), false)`, 8_000))) return "failed: the pane did not show the session the canvas started";
     // In its own window it is open there only: the pane says so, and shows it again once that window closes.
     await js(`document.querySelector('${pane} [data-open-in-new-window]').click()`);
     try {
@@ -23259,7 +23313,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('run as: a pipeline picked in New session, Run pipeline with its steps, ⌘↵ runs it, back to One session', () => runRunAsStep(win));
   await step('pipelines: Stop the run, archive the run with its steps, then delete it', () => runArchiveRunStep(win));
   await step('orchestrator: instructions saved in a project, Run as › Orchestrator, three sessions in the overview and under its row, the groups follow, the way back', () => runOrchestratorStep(win), { timeoutMs: 60_000 });
-  await step('claude app sub-sessions: a session the Claude app spawned and a fork nest under their parent, the row counts them, Started by and Forked from lead back', () => runClaudeAppSubSessionsStep(win));
+  await step('claude app sub-sessions: a session the Claude app spawned and a fork nest under their parent, the row counts them, Started by and Forked from lead back', () => runClaudeAppSubSessionsStep(win), { timeoutMs: 60_000 });
   await step('sub-session groups: six forks show by state under their parent, a label closes and opens its group, the setting turns the labels off', () => runSubSessionGroupsStep(win), { timeoutMs: 60_000 });
   await step('seshboard tools: an approval card for a pipeline a session drafted, Save saves it, Open in editor saves it from there, Deny keeps it', () => runSeshboardToolsStep(win));
   await step('mcp elicitation: an MCP server’s form, page and secret on one card, as text, ⌘↵ sends the values from a field, a secret offers Decline only', () => runElicitationStep(win));
@@ -23278,6 +23332,8 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
     fireEvent: (companionId, event) => engine.send({ type: 'smokeCompanionEvent', companionId, event }),
     logs: { starts: join(app.getPath('userData'), 'smoke-orchestrator.jsonl'), tools: join(app.getPath('userData'), 'smoke-session-tools.jsonl') },
     openLink: (url) => openDeepLink(url),
+    setBrowser: (on) => updatePreferences({ browserEnabled: on }),
+    outside: webPreviewOutside,
     quickStartCompanion: (name, options) => runQuickStartCompanionCheck(name, options),
     project: () => {
       const path = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-companion-')));
@@ -23334,6 +23390,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await finishCompanionsSteps(win, companionsDeps);
   await step('companions: Simple chat from Personal and Settings, bubbles, one plain line for its tools, its job on one line, chips answer its question', () => runSimpleChatStep(win, companionsDeps), { timeoutMs: 120_000 });
   await step('companions: Detailed, one request with two sessions is one thread under its message, Waiting on you, Later and Overview', () => runThreadsStep(win, companionsDeps), { timeoutMs: 120_000 });
+  await step('companions: a permission of an open thread shows in it and in Messages, an answer in either settles both, one of no thread stays in Messages', () => runThreadAsksStep(win, companionsDeps), { timeoutMs: 120_000 });
   await step('companions: a pill over Messages goes to what is new or needs you, Waiting on you goes to the thread, ⌥⇧↓', () => runCompanionNewsStep(win, companionsDeps), { timeoutMs: 120_000 });
   const companionOrderDeps: CompanionOrderSmoke = {
     ...companionsDeps,
@@ -23561,6 +23618,8 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step("browser last tab: closing a session's last tab leaves a New tab with the favourites, the panel open", () => runBrowserLastTabStep(win, browserDeps), { timeoutMs: 60_000 });
   await step('browser window: a session\'s tabs move to a window of their own, the agent finds the page there, Move back and closing put them back', () =>
     runBrowserWindowStep(win, { ...browserDeps, browserWindowOf: (id) => { const open = browserPopouts.get(id); return open && !open.isDestroyed() ? open : undefined; }, shotOf: (target, name) => shot(target, name) }), { timeoutMs: 60_000 });
+  await step('browser profiles in a pop-out: the tab keeps its profile there and back, the menu lists them all, and Reset works', () =>
+    runPopoutProfilesStep(win, { ...browserDeps, popoutOf: (id) => { const open = popouts.get(id); return open && !open.isDestroyed() ? open : undefined; }, browserWindowOf: (id) => { const open = browserPopouts.get(id); return open && !open.isDestroyed() ? open : undefined; }, shotOf: (target, name) => shot(target, name) }), { timeoutMs: 90_000 });
   await step('browser pick: an element picked on a session\'s page and the page\'s menu send to the message', () => runBrowserPickStep(win, browserDeps), { timeoutMs: 45_000 });
   await step('back and forward: the mouse buttons go through the page, then the session\'s panels', () => runSideButtonsStep(win, browserDeps), { timeoutMs: 45_000 });
   await step('browser download: a link to a file saves it in the Downloads folder, with a toast to show it', () => runBrowserDownloadStep(win, browserDeps));

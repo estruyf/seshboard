@@ -93,6 +93,7 @@ async function running(options: { hooksFail?: boolean; withoutPrompt?: string[] 
     'config/mcpServer/reload': () => ({}),
     'thread/name/set': () => ({}),
     'thread/compact/start': () => ({}),
+    'thread/settings/update': () => ({}),
     'review/start': () => ({ turn: { id: 'review-1', items: [], itemsView: 'notLoaded', status: 'inProgress', error: null, startedAt: null, completedAt: null, durationMs: null }, reviewThreadId: T }),
     'turn/interrupt': () => ({}),
   });

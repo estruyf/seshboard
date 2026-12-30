@@ -44,7 +44,7 @@ export function writeSessionView(sessionId: string, view: SessionViewState): voi
   if (after.web !== before.web) {
     const web = after.web.get(sessionId) ?? null;
     const was = before.web.get(sessionId) ?? null;
-    if (web?.url !== was?.url || web?.phone !== was?.phone || !web !== !was) useWebPreview.getState().handOver(sessionId, web);
+    if (web?.url !== was?.url || web?.phone !== was?.phone || web?.profileId !== was?.profileId || !web !== !was) useWebPreview.getState().handOver(sessionId, web);
   }
   if (after.terminalOpen !== before.terminalOpen || after.terminalMaximized !== before.terminalMaximized || after.terminalTab !== before.terminalTab) {
     useTerminals.setState({ openFor: after.terminalOpen as Set<string>, maximizedFor: after.terminalMaximized as Set<string>, active: after.terminalTab as Map<string, string> });

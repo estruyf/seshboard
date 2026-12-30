@@ -1,5 +1,6 @@
 import { useContext, type ReactNode } from 'react';
 import { BookOpen, Brain, ChevronsDownUp, ChevronsUpDown, ClipboardType, ExternalLink, GitFork, MessageSquareReply, MoreHorizontal, MessagesSquare } from 'lucide-react';
+import type { AskedHere } from '@seshboard/protocol/client';
 import { ariaKeysFor, keysFor, shortcutGlyphs } from '../../lib/shortcuts.ts';
 import { useReadMode } from '../../state/readModeStore.ts';
 import { toast } from '../../state/toastStore.ts';
@@ -14,6 +15,7 @@ import { Button } from '../ui/Button.tsx';
 import { DetailedChatContext, useDetailed } from './DetailedChatContext.ts';
 import { aboutJob, threadUnder } from './detailedModel.ts';
 import { DayLine, MessageRow, TEXT_COLUMN } from './MessageRow.tsx';
+import { AskInChat, questionsIn } from './asks.tsx';
 import { QuestionAsk } from './QuestionAsk.tsx';
 import { RequestState, ThreadFoot } from './threadParts.tsx';
 
@@ -122,7 +124,12 @@ export function MessageFrame({ item, place, said, highlighted = false, children 
   // A request that started sessions has room around it, and a line between it and the request before it.
   const request = (thread?.jobs.length ?? 0) > 0;
   const inThread = place === 'chat' ? asks.threadOf.get(item.key) : undefined;
-  const questions = asked.get(item.key);
+  // One that waits in the thread shown is at its foot, above its box.
+  const footed = new Set(place === 'chat' || chat.open === null ? [] : questionsIn(chat, chat.open).map((one) => one.asked));
+  const questions = asked.get(item.key)?.filter((one) => !footed.has(one));
+  const own = place === 'chat' && item.kind === 'companion-question' && item.pending ? item.pending.requestId : null;
+  const ownPlace = own === null ? undefined : chat.ownPlaces.get(own);
+  const askRoot = (one: AskedHere) => (place === 'chat' ? chat.threadQuestions.find((q) => q.asked === one)?.root : undefined);
   const steps = chat.model.under.get(item.key);
   const day = place === 'chat' ? chat.model.days.get(item.key) : undefined;
   const open = place === 'chat' && chat.open !== null && (chat.open === item.key || thread?.root === chat.open);
@@ -130,13 +137,16 @@ export function MessageFrame({ item, place, said, highlighted = false, children 
   const state = <RequestState thread={root} />;
   const body = (
     <>
-      <FramedMessage.Provider value={said ? item.key : null}>{children}</FramedMessage.Provider>
+      <FramedMessage.Provider value={said ? item.key : null}>{ownPlace ? <AskInChat id={own!} root={ownPlace.root} title={ownPlace.title}>{children}</AskInChat> : children}</FramedMessage.Provider>
       {steps?.map((run) => (
         <div key={run.key} className="mt-0.5" data-message-steps={run.key}>
           {chat.message(run)}
         </div>
       ))}
-      {questions?.map((one) => <QuestionAsk key={one.id} asked={one} />)}
+      {questions?.map((one) => {
+        const at = askRoot(one);
+        return at === undefined ? <QuestionAsk key={one.id} asked={one} /> : <AskInChat key={one.id} id={one.open!.id} root={at} title={one.question}><QuestionAsk asked={one} /></AskInChat>;
+      })}
       {inThread !== undefined && (
         <Button variant="quiet" size="sm" icon={<MessagesSquare size={12} aria-hidden />} onClick={() => chat.openThread(inThread)} className="mt-0.5 text-muted" data-in-thread={inThread}>
           in thread
