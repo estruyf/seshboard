@@ -149,6 +149,8 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 - **Up next goes on after a message of your own with other agents too.** After a Stop it stayed on hold until you pressed **Send next**, also after **Try again**. Try again no longer says there is nothing to send when you closed and opened the session in between.
 - **A message from Up next that fails with another agent stays in Up next.** It was only behind **Try again**, so sending something else lost it. **Send now** on a message in Up next also works when the session is closed.
 - **A session of another agent that hangs while it closes no longer blocks your next message.**
+- **Codex loses fewer messages.** One you sent right after closing a session, one you steered in just before quitting, one you stopped before your own `UserPromptSubmit` hook ran, and your answer to a plan could get lost. They now arrive or wait in Up next.
+- **Codex follows what you set.** Going back to the default model or effort while a turn is starting now counts from the next message, and your own sandbox settings stay when Codex restarts. Closing a session right after `/compact` stops the compaction.
 
 ## [1.6.0] - 2026-12-16
 

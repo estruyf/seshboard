@@ -152,6 +152,8 @@ interface Host {
   queue: StoredUpNext[];
   /** Messages handed over during the turn under way, by the id the driver gave them: one it drops unread goes back to Up next. */
   handed: Map<string, StoredUpNext>;
+  /** Messages being handed over into the turn under way, until the provider confirms them: a quit puts them in Up next. */
+  steering: Set<StoredUpNext>;
   /** Only tools that read run (a pipeline's read-only step): every other request is denied before you are asked. */
   readOnly: boolean;
   /** An orchestrator (docs/orchestrator.md): it starts with Seshboard's `orchestrator` MCP server. */
@@ -296,7 +298,15 @@ export class ProviderHosts {
       if (this.current(host) && (way.stopped || host.inTurn)) {
         if (host.info.state === 'starting') this.update(host, { state: 'idle' });
         this.holdUnsent(host, message);
-      } else host.handed.set(await this.deliver(host, params.prompt, params.attachments), message);
+      } else {
+        try {
+          host.handed.set(await this.deliver(host, params.prompt, params.attachments), message);
+        } catch (error) {
+          // Stopped before the provider read it: the session is there, so its message waits in it.
+          if (!(error instanceof UnreadError) || !this.current(host)) throw error;
+          this.holdUnsent(host, message);
+        }
+      }
     });
     return session.sessionId;
   }
@@ -342,6 +352,7 @@ export class ProviderHosts {
       return { sessionId: params.sessionId, messageUuid: message.id, queued: true };
     }
     const steers = host.inTurn;
+    if (steers) host.steering.add(message);
     try {
       const messageUuid = await this.deliver(host, params.text, params.attachments, steers, !agentSteer);
       host.handed.set(messageUuid, message);
@@ -351,7 +362,8 @@ export class ProviderHosts {
       // Nobody is there to send it again. After a timeout the provider may have it already: twice is better than never.
       this.deps.log('warn', `A steer for ${params.sessionId} waits in Up next: ${(error as Error).message}`);
       if (!this.current(host)) {
-        this.keep(params.sessionId, [message]);
+        // Unless the app quit: it is there already.
+        if (host.steering.has(message)) this.keep(params.sessionId, [message]);
         return { sessionId: params.sessionId, messageUuid: message.id, queued: true };
       }
       host.queue.push(message);
@@ -362,6 +374,8 @@ export class ProviderHosts {
       else if (host.info.state === 'error' && !this.deps.limits?.of(host.info.profileId)) this.update(host, { queueHold: 'error' });
       void this.next(host);
       return { sessionId: params.sessionId, messageUuid: message.id, queued: true };
+    } finally {
+      host.steering.delete(message);
     }
   }
 
@@ -980,6 +994,13 @@ export class ProviderHosts {
   }
 
   async closeAll(): Promise<void> {
+    // The app quits, and nothing can be saved a moment later, when these are refused.
+    for (const host of this.hosts.values()) {
+      if (!host.steering.size) continue;
+      host.queue.push(...host.steering);
+      host.steering.clear();
+      this.queueChanged(host);
+    }
     await Promise.all([...new Set([...this.hosts.keys(), ...this.starting.keys()])].map((id) => this.close(id)));
   }
 
@@ -1205,6 +1226,7 @@ export class ProviderHosts {
       stopping: false,
       queue: [],
       handed: new Map(),
+      steering: new Set(),
       readOnly: false,
       orchestrator: false,
       appendSystem: null,
@@ -1255,8 +1277,8 @@ export class ProviderHosts {
         }
         host.limitStop = stop;
       },
-      dropped: (ids: string[]) => {
-        const messages = ids.flatMap((messageId) => host.handed.get(messageId) ?? []);
+      dropped: (ids: string[], own: string[] = []) => {
+        const messages = [...ids.flatMap((messageId) => host.handed.get(messageId) ?? []), ...own.map((text): StoredUpNext => ({ id: randomUUID(), text, attachments: [], createdAt: Date.now() }))];
         if (!messages.length) return;
         if (!this.current(host)) return this.keep(id(), messages, true);
         const { stopping } = host;
