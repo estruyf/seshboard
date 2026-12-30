@@ -1546,6 +1546,44 @@ async function sourceReposChecks(win: BrowserWindow, deps: CompanionsSmoke, card
 }
 
 /**
+ * The sticky index's jumps: each pill brings its section into view in the Settings scroller and moves nothing around it.
+ * The app's main area hides its overflow, so once a jump scrolls that instead, half the view is empty and there is no
+ * scrollbar to go back with. Then the scroller goes back to the top, with the page's header in view. In a small and a
+ * large window (as large as the screen lets it be); what went wrong, or null.
+ */
+async function indexJumpChecks(win: BrowserWindow, deps: CompanionsSmoke, card: string, mode: string): Promise<string | null> {
+  const [width, height] = win.getContentSize() as [number, number];
+  const scroller = `(() => { for (let n = ${card}?.parentElement; n; n = n.parentElement) if (['auto', 'scroll'].includes(getComputedStyle(n).overflowY)) return n; })()`;
+  // Everything around the scroller that is not at its own top.
+  const moved = `(() => { const out = []; for (let n = ${scroller}?.parentElement; n; n = n.parentElement) if (n.scrollTop) out.push(n.tagName.toLowerCase() + '.' + String(n.className).slice(0, 60) + ' by ' + n.scrollTop + 'px'); return out.join(', '); })()`;
+  try {
+    for (const [w, h] of [[1000, 700], [1630, 1517]] as const) {
+      win.setContentSize(w, h);
+      await settle(win);
+      const at = `${mode}, ${w}×${h}`;
+      for (const id of ['how', 'duties', 'who', 'duties']) {
+        await js(win, `${card}.querySelector('[data-companion-settings-index-pill="${id}"]').click()`);
+        // The scroll is smooth: done once its place is the same on several frames in a row.
+        await js(win, `new Promise((done) => { const s = ${scroller}; let last = -1, same = 0; const end = performance.now() + 3000; const tick = () => { same = s.scrollTop === last ? same + 1 : 0; last = s.scrollTop; if (same > 12 || performance.now() > end) done(); else requestAnimationFrame(tick); }; requestAnimationFrame(tick); })`);
+        const around = String(await js(win, moved));
+        if (around) return `the ${id} pill scrolled what is around Settings (${at}): ${around}`;
+        const seen = await js(win, `(() => { const s = ${scroller}.getBoundingClientRect(); const r = ${card}.querySelector('[data-companion-section="${id}"]').getBoundingClientRect(); return r.top >= s.top - 1 && r.top < s.bottom - 40; })()`);
+        if (!seen) return `the ${id} pill did not bring its section into view (${at})`;
+        const filled = await js(win, `${card}.querySelector('[data-companion-settings-index-pill][aria-current="true"]')?.dataset.companionSettingsIndexPill`);
+        if (id === 'duties' && filled !== id) return `the ${String(filled)} pill is filled once Duties is in view (${at})`;
+      }
+      await deps.shot(`companion-settings-duties-${mode}-${h}`);
+      const back = await js(win, `(() => { const s = ${scroller}; s.scrollTop = 0; const r = ${card}.querySelector('[data-companion-settings-header]').getBoundingClientRect(); const box = s.getBoundingClientRect(); return s.scrollTop === 0 && r.top >= box.top && r.bottom <= box.bottom && Math.abs(box.bottom - innerHeight) < 2; })()`);
+      if (!back) return `after Duties, Settings could not go back to its top at its full height (${at})`;
+    }
+    return null;
+  } finally {
+    win.setContentSize(width, height);
+    await settle(win);
+  }
+}
+
+/**
  * How it works for you (#424, boards 11 to 23), on Smokey: set to Proactive; a `/` skill (a made-up one in the throwaway
  * project) added through Add a source, with its status line; a duty from one sentence, its proposal's fields and
  * reasons, Try it now's card while the duty is not live yet, then Save; the brief through the stand-in agent, with its
@@ -1568,6 +1606,9 @@ async function companionWorkChecks(win: BrowserWindow, deps: CompanionsSmoke, ct
   try {
     if (!(await openSettings())) return 'Edit… did not open Settings › Companions for How it works for you';
     const companionId = String(await js(win, `${card}.dataset.companionSettings`));
+    // Each jump scrolls Settings only, in a small and a large window. On demand first, as a new companion is.
+    const jumped = await indexJumpChecks(win, deps, card, 'on-demand');
+    if (jumped) return jumped;
     // The sticky index: Duties scrolls to its section and fills its pill.
     await js(win, `${card}.querySelector('[data-companion-settings-index-pill="duties"]').click()`);
     if (!(await waitInPage(win, `${card}.querySelector('[data-companion-settings-index-pill="duties"]')?.getAttribute('aria-current') === 'true'`, 3_000))) return 'the Duties pill in the index did not fill once clicked';
@@ -1576,6 +1617,9 @@ async function companionWorkChecks(win: BrowserWindow, deps: CompanionsSmoke, ct
     await into('[data-companion-work]');
     await js(win, `${card}.querySelector('[data-companion-work-mode="proactive"]').click()`);
     if (!(await waitInPage(win, `${card}.querySelector('[data-companion-work]')?.dataset.companionWork === 'proactive' && ${card}.querySelector('[data-companion-work-details]')?.dataset.companionWorkDetails === 'on' && ${card}.querySelector('[data-companion-settings-status]')?.innerText.includes('Proactive')`, 5_000))) return 'Proactive did not take, or the header does not say it';
+
+    const jumpedOn = await indexJumpChecks(win, deps, card, 'proactive');
+    if (jumpedOn) return jumpedOn;
 
     // Limits are off for a new companion: every box unticked, its fields greyed out at the suggested values, and what
     // today used still shows. Ticking wake-ups turns that limit on at 6; unticking it is no limit again.
