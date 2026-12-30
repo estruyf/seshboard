@@ -67,7 +67,7 @@ import { runNavRailCustomizeStep, runNavRailHeadersStep, runNavRailLayoutStep, r
 import { runAttentionChipStep, runAttentionListStep, runAttentionPrefsStep, runAttentionPushStep, runAttentionSettingsStep, runAttentionWaitingStep, runAttentionWizardStep, type AttentionSmokeDeps } from './attentionSmoke.ts';
 import { checkCompactedLine, runCompactedStep } from './compactedSmoke.ts';
 import { runSidebarCompactStep, runSidebarFoldProjectStep, runSidebarGroupByComputerStep, runSidebarGroupByProjectStep, type SidebarGroupSmokeDeps } from './sidebarGroupSmoke.ts';
-import { paletteCommand, pressSide, runBrowserDownloadStep, runBrowserFavoritesStep, runBrowserIntroStep, runBrowserLastTabStep, runBrowserLinkStep, runBrowserPaletteStep, runBrowserProfilesStep, runBrowserOutsideLinkStep, runBrowserSearchStep, runBrowserPickStep, runSideButtonsStep, runBrowserPinStep, runBrowserStopStep, runBrowserSuggestionsStep, runBrowserHistoryStep, runBrowserTextPageStep, runBrowserViewStep, runBrowserWindowStep, runSessionBrowserStep, type BrowserSmokeDeps } from './browserSmoke.ts';
+import { paletteCommand, pressSide, runBrowserDownloadStep, runBrowserFavoritesStep, runBrowserIntroStep, runBrowserLastTabStep, runBrowserLinkStep, runBrowserPaletteStep, runBrowserProfilesStep, runBrowserOutsideLinkStep, runBrowserSearchStep, runBrowserPickStep, runSideButtonsStep, runBrowserPinStep, runBrowserStopStep, runBrowserSuggestionsStep, runBrowserHistoryStep, runBrowserTextPageStep, runBrowserViewStep, runBrowserWindowStep, runPopoutProfilesStep, runSessionBrowserStep, type BrowserSmokeDeps } from './browserSmoke.ts';
 import { RendererQueue } from './rendererQueue.ts';
 import { runScreenshotTour } from './screenshotTour.ts';
 import { SmokeRun } from './smokeRunner.ts';
@@ -22185,6 +22185,26 @@ async function runCanvasStep(win: BrowserWindow): Promise<string> {
     if (!refused?.text.includes('did not start them')) return `failed: Cancel did not refuse host.startSessions: ${refused?.text}`;
     if (!(await waitInPage(win, `!document.querySelector('[data-canvas-start-ask]')`, 3_000))) return 'failed: the dialog stayed after Cancel';
     await js(`document.querySelector('${button}').click()`);
+    // In a window of its own the session gets the canvas its agent opens too, in the theme's colours.
+    if (!(await waitInPage(win, `!document.querySelector('${panel}')`, 3_000))) return 'failed: the canvas did not close before the pop-out';
+    popOut(sessionId);
+    try {
+      const own = popouts.get(sessionId)!;
+      if (!(await waitInPage(own, `!!document.querySelector('${button}')`, 20_000))) return 'failed: the canvas has no button on the rail in the pop-out';
+      const openedThere = await call('open_canvas', { canvas: 'smoke-canvas' });
+      if (!openedThere || openedThere.error) return `failed: open_canvas with a pop-out said: ${openedThere?.text}`;
+      if (!(await waitInPage(own, `document.querySelector('${panel}')?.dataset.canvasView === 'page'`, 10_000))) return 'failed: open_canvas did not show the canvas in the pop-out';
+      const there = () => electronWebContents.getAllWebContents().find((contents) => contents.getType() === 'webview' && contents.hostWebContents === own.webContents && !!contents.session.storagePath?.includes('canvas-'));
+      let background = '';
+      for (const end = Date.now() + 8_000; Date.now() < end && background !== appBg; await new Promise((resolve) => setTimeout(resolve, 100))) background = String((await there()?.executeJavaScript("getComputedStyle(document.documentElement).getPropertyValue('--sb-bg').trim()").catch(() => '')) ?? '').toLowerCase();
+      if (background !== appBg) return `failed: in the pop-out the canvas's --sb-bg is "${background}", the app's "${appBg}"`;
+    } finally {
+      popouts.get(sessionId)?.close();
+      await until(() => !popouts.has(sessionId), 5_000);
+      openSession(sessionId);
+      await waitInPage(win, `!!document.querySelector('${button}')`, 5_000);
+      await js(`document.querySelector('${button}')?.dataset.railState === 'front' && document.querySelector('${button}').click()`);
+    }
     const logged = await call('canvas_log', { canvas: 'smoke-canvas' });
     if (!logged?.text.includes('seshboard Action ask ran')) return `failed: canvas_log said: ${logged?.text}`;
     const guide = await call('canvas_guide', {});
@@ -23423,6 +23443,8 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step("browser last tab: closing a session's last tab leaves a New tab with the favourites, the panel open", () => runBrowserLastTabStep(win, browserDeps), { timeoutMs: 60_000 });
   await step('browser window: a session\'s tabs move to a window of their own, the agent finds the page there, Move back and closing put them back', () =>
     runBrowserWindowStep(win, { ...browserDeps, browserWindowOf: (id) => { const open = browserPopouts.get(id); return open && !open.isDestroyed() ? open : undefined; }, shotOf: (target, name) => shot(target, name) }), { timeoutMs: 60_000 });
+  await step('browser profiles in a pop-out: the tab keeps its profile there and back, the menu lists them all, and Reset works', () =>
+    runPopoutProfilesStep(win, { ...browserDeps, popoutOf: (id) => { const open = popouts.get(id); return open && !open.isDestroyed() ? open : undefined; }, browserWindowOf: (id) => { const open = browserPopouts.get(id); return open && !open.isDestroyed() ? open : undefined; }, shotOf: (target, name) => shot(target, name) }), { timeoutMs: 90_000 });
   await step('browser pick: an element picked on a session\'s page and the page\'s menu send to the message', () => runBrowserPickStep(win, browserDeps), { timeoutMs: 45_000 });
   await step('back and forward: the mouse buttons go through the page, then the session\'s panels', () => runSideButtonsStep(win, browserDeps), { timeoutMs: 45_000 });
   await step('browser download: a link to a file saves it in the Downloads folder, with a toast to show it', () => runBrowserDownloadStep(win, browserDeps));
