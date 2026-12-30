@@ -29,6 +29,8 @@ export function restartAsNew(
     ...rest,
     cwd: host.cwd,
     choices: { ...first.choices, ...settings, ...(made ? { workspace: 'current' as const, branch: '' } : {}) },
+    // Another provider starts from these, not from `choices`: what the session has now, as the mode may be stricter since.
+    ...(first.provider ? { provider: { model: host.model, effort: host.effort, permissionMode: host.permissionMode } } : {}),
     worktree: first.worktree && !made,
     profileId: host.profileId,
     restartOf: host.sessionId,

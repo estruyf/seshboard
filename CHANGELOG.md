@@ -74,7 +74,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
-- Sending again after a session failed to start asks for the same new worktree, base branch and branch, instead of working in the folder itself. Where that isn't known, the message box says where it will run.
+- Sending again after a session failed to start asks for the same new worktree, base branch and branch, instead of working in the folder itself. Where that isn't known, the message box says where it will run. With another provider, it starts again in the model, effort and mode the session has now, not the ones it first started with.
 - A canvas in the side panel no longer loads again after `/clear`, so what you did on it stays.
 - A screenshot from the browser extension reaches a session that has its own window.
 - New session from selection and opening Triggers work from a session's own window.

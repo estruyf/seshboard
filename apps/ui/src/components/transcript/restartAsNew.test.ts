@@ -41,6 +41,26 @@ describe('restartAsNew', () => {
     expect(restartAsNew(host({ model: null, effort: null, state: 'closed' }), fresh)?.choices).toMatchObject({ model: '', effort: '' });
   });
 
+  it('starts another provider’s session with the model, effort and mode it has now, not the ones it started with', async () => {
+    const sent: unknown[] = [];
+    const deps: StartDeps = { createSession: async (params) => (sent.push(params), { sessionId: 's1' }), gate: async () => 'start', addProject: async () => {}, keep: () => {}, open: () => {} };
+    const choices = { model: '', permissionMode: 'default' as const, effort: '' as const, workspace: 'current' as const, baseRef: 'fresh' as const, branch: '' };
+    const asked: NewSessionStart = { cwd: '/work/acme-store', prompt: 'Go', choices, worktree: false, currentBranch: null, profileId: 'vibe', provider: { model: 'large', effort: 'high', permissionMode: 'bypassPermissions' } };
+    const again = async (over: Partial<SessionHostInfo>) => {
+      await startNewSession({ ...restartAsNew(host({ profileId: 'vibe', provider: 'vibe', ...over }), fresh)!, prompt: 'Again' }, deps);
+      return sent.at(-1);
+    };
+    await startNewSession(asked, deps);
+    expect(await again({ model: 'small', effort: 'low', permissionMode: 'default' })).toMatchObject({ profileId: 'vibe', model: 'small', effort: 'low', permissionMode: 'default' });
+    // Back on the provider's own model, which takes no effort.
+    const bare = await again({ model: null, effort: null, permissionMode: 'plan' });
+    expect(bare).toMatchObject({ model: null, permissionMode: 'plan' });
+    expect(bare).not.toHaveProperty('effort');
+    // After a reload of the window, only the session itself says how it runs.
+    startedWith.delete('s1');
+    expect(await again({ model: 'small', effort: 'low', permissionMode: 'default' })).toMatchObject({ profileId: 'vibe', model: 'small', effort: 'low', permissionMode: 'default' });
+  });
+
   it('leaves sessions that can be resumed alone', () => {
     expect(restartAsNew(undefined, fresh)).toBeNull();
     expect(restartAsNew(host({ state: 'idle' }), fresh)).toBeNull();
