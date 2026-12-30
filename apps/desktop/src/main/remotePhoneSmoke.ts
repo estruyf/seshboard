@@ -623,6 +623,13 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     const atEnd = `((el) => el.clientHeight > 0 && el.scrollHeight - el.clientHeight - el.scrollTop < 1)(${scroller})`;
     // Its rows. Room under them makes the conversation longer, as a new line does.
     const rows = `${scroller}.firstElementChild.firstElementChild.lastElementChild`;
+    // The question from the thread is at the end of the chat too, with the way to its thread. It would put your message
+    // out of sight there, so it is away while a finger is on that one.
+    const chatAsk = `${view}.querySelector('[data-remote-chat-ask="demo-question-1"]')`;
+    if (!(await js(`!!${chatAsk}?.querySelector('[data-remote-question]') && ${chatAsk}.querySelector('[data-remote-ask-thread="${root}"]')?.innerText.includes('Move the login form')`))) return 'the question of a thread is not at the end of the chat too, with its thread';
+    await js(`${chatAsk}.scrollIntoView({ block: 'end' })`);
+    await shotBoth('phone-thread-question-chat');
+    await js(`${chatAsk}.style.display = 'none'`);
     const touch = await touchOn(win);
     try {
       // A finger's window has the phone's larger type: what is on screen moves first.
@@ -658,6 +665,7 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
     } finally {
       await touch.off();
       await js(`${rows}.style.removeProperty('padding-bottom')`).catch(() => {});
+      await js(`${chatAsk}?.style.removeProperty('display')`).catch(() => {});
     }
     if (!(await waitInPage(win, `!!${thread}`, 3_000))) return 'a slanted swipe on your message did not open its thread';
     const ask = `${thread}?.querySelector('[data-remote-question="demo-question-1"]')`;
@@ -668,14 +676,31 @@ export function runPhoneCompanionsStep(shot?: (win: BrowserWindow, name: string)
       return waitInPage(win, `!${ask} && [...${thread}.querySelectorAll('[data-remote-question-answered]')].some((l) => l.innerText.includes(${JSON.stringify(`You chose ${choice}`)}))`, 5_000);
     };
     if (!(await choose('Wait for Friday'))) return 'an answer did not fold the question to You chose Wait for Friday';
+    if (!(await waitInPage(win, `!${chatAsk}`, 3_000))) return 'answered in its thread, the question still waits at the end of the chat';
     await js(`${thread}.querySelector('[data-remote-question-edit]').click()`);
     if (!(await waitInPage(win, `!!${ask}`, 2_000)) || !(await choose('Push to dev'))) return 'Edit did not change the answer';
     // A reply in the thread stays in it, and its line in the chat counts it.
     await setFieldValue(win, `[data-remote-thread="${root}"] textarea[data-remote-message]`, 'And the old endpoint?');
     await js(`${thread}.querySelector('[data-remote-send="ready"]').click()`);
     if (!(await waitInPage(win, `${thread}.innerText.includes('And the old endpoint?') && ${thread}.querySelector('textarea[data-remote-message]').value === '' && Number(${thread}.querySelector('[data-remote-thread-count]').dataset.remoteThreadCount) > 1`, 5_000))) return 'a reply in the thread did not show in it';
+    // What Nova asks for work on this thread is a card in it, full screen, and in the chat, which says which thread it is
+    // about. Allow in the thread settles both.
+    await setFieldValue(win, `[data-remote-thread="${root}"] textarea[data-remote-message]`, 'Ask me first, then push it.');
+    await js(`${thread}.querySelector('[data-remote-send="ready"]').click()`);
+    const ownAsk = '[data-remote-prompt="r-nova"]';
+    if (!(await waitInPage(win, `(() => { const card = ${thread}?.querySelector('${ownAsk}')?.getBoundingClientRect(); const box = ${thread}?.querySelector('textarea[data-remote-message]')?.getBoundingClientRect(); return !!card && card.height > 0 && card.bottom <= box.top; })()`, 5_000))) return 'a permission for work on the thread does not show in it, above its box';
+    await js('document.activeElement?.blur()');
+    await shotBoth('phone-thread-ask');
     await js(`${thread}.querySelector('[data-remote-thread-back]').click()`);
     if (!(await waitInPage(win, `!${thread} && !history.state?.sheet`, 3_000))) return '← did not close the thread';
+    if (!(await waitInPage(win, `!!${view}.querySelector('${ownAsk} [data-remote-prompt-thread]')?.innerText.includes('Move the login form')`, 3_000))) return 'in the chat, the permission does not say which thread it is about';
+    await shotBoth('phone-thread-ask-chat');
+    await js(`${view}.querySelector('${ownAsk} [data-remote-prompt-thread]').click()`);
+    if (!(await waitInPage(win, `!!${thread}?.querySelector('${ownAsk} [data-remote-allow]')`, 3_000))) return 'Open thread on the permission did not open its thread';
+    await js(`${thread}.querySelector('${ownAsk} [data-remote-allow]').click()`);
+    if (!(await waitInPage(win, `!document.querySelector('${ownAsk}')`, 5_000))) return 'Allow in the thread did not settle the permission in both places';
+    await js(`${thread}.querySelector('[data-remote-thread-back]').click()`);
+    if (!(await waitInPage(win, `!${thread} && !history.state?.sheet`, 3_000))) return '← did not close the thread after Allow';
     if (await js(`[...${view}.querySelectorAll('[data-remote-item]')].some((i) => i.innerText.includes('And the old endpoint?'))`)) return 'a reply in the thread shows in the chat too';
     // Its Activity is in its ⋯ menu, with what it started, and takes no bar over the messages.
     if (await js("!!document.querySelector('[data-remote-companion-bar]')")) return 'Nova’s chat still has the Activity bar over its messages';

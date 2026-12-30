@@ -16,7 +16,7 @@ import type { ChatJob } from '../companions/companionReplyState.ts';
 import { JobQuestionCard, useJobAsks } from '../companions/JobQuestionCard.tsx';
 import { JobSessionThread } from '../companions/JobSessionThread.tsx';
 import { sessionReply } from '../companions/jobThread.ts';
-import { jobKeyThere, waitingAsk } from '../companions/waiting.ts';
+import { callOf, jobKeyThere, waitingAsk } from '../companions/waiting.ts';
 import { chatRoom } from '../detailed/chatRoom.ts';
 import { CompanionTabs } from '../detailed/CompanionTabs.tsx';
 import { detailedModel, saidOf } from '../detailed/detailedModel.ts';
@@ -173,7 +173,7 @@ export function useRemoteDetailed({ canvases, client, computer, companion, chat,
   const own = useMemo(
     () => mine.map((one) => {
       const ask = waitingAsk({ kind: 'remote', computerId: id, computerName: computer.name, prompt: one })!;
-      return { id: one.requestId, text: ask.text, want: ask.want, at: one.createdAt };
+      return { id: one.requestId, text: ask.text, want: ask.want, at: one.createdAt, call: callOf(one) };
     }),
     [mine, id, computer.name],
   );
@@ -224,6 +224,7 @@ export function useRemoteDetailed({ canvases, client, computer, companion, chat,
       message: draw,
       links,
       ownRequest,
+      threadCard: ownRequest,
     },
     scroller,
   );

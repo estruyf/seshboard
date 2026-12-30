@@ -44,6 +44,7 @@ import { remoteSimpleChatCheck, runSimpleChatStep } from './simpleChatSmoke.ts';
 import { runCompanionAppStep, type RemoteSwitch } from './companionAppSmoke.ts';
 import { runRemoteCanvasStep } from './remoteCanvasSmoke.ts';
 import { runThreadsStep } from './threadsSmoke.ts';
+import { runThreadAsksStep } from './threadAsksSmoke.ts';
 import { runCompanionNewsStep } from './companionNewsSmoke.ts';
 import { runSetupAgainStep, runSetupAgentsStep, runSetupLookStep, runSetupNotifyStep, runSetupReadyStep, runSetupSessionsStep, runSetupShellStep, type SetupSmoke } from './setupSmoke.ts';
 import { runDiffCommentsStep } from './diffCommentsSmoke.ts';
@@ -23219,6 +23220,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await finishCompanionsSteps(win, companionsDeps);
   await step('companions: Simple chat from Personal and Settings, bubbles, one plain line for its tools, its job on one line, chips answer its question', () => runSimpleChatStep(win, companionsDeps), { timeoutMs: 120_000 });
   await step('companions: Detailed, one request with two sessions is one thread under its message, Waiting on you, Later and Overview', () => runThreadsStep(win, companionsDeps), { timeoutMs: 120_000 });
+  await step('companions: a permission of an open thread shows in it and in Messages, an answer in either settles both, one of no thread stays in Messages', () => runThreadAsksStep(win, companionsDeps), { timeoutMs: 120_000 });
   await step('companions: a pill over Messages goes to what is new or needs you, Waiting on you goes to the thread, ⌥⇧↓', () => runCompanionNewsStep(win, companionsDeps), { timeoutMs: 120_000 });
   const companionOrderDeps: CompanionOrderSmoke = {
     ...companionsDeps,

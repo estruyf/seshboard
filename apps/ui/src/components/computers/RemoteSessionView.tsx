@@ -161,6 +161,7 @@ import { tabPanelId } from '../detailed/CompanionTabs.tsx';
 import { DetailedChatContext } from '../detailed/DetailedChatContext.ts';
 import { threadDraftKey } from '../detailed/useDetailedChat.ts';
 import { saidOf } from '../detailed/detailedModel.ts';
+import { AskInChat, ChatAsks } from '../detailed/asks.tsx';
 import { MessageFrame } from '../detailed/MessageFrame.tsx';
 import { FIND_ROOM, NewsPill } from '../detailed/NewsPill.tsx';
 import { WritingRow } from '../detailed/MessageRow.tsx';
@@ -1252,6 +1253,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
                 <SimpleTyping line={retry ? 'This takes a little longer than usual…' : null}>{streaming.kind === 'text' && streaming.text ? <RemoteText text={streaming.text} /> : null}</SimpleTyping>
               </div>
             )}
+            {inDetailed && loaded && <ChatAsks className="" />}
             {inDetailed && !detailed?.elsewhere && written}
             {!simpleChat && !inDetailed && streaming.kind === 'text' && streaming.text && (
               <div className="text-body">
@@ -1342,7 +1344,10 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
           {runState && <RemoteRunCard client={client} computer={computer} state={runState} now={runNow} />}
           {connected && prompts.length > 0 && (
             <div className="-m-1 grid max-h-[55vh] gap-2 overflow-y-auto p-1" data-permissions>
-              {prompts.map(promptCard)}
+              {prompts.map((prompt) => {
+                const place = detailed?.value?.ownPlaces.get(prompt.requestId);
+                return place ? <AskInChat key={prompt.requestId} id={prompt.requestId} root={place.root} title={place.title}>{promptCard(prompt)}</AskInChat> : promptCard(prompt);
+              })}
             </div>
           )}
           {connected &&

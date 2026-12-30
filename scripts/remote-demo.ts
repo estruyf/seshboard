@@ -809,6 +809,11 @@ const deliver = (sessionId: string, message: string): string => {
   if (sessionId === CANVAS_SESSION && /go away/i.test(message)) setTimeout(goAway, 200);
   if (sessionId === CANVAS_SESSION && /show me/i.test(message)) for (const listener of watchers.get(sessionId) ?? []) listener({ sessionId, mode: 'append', messages: showsCanvas(Date.now()), error: null } as TranscriptUpdate);
   else streamReply(sessionId);
+  // A companion asks for a permission of its own while it works on what you sent, in a thread or in its chat.
+  if (sessionId === COMPANION_CHAT && /ask me first/i.test(message)) {
+    permissions = [...permissions, { ...request('r-nova', 0, 'Bash', { command: 'git push origin login-form' }), sessionId, createdAt: Date.now() }];
+    hub.sessionsChanged();
+  }
   return uuid;
 };
 

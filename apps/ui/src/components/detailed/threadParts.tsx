@@ -51,9 +51,10 @@ const STATE_DOT: Record<ThreadState, string> = { 'needs-you': 'bg-warn', running
 const STATE_TEXT: Record<ThreadState, string> = { 'needs-you': 'text-warn', running: 'text-accent-ink', review: REVIEW_TEXT, 'follow-up': REVIEW_TEXT, done: 'text-ok', queued: 'text-muted' };
 
 /** Where a request stands, at the end of the line with who wrote it: a dot and a word. Nothing for one that started no session. */
-export function RequestState({ thread }: { thread: Pick<ChatThread, 'jobs'> | undefined }) {
+export function RequestState({ thread }: { thread: Pick<ChatThread, 'root' | 'jobs'> | undefined }) {
   const chat = useDetailed();
-  const state = thread ? threadState(thread.jobs, (job) => chat.jobs.get(job)?.state) : null;
+  // The companion's own question there needs you as a session's does.
+  const state = !thread ? null : chat.asking.has(thread.root) ? 'needs-you' : threadState(thread.jobs, (job) => chat.jobs.get(job)?.state);
   if (!state) return null;
   return (
     <span className={`ml-auto flex shrink-0 items-center gap-1.5 self-center text-meta font-medium ${STATE_TEXT[state]}`} data-thread-state={state}>

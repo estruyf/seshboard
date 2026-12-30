@@ -268,6 +268,9 @@ export const RemotePrompt = z.object({
   approval: RemoteApproval.optional(),
   /** An MCP server's form, with `REMOTE_FEATURE_ELICITATION_FORMS`: its answer is `updatedInput`, as the computer's card sends it. */
   elicitation: ElicitationCard.optional(),
+  /** The call it asks about, and whether a subagent made it: which thread of a companion's chat it belongs to (`threadOfRequest`). */
+  toolUseId: z.string().optional(),
+  subagent: z.boolean().optional(),
   createdAt: z.number(),
 });
 export type RemotePrompt = z.infer<typeof RemotePrompt>;

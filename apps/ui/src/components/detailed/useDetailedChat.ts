@@ -1,5 +1,5 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
-import { chatNews, chatRowOf, followsThread, freshReplies, nextNews, placeOfWaiting, replyingIn, waitingList, type ChatNews, type CatchUp, type CompanionQuestion, type CompanionSuggestion, type CompanionTab, type DecisionCard, type HandledQuestion, type QuestionAction, type QuestionReply, type ThreadJob, type WaitingInput, type WaitingItem, type WaitingLater, type WaitingList } from '@seshboard/protocol/client';
+import { askedInThreads, chatNews, chatRowOf, followsThread, freshReplies, nextNews, placeOfWaiting, replyingIn, waitingList, type ChatNews, type CatchUp, type CompanionQuestion, type CompanionSuggestion, type CompanionTab, type DecisionCard, type HandledQuestion, type QuestionAction, type QuestionReply, type ThreadJob, type WaitingItem, type WaitingLater, type WaitingList } from '@seshboard/protocol/client';
 import { useStableCallback } from '../../lib/useStableCallback.ts';
 import { matches } from '../../lib/shortcuts.ts';
 import { escapeTarget } from '../../state/companionNavigation.ts';
@@ -14,7 +14,7 @@ import { useSessions } from '../../state/sessionsStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import type { ChatJob } from '../companions/companionReplyState.ts';
 import { useAnswerJobAsk, useJobAsks } from '../companions/JobQuestionCard.tsx';
-import { waitingJob } from '../companions/waiting.ts';
+import { waitingJob, type OwnAsk } from '../companions/waiting.ts';
 import { OVERLAY_SELECTOR } from '../session/permissionKeys.ts';
 import type { RenderItem } from '../transcript/displayItems.ts';
 import type { DetailedChatValue, DetailedCompanion, JobReviewActions, LinkHandlers } from './DetailedChatContext.ts';
@@ -55,7 +55,7 @@ export interface DetailedChatInput {
   decides: readonly DecisionCard[];
   suggestions: readonly Pick<CompanionSuggestion, 'id' | 'text' | 'createdAt'>[];
   later: readonly WaitingLater[];
-  own: NonNullable<WaitingInput['own']>;
+  own: readonly OwnAsk[];
   /** How its own computer names a session, for what Later keeps; undefined when it is the id here. */
   keyOf?(job: string): string | undefined;
   openSession(job: string): void;
@@ -72,6 +72,8 @@ export interface DetailedChatInput {
   /** Resolves a card, a suggestion or a request of its own chat. */
   dismissOwn(item: WaitingItem): Promise<void>;
   ownRequest?: ((id: string) => ReactNode) | undefined;
+  /** The card of a request of its own chat, in the thread it belongs to. */
+  threadCard(id: string): ReactNode;
   message(row: RenderItem): ReactNode;
   /** What a click and a right-click on a link do in Messages: the chat's other views do the same. */
   links: LinkHandlers;
@@ -216,11 +218,24 @@ export function useDetailedChat(input: DetailedChatInput, chatScroll: RefObject<
     return { ...list, call: left(list.call), look: left(list.look) };
   }, [on, input.questions, input.decides, input.own, input.later, input.suggestions, jobs, askOf, now, pending]);
 
+  // What it asks for work on a thread: its card shows there and in Messages, and counts once, at the thread.
+  const ownPlaces = useMemo(() => {
+    const places = new Map<string, { root: string; title: string }>();
+    for (const one of model && on ? input.own : []) {
+      const place = model!.placeRequest(one.call);
+      if (place !== null) places.set(one.id, { root: place, title: `${one.want}: ${one.text}` });
+    }
+    return places;
+  }, [model, on, input.own]);
+  const placed = useMemo(() => model && { ...model, requests: new Map([...ownPlaces].map(([id, place]) => [id, place.root])) }, [model, ownPlaces]);
+  const threadQuestions = useMemo(() => (placed ? askedInThreads(placed) : []), [placed]);
+  const asking = useMemo(() => new Set([...[...ownPlaces.values()].map((one) => one.root), ...threadQuestions.map((one) => one.root)]), [ownPlaces, threadQuestions]);
+
   const shows = on && tab === 'messages';
   const complete = input.loadEarlier === null;
   const news = useMemo(
-    () => (model && on && ready && seen !== null ? chatNews({ ...model, waiting, seenAt: (key) => (follows(key) ? seenAt(key) : Infinity), complete }) : NO_NEWS),
-    [model, on, ready, seen, waiting, input.follows, complete],
+    () => (placed && on && ready && seen !== null ? chatNews({ ...placed, waiting, seenAt: (key) => (follows(key) ? seenAt(key) : Infinity), complete }) : NO_NEWS),
+    [placed, on, ready, seen, waiting, input.follows, complete],
   );
   const count = news.length;
   useEffect(() => {
@@ -241,6 +256,7 @@ export function useDetailedChat(input: DetailedChatInput, chatScroll: RefObject<
     openThread(thread);
     if (session !== null) useCompanionThread.getState().setSession(chat, null);
     if (waits?.kind === 'request' && waits.job) useCompanionThread.getState().focusAsk(chat, waits.job);
+    if (waits?.kind === 'own' || waits?.kind === 'question') useCompanionThread.getState().focusAsk(chat, waits.id);
     // One that opens starts at its first new reply by itself (`ThreadPane`).
     const fresh = freshOf(thread) ? newFrom(model, threadOn(model, thread), seenAt(thread))!.key : null;
     const to = fresh !== null ? (open ? fresh : null) : waits?.kind === 'question' ? place.key : waits?.job ? latestAbout(model, thread, waits.job) : null;
@@ -257,7 +273,7 @@ export function useDetailedChat(input: DetailedChatInput, chatScroll: RefObject<
   });
   useEffect(() => {
     if (!looking || !model || !ready) return;
-    const place = placeOfWaiting(model, looking);
+    const place = placeOfWaiting(placed!, looking);
     if (!place && input.loadEarlier) {
       // One part at a time, also when a message comes in meanwhile.
       if (loading.current) return;
@@ -279,7 +295,7 @@ export function useDetailedChat(input: DetailedChatInput, chatScroll: RefObject<
     else noMessage(looking);
   }, [looking, input.rows, ready, loads]);
   const goTo = useStableCallback((item: WaitingItem) => {
-    const place = model && placeOfWaiting(model, item);
+    const place = placed && placeOfWaiting(placed, item);
     if (place) show(place, item);
     else if (!complete && item.kind !== 'own' && item.kind !== 'suggestion') {
       setTab('messages');
@@ -297,7 +313,7 @@ export function useDetailedChat(input: DetailedChatInput, chatScroll: RefObject<
     else show(step.next, step.next.waits);
   });
   const placeOf = useStableCallback((item: WaitingItem) => {
-    const place = model && placeOfWaiting(model, item);
+    const place = placed && placeOfWaiting(placed, item);
     if (place) return place.thread === null ? 'message' as const : 'thread' as const;
     return !complete && item.kind !== 'own' && item.kind !== 'suggestion' ? 'message' as const : null;
   });
@@ -364,6 +380,10 @@ export function useDetailedChat(input: DetailedChatInput, chatScroll: RefObject<
             summaryOf: input.summaryOf,
             review: input.review,
             waiting,
+            ownPlaces,
+            threadQuestions,
+            asking,
+            threadCard: input.threadCard,
             handled: input.handled,
             suggestions: input.suggestions,
             question: input.question,
@@ -378,7 +398,7 @@ export function useDetailedChat(input: DetailedChatInput, chatScroll: RefObject<
           }
         : null,
     // The views read what these say when they draw; a new list or a new minute is what makes them draw again.
-    [chat, companion, links, model, jobs, input.threadJobs, replying, root, now, waiting, news, looking, input.handled, input.suggestions, input.follows, input.setFollow, input.putOff, input.rows, seen, input.nowLine, input.cardOf, input.summaryOf, input.message, input.ownRequest],
+    [chat, companion, links, model, jobs, input.threadJobs, replying, root, now, waiting, ownPlaces, threadQuestions, asking, input.threadCard, news, looking, input.handled, input.suggestions, input.follows, input.setFollow, input.putOff, input.rows, seen, input.nowLine, input.cardOf, input.summaryOf, input.message, input.ownRequest],
   );
 
   // Reading it: the chat's end marks the chat, a thread's end that thread.
