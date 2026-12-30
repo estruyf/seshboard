@@ -103,10 +103,11 @@ export function SessionChip({ job, children }: { job: string; children?: ReactNo
   );
 }
 
-/** The chip of a session's pull request: "PR #212 · open", in its state's tone. */
-export function JobPrChip({ job, pr }: { job: string; pr: NonNullable<ChatJob['pr']> }) {
+/** The chip of a session's pull request: "PR #212 · open", in its state's tone. It opens in the browser beside the chat, not in that session's. */
+export function JobPrChip({ pr }: { pr: NonNullable<ChatJob['pr']> }) {
+  const { chat } = useDetailed();
   return (
-    <Pill tone={PR_TONE[pr.state]} onClick={() => openWebLink(pr.url, job)} data-tooltip="Open on GitHub" data-job-pr={pr.number}>
+    <Pill tone={PR_TONE[pr.state]} onClick={() => openWebLink(pr.url, chat)} data-tooltip="Open on GitHub" data-job-pr={pr.number}>
       {jobPrLabel(pr)}
     </Pill>
   );
@@ -115,9 +116,10 @@ export function JobPrChip({ job, pr }: { job: string; pr: NonNullable<ChatJob['p
 const PR_TEXT: Record<NonNullable<ChatJob['pr']>['state'], string> = { open: 'text-link', merged: 'text-ok', closed: 'text-muted' };
 
 /** The same in a line of text, after its session's chip: "#212 merged". */
-export function JobPrText({ job, pr }: { job: string; pr: NonNullable<ChatJob['pr']> }) {
+export function JobPrText({ pr }: { pr: NonNullable<ChatJob['pr']> }) {
+  const { chat } = useDetailed();
   return (
-    <button type="button" onClick={() => openWebLink(pr.url, job)} className={`inline-flex shrink-0 items-baseline gap-1 rounded-sm text-ui hover:underline ${PR_TEXT[pr.state]}`} aria-label={jobPrLabel(pr)!} data-tooltip="Open on GitHub" data-job-pr={pr.number}>
+    <button type="button" onClick={() => openWebLink(pr.url, chat)} className={`inline-flex shrink-0 items-baseline gap-1 rounded-sm text-ui hover:underline ${PR_TEXT[pr.state]}`} aria-label={jobPrLabel(pr)!} data-tooltip="Open on GitHub" data-job-pr={pr.number}>
       <GitPullRequest size={12} aria-hidden className="shrink-0 self-center" />#{pr.number} {pr.state}
     </button>
   );
@@ -144,7 +146,7 @@ export function SessionRow({ job, onOpen, tooltip }: { job: string; onOpen(event
       <button type="button" onClick={onOpen} className="flex h-full min-w-0 flex-1 items-center rounded-r-md pl-2.5 text-left text-ui font-medium text-text" data-tooltip={tooltip} data-session-open={job}>
         <span className="truncate">{known.title}</span>
       </button>
-      {known.pr && <JobPrChip job={job} pr={known.pr} />}
+      {known.pr && <JobPrChip pr={known.pr} />}
       <JobState job={known} />
       <span className="w-9 shrink-0 text-right text-meta text-faint tabular-nums">{shortAge(known.at, chat.now)}</span>
     </li>
@@ -289,7 +291,7 @@ function StartedChips({ thread, state }: { thread: ChatThread; state: ReactNode 
             return (
               <span key={job} className="inline-flex max-w-full min-w-0 items-baseline gap-1.5" data-thread-session-chip={job}>
                 {chat.jobs.has(job) ? <SessionChip job={job} /> : <QueuedChip title={chat.model.asks.queued.get(job)!.title} />}
-                {pr && <JobPrText job={job} pr={pr} />}
+                {pr && <JobPrText pr={pr} />}
               </span>
             );
           })}

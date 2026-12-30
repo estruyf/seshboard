@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent, type ReactNode, type RefObject } from 'react';
 import { chatNews, chatRowOf, followsThread, freshReplies, nextNews, placeOfWaiting, replyingIn, waitingList, type ChatNews, type CatchUp, type CompanionQuestion, type CompanionSuggestion, type CompanionTab, type DecisionCard, type HandledQuestion, type QuestionAction, type QuestionReply, type ThreadJob, type WaitingInput, type WaitingItem, type WaitingLater, type WaitingList } from '@seshboard/protocol/client';
 import { useStableCallback } from '../../lib/useStableCallback.ts';
 import { matches } from '../../lib/shortcuts.ts';
@@ -17,7 +17,7 @@ import { useAnswerJobAsk, useJobAsks } from '../companions/JobQuestionCard.tsx';
 import { waitingJob } from '../companions/waiting.ts';
 import { OVERLAY_SELECTOR } from '../session/permissionKeys.ts';
 import type { RenderItem } from '../transcript/displayItems.ts';
-import type { DetailedChatValue, DetailedCompanion, JobReviewActions } from './DetailedChatContext.ts';
+import type { DetailedChatValue, DetailedCompanion, JobReviewActions, LinkHandlers } from './DetailedChatContext.ts';
 import { CHAT_SEEN, latestAbout, newFrom, newInChat, THREADS_SEEN, threadReply, threadSeen, threadSeenKey, type DetailedModel } from './detailedModel.ts';
 import { threadOn, TO_COMPANION } from './ThreadPane.tsx';
 
@@ -73,6 +73,8 @@ export interface DetailedChatInput {
   dismissOwn(item: WaitingItem): Promise<void>;
   ownRequest?: ((id: string) => ReactNode) | undefined;
   message(row: RenderItem): ReactNode;
+  /** What a click and a right-click on a link do in Messages: the chat's other views do the same. */
+  links: LinkHandlers;
 }
 
 const NO_NEWS: readonly ChatNews[] = [];
@@ -324,12 +326,16 @@ export function useDetailedChat(input: DetailedChatInput, chatScroll: RefObject<
   });
 
   const replying = model ? replyingIn(model.asks, input.working) : null;
+  const onLinkClick = useStableCallback((event: MouseEvent<HTMLElement>) => input.links.onClick(event));
+  const onLinkMenu = useStableCallback((event: MouseEvent<HTMLElement>) => input.links.onContextMenu(event));
+  const links = useMemo<LinkHandlers>(() => ({ onClick: onLinkClick, onContextMenu: onLinkMenu }), [onLinkClick, onLinkMenu]);
   const value = useMemo<DetailedChatValue | null>(
     () =>
       companion && model
         ? {
             chat,
             companion,
+            links,
             model,
             jobs,
             threadJobs: input.threadJobs,
@@ -372,7 +378,7 @@ export function useDetailedChat(input: DetailedChatInput, chatScroll: RefObject<
           }
         : null,
     // The views read what these say when they draw; a new list or a new minute is what makes them draw again.
-    [chat, companion, model, jobs, input.threadJobs, replying, root, now, waiting, news, looking, input.handled, input.suggestions, input.follows, input.setFollow, input.putOff, input.rows, seen, input.nowLine, input.cardOf, input.summaryOf, input.message, input.ownRequest],
+    [chat, companion, links, model, jobs, input.threadJobs, replying, root, now, waiting, news, looking, input.handled, input.suggestions, input.follows, input.setFollow, input.putOff, input.rows, seen, input.nowLine, input.cardOf, input.summaryOf, input.message, input.ownRequest],
   );
 
   // Reading it: the chat's end marks the chat, a thread's end that thread.
