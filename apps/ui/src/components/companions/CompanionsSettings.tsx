@@ -437,7 +437,9 @@ function useSectionIndex() {
       const base = scroller.getBoundingClientRect().top;
       const els = SETTINGS_SECTIONS.map((s) => sections.current.get(s.id));
       const tops = els.map((el) => (el ? el.getBoundingClientRect().top - base : Infinity));
-      const line = (bar.current?.getBoundingClientRect().bottom ?? base) - base + 12;
+      // Where a jump stops (the sections' scroll margin, with room for a rounded pixel), or under the index where it is taller.
+      const stop = els[0] ? parseFloat(getComputedStyle(els[0]).scrollMarginTop) + 2 : 0;
+      const line = Math.max((bar.current?.getBoundingClientRect().bottom ?? base) - base + 12, stop);
       const atEnd = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2;
       const i = activeSectionOf(tops, line, atEnd && scroller.scrollTop > 0);
       if (i >= 0) setActive(SETTINGS_SECTIONS[i]!.id);
