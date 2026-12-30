@@ -18412,7 +18412,16 @@ async function runSubSessionGroupsStep(win: BrowserWindow): Promise<string> {
   const waiting = join(process.env.CLAUDE_CONFIG_DIR ?? '', 'sessions', `${process.pid}.json`);
   /** The labels as the list shows them: "pinned 1 · review 2 · open 3". */
   const shown = `${labels}.map((label) => label.dataset.subGroup + ' ' + label.innerText.match(/\\d+/)?.[0]).join(' · ')`;
+  /**
+   * Read, unread and pinned show at once, ahead of the engine. Its word of the change before can still come in and take
+   * the new one back for a moment, and the next key would then do the opposite. An answer comes after all it said before.
+   */
+  const settled = async () => {
+    await js("window.__smoke?.engineClient?.call('appState.get', { key: 'smoke' }).then(() => {})");
+    await settle(win);
+  };
   const press = async (fork: { id: string }, key: string) => {
+    await settled();
     await js(`${list}.querySelector('[data-session-id="${fork.id}"]')?.focus()`);
     pressKey(win, key);
   };
@@ -18450,8 +18459,10 @@ async function runSubSessionGroupsStep(win: BrowserWindow): Promise<string> {
     const review = `${row}?.querySelector('[data-row-sub-sessions]')?.innerText.includes('to review')`;
     await press({ id: parent }, 'U');
     if (!(await waitInPage(win, `!${review}`, 5_000))) return 'U on the parent left its sub-sessions unread';
+    await settled();
     await js("[...document.querySelectorAll('[data-quick-action-toast]')].at(-1)?.querySelector('[data-toast-undo]')?.click()");
     if (!(await waitInPage(win, `${row}?.querySelector('[data-row-sub-sessions]')?.innerText.includes('2 to review')`, 5_000))) return 'Undo after U on the parent did not make its two sub-sessions unread again';
+    await settled();
     // Its menu does the same, without an Undo: the two are made unread again by hand for what follows.
     await js(`${row}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 80, clientY: 200 }))`);
     if (!(await waitInPage(win, "!!document.querySelector('[role=menu] [data-mark-read]')", 3_000))) return 'the menu of a read parent with unread sub-sessions has no Mark as read';
@@ -22025,6 +22036,9 @@ async function runCanvasStep(win: BrowserWindow): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
   openSession(smokeSessionId);
   if (!(await waitInPage(win, `document.querySelector('[data-current-session]')?.dataset.currentSession === ${JSON.stringify(smokeSessionId)}`, 5_000))) return 'failed: the session did not open';
+  // A page an earlier step left open would come to the front in place of the canvas.
+  const close = "document.querySelector('[data-current-session] [data-web-preview-close]')";
+  if (!(await waitInPage(win, `!${close} || (${close}.click(), false)`, 3_000))) return 'failed: the session kept its browser';
   const cwd = (await js("document.querySelector('[data-current-session]')?.dataset.cwd ?? ''")) as string;
   if (!isAbsolutePath(cwd) || !existsSync(cwd)) return `failed: the session's folder is not on this computer: ${cwd}`;
   const dir = join(cwd, '.seshboard', 'canvases', 'smoke-canvas');
@@ -22666,7 +22680,9 @@ async function runCanvasBarStep(win: BrowserWindow): Promise<string> {
     if (!(await waitInPage(win, "!!document.querySelector('[data-canvas-compose-clone=\"someone/not-here\"]')", 5_000))) return 'failed: a compose for a repository you do not have did not offer to clone it';
     // A session this canvas started shows in the pane, with its conversation.
     updatePreferences({ canvasSessions: { ...preferences.get().canvasSessions, [`~smoke-any\n${root}`]: [smokeSessionId] } });
-    if (!(await waitInPage(win, `!!document.querySelector('${pane} [data-canvas-chat-session-id=${JSON.stringify(smokeSessionId)}] [data-transcript-item]')`, 8_000))) return "failed: the pane did not show the session the canvas started";
+    // A page an earlier step left open in it covers the conversation in this narrow pane.
+    const started = `document.querySelector('${pane} [data-canvas-chat-session-id=${JSON.stringify(smokeSessionId)}]')`;
+    if (!(await waitInPage(win, `!!${started}?.querySelector('[data-transcript-item]') || (${started}?.querySelector('[data-web-preview-close]')?.click(), false)`, 8_000))) return "failed: the pane did not show the session the canvas started";
     // In its own window it is open there only: the pane says so, and shows it again once that window closes.
     await js(`document.querySelector('${pane} [data-open-in-new-window]').click()`);
     try {
