@@ -1,9 +1,9 @@
 import type { BrowserWindow } from 'electron';
 import { checkCompactedLine, SUMMARY } from './compactedSmoke.ts';
+import { MOD_KEY_PROPERTY } from './smokeKeys.ts';
 import { companionRow, hoverStaysClear, js, lines, makePersonal, removeCompanion, scrollExpr, setChatStyle, transcriptWriter, type Answered, type MadeCompanion, type Started } from './companionSmokeParts.ts';
 import type { CompanionsSmoke } from './companionsSmoke.ts';
 import { setFieldValue, until, waitInPage } from './pageDriver.ts';
-import { MOD_KEY_PROPERTY } from './smokeKeys.ts';
 
 // The smoke step of a companion's Detailed chat: Messages with threads under the message that started the work, Waiting
 // on you and Overview. Everything runs on stand-ins, as the companions steps do.
@@ -344,16 +344,16 @@ async function checkLinks(win: BrowserWindow, deps: CompanionsSmoke, chat: strin
     deps.setBrowser(true);
     await waitInPage(win, `!!document.querySelector('[data-nav="browser"]')`, 3_000);
     let before = deps.outside.length;
-    await click('contextmenu');
-    if (!(await waitInPage(win, `['[data-open-link-browser-menu]', '[data-open-link-external-menu]', '[data-copy-link-menu]'].every((one) => !!document.querySelector('[role=menu] ' + one))`, 3_000))) return 'a right-click on a link does not offer both browsers and Copy link';
-    await js(win, `document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
-    if (!(await waitInPage(win, `!document.querySelector('[role=menu]')`, 3_000))) return 'Esc did not close the menu of a link';
     await click('click');
     if (!(await waitInPage(win, `${web}?.querySelector('[data-browser-address]')?.value.includes(${JSON.stringify(url.replace('https://', ''))})`, 5_000))) return `with the browser on, a link did not open in the chat's browser (sent out: ${JSON.stringify(deps.outside.slice(before))})`;
     if (deps.outside.length > before) return 'with the browser on, a link also went to the system browser';
     await shot?.();
     await js(win, `${web}.querySelector('[data-web-preview-close]').click()`);
     if (!(await waitInPage(win, `!${web} && !!${link}`, 3_000))) return 'the browser beside the chat did not close, or the link was gone after it';
+    await click('contextmenu');
+    if (!(await waitInPage(win, `['[data-open-link-browser-menu]', '[data-open-link-external-menu]', '[data-copy-link-menu]'].every((one) => !!document.querySelector('[role=menu] ' + one))`, 3_000))) return 'a right-click on a link does not offer both browsers and Copy link';
+    await js(win, `document.activeElement.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+    if (!(await waitInPage(win, `!document.querySelector('[role=menu]')`, 3_000))) return 'Esc did not close the menu of a link';
     await click('click', `, ${MOD_KEY_PROPERTY}: true`);
     if (!(await wentOut(before))) return 'with the browser on, ⌘-click did not go to the system browser';
     deps.setBrowser(false);
