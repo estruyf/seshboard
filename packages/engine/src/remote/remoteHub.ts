@@ -343,7 +343,7 @@ export interface RemoteHubOptions {
     relay?(id: string, sessionId: string, text: string, quote?: { key: string; excerpt: string }, mode?: SendMode, images?: RemoteImage[]): Promise<void>;
     /** Its cards in its chat (#424, board 23), and a button on one. */
     cards?(id: string): readonly CompanionCard[];
-    cardAction?(id: string, cardId: string, action: CardActionKind, item?: number): Promise<void>;
+    cardAction?(id: string, cardId: string, action: CardActionKind, item?: number, label?: string): Promise<void>;
     /** Its duties, turning one on or off, trying a proposed one and saving it. */
     duties?(id: string): readonly RemoteDuty[];
     setDutyOn?(id: string, dutyId: string, on: boolean): void;
@@ -2854,11 +2854,11 @@ export class RemoteHub {
           throw new RpcError('NOT_FOUND', (error as Error).message);
         }
       },
-      'companion.cardAction': async ({ id, cardId, action, item }) => {
+      'companion.cardAction': async ({ id, cardId, action, item, label }) => {
         const act = this.companions().cardAction;
         if (!act) throw new RpcError('NOT_FOUND', 'This computer keeps no cards for companions');
         try {
-          await act(id, cardId, action, item);
+          await act(id, cardId, action, item, label);
         } catch (error) {
           throw new RpcError('INVALID_PARAMS', (error as Error).message);
         }
@@ -3041,5 +3041,5 @@ const UNDO_ARCHIVE_MS = 10 * 60_000;
 
 /** A companion's card as a phone gets it: its words and buttons, without what ties it to the computer. */
 function remoteCard(card: CompanionCard): RemoteCompanionCard {
-  return { id: card.id, at: card.at, kind: card.kind, icon: card.icon, title: card.title, line: card.line, items: card.items.slice(0, 30).map((i) => ({ icon: i.icon, title: i.title, line: i.line, actions: i.actions.slice(0, 3), ...(i.before ? { before: i.before } : {}) })), footer: card.footer, actions: card.actions.slice(0, 4), state: card.state, tokens: card.tokens };
+  return { id: card.id, at: card.at, kind: card.kind, icon: card.icon, title: card.title, line: card.line, items: card.items.slice(0, 30).map((i) => ({ icon: i.icon, title: i.title, line: i.line, actions: i.actions.slice(0, 3), ...(i.before ? { before: i.before } : {}), ...(i.chosen ? { chosen: i.chosen } : {}) })), footer: card.footer, actions: card.actions.slice(0, 4), state: card.state, tokens: card.tokens, ...(card.chosen ? { chosen: card.chosen } : {}) };
 }

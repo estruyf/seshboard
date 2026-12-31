@@ -1068,7 +1068,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   const latestReply = useMemo<LatestReply | null>(() => (latestReplyKey ? { replyKey: latestReplyKey, send: answerOnThere } : null), [latestReplyKey, answerOnThere]);
   const sendSimple = useStableCallback((text: string) => {
     atBottom.current = true;
-    void callComputer(client, id, 'session.send', { sessionId: session.id, text, mode: 'queue', images: [] }).catch((e: Error) => toast(e.message));
+    return callComputer(client, id, 'session.send', { sessionId: session.id, text, mode: 'queue', images: [] }).then(() => true, (e: Error) => (toast(e.message), false));
   });
   // Simple chat: the message you reply to, over the box.
   const replyingTo = useCompanionReplies((s) => (simple ? (s.replyTo.get(rowId) ?? null) : null));

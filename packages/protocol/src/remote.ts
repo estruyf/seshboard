@@ -447,6 +447,9 @@ export type RemoteCompanionRelay = z.infer<typeof RemoteCompanionRelay>;
 export const RemoteCardAction = z.object({ kind: z.string().max(40), label: z.string().max(80), arg: z.string().max(8000).optional() });
 export type RemoteCardAction = z.infer<typeof RemoteCardAction>;
 
+/** What you chose on a card (`CardChoice`). A computer from before leaves it out. */
+const RemoteCardChoice = z.object({ kind: z.string().max(40), label: z.string().max(80) });
+
 /** One of a companion's cards in its chat (#424, boards 22 and 23): the brief, a proposed duty or a change, what it did on its own, a draft. Text only. */
 export const RemoteCompanionCard = z.object({
   id: z.string().max(100),
@@ -455,11 +458,12 @@ export const RemoteCompanionCard = z.object({
   icon: z.string().max(20),
   title: z.string().max(500),
   line: z.string().max(2000),
-  items: z.array(z.object({ icon: z.string().max(20), title: z.string().max(500), line: z.string().max(2000), actions: z.array(RemoteCardAction).max(3), before: z.string().max(500).optional() })).max(30),
+  items: z.array(z.object({ icon: z.string().max(20), title: z.string().max(500), line: z.string().max(2000), actions: z.array(RemoteCardAction).max(3), before: z.string().max(500).optional(), chosen: RemoteCardChoice.optional() })).max(30),
   footer: z.string().max(2000).nullable(),
   actions: z.array(RemoteCardAction).max(4),
   state: z.string().max(20),
   tokens: z.number().nullable(),
+  chosen: RemoteCardChoice.optional(),
 });
 export type RemoteCompanionCard = z.infer<typeof RemoteCompanionCard>;
 
@@ -1525,8 +1529,8 @@ export const remoteContract = {
     'companion.notes': { params: z.object({ id: z.string().min(1).max(100), path: z.string().max(300).optional() }), result: z.object({ text: z.string().max(NOTE_FILE_MAX) }) },
     /** A companion's cards in its chat, newest first. With `REMOTE_FEATURE_COMPANION_CARDS`. */
     'companion.cards': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ cards: z.array(RemoteCompanionCard).max(200) }) },
-    /** A button on one of its cards (Undo, Why?, Stop doing this, Change it, Just once, Discard…; `item`: one of the brief's cards). */
-    'companion.cardAction': { params: z.object({ id: z.string().min(1).max(100), cardId: z.string().min(1).max(100), action: z.enum(['open-session', 'open-url', 'message', 'later', 'run-brief', 'undo', 'why', 'stop', 'discard', 'duty-off', 'review', 'once', 'change', 'keep', 'update', 'both', 'retry']), item: z.number().int().min(0).max(50).optional() }), result: z.object({}) },
+    /** A button on one of its cards (Undo, Why?, Stop doing this, Change it, Just once, Discard…; `item`: one of the brief's cards; `label`: the button's words, to tell two that send a message apart). */
+    'companion.cardAction': { params: z.object({ id: z.string().min(1).max(100), cardId: z.string().min(1).max(100), action: z.enum(['open-session', 'open-url', 'message', 'later', 'run-brief', 'undo', 'why', 'stop', 'discard', 'duty-off', 'review', 'once', 'change', 'keep', 'update', 'both', 'retry']), item: z.number().int().min(0).max(50).optional(), label: z.string().max(80).optional() }), result: z.object({}) },
     /** Its duties, with their status. */
     'companion.duties': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ duties: z.array(RemoteDuty).max(50) }) },
     /** Turns a duty on or off: the one setting a phone changes. */

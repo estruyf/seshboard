@@ -171,9 +171,9 @@ export function newFrom(model: Pick<DetailedModel, 'rowOf'>, thread: Pick<ChatTh
   return fresh.length ? { key: model.rowOf.get(fresh[0]!.key) ?? fresh[0]!.key, count: fresh.length } : null;
 }
 
-/** What the chat itself has since you last looked: the first new row, and how many. Yours are never new. */
+/** What the chat itself has since you last looked: the first new row, and how many. Yours are never new, nor is a card you answered. */
 export function newInChat(model: Pick<DetailedModel, 'main'>, seen: number): { key: string; count: number } | null {
-  const fresh = model.main.filter((row) => (row.kind === 'text' || row.kind === 'companion-card') && (at(row) ?? 0) > seen);
+  const fresh = model.main.filter((row) => (row.kind === 'text' || (row.kind === 'companion-card' && row.card.state === 'open')) && (at(row) ?? 0) > seen);
   return fresh.length ? { key: fresh[0]!.key, count: fresh.length } : null;
 }
 

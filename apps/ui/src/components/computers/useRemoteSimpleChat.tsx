@@ -39,7 +39,7 @@ export function useRemoteSimpleChat({ on, changeCard, client, computer, session,
   cards: readonly CompanionCard[];
   jobs: RemoteSimpleJobs | null;
   working: boolean;
-  send(text: string): void;
+  send(text: string): Promise<boolean>;
   /** Puts a message over the box; null where there is none. */
   reply: ((to: ReplyTarget) => void) | null;
   scroller: RefObject<HTMLElement | null>;

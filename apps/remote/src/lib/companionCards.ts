@@ -1,4 +1,4 @@
-import type { RemoteCardAction, RemoteCompanionCard, RemoteDutyRun } from '@seshboard/protocol/remote-client';
+import { briefWaits, type RemoteCardAction, type RemoteCompanionCard, type RemoteDutyRun } from '@seshboard/protocol/remote-client';
 
 /*
  * A companion's cards on the phone (#424, board 23): which show in its chat's strip, the proposal a card carries, and
@@ -13,15 +13,16 @@ const BRIEF_FOR = 24 * 3_600_000;
 export const STRIP_CARDS = 6;
 
 /**
- * The cards the phone shows in a companion's chat, newest first: its latest brief from the last day, a skipped brief's
- * line from the last day, and every open card that waits for you or tells you something. At most `STRIP_CARDS`.
+ * The cards the phone pins over a companion's chat, newest first: its latest brief from the last day while something in
+ * it waits for you (`briefWaits`), a skipped brief's line from the last day, and every open card that waits for you or
+ * tells you something. At most `STRIP_CARDS`. The others are in their place in the chat.
  */
 export function phoneCards(cards: readonly RemoteCompanionCard[], now: number): RemoteCompanionCard[] {
   const sorted = [...cards].sort((a, b) => b.at - a.at);
   const brief = sorted.find((c) => c.kind === 'brief' && now - c.at < BRIEF_FOR) ?? null;
   const skipped = sorted.find((c) => c.kind === 'skipped' && c.state === 'open' && now - c.at < BRIEF_FOR && (!brief || c.at > brief.at)) ?? null;
   const open = sorted.filter((c) => c.state === 'open' && OPEN_KINDS.has(c.kind));
-  return [...(brief ? [brief] : []), ...(skipped ? [skipped] : []), ...open].sort((a, b) => b.at - a.at).slice(0, STRIP_CARDS);
+  return [...(brief && briefWaits(brief) ? [brief] : []), ...(skipped ? [skipped] : []), ...open].sort((a, b) => b.at - a.at).slice(0, STRIP_CARDS);
 }
 
 /**

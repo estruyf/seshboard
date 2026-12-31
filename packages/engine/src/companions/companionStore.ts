@@ -568,8 +568,8 @@ export class CompanionStore {
     return row?.partsJson ? (JSON.parse(row.partsJson) as CardPart[]) : [];
   }
 
-  /** Changes a card's state, and its words or actions with `patch`. */
-  updateCard(id: string, state: CardState, patch: Partial<Pick<CompanionCard, 'title' | 'line' | 'actions' | 'items' | 'footer'>> = {}): void {
+  /** Changes a card's state, and its words, actions or what you chose with `patch`. */
+  updateCard(id: string, state: CardState, patch: Partial<Pick<CompanionCard, 'title' | 'line' | 'actions' | 'items' | 'footer' | 'chosen'>> = {}): void {
     const card = this.card(id);
     if (!card) return;
     const { id: _id, companionId: _c, at: _at, kind: _k, state: _s, ref: _r, ...rest } = { ...card, ...patch };

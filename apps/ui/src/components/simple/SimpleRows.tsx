@@ -133,12 +133,21 @@ export function SimpleBubble({ row, text, sent = text, pictures = 0, children }:
       </div>
       {suggested && chat && (
         <div className={`mt-2 ${indent(chat)}`}>
-          <Button size="sm" round onClick={() => chat.send(suggested)} aria-label={`Send suggested reply: ${suggested}`} data-tooltip={`Send "${suggested}"`} className="max-w-full min-w-0" data-simple-suggestion>
-            <span className="truncate">{quickReplyLabel(suggested)}</span>
-          </Button>
+          <SuggestedReply key={suggested} text={suggested} send={chat.send} />
         </div>
       )}
     </div>
+  );
+}
+
+/** The reply it expects from you, as a chip. It goes with the click, as your bubble takes its place; it is back when the message did not go. */
+function SuggestedReply({ text, send }: { text: string; send: SimpleChatValue['send'] }) {
+  const [sent, setSent] = useState(false);
+  if (sent) return null;
+  return (
+    <Button size="sm" round onClick={() => (setSent(true), void send(text).then((went) => went || setSent(false)))} aria-label={`Send suggested reply: ${text}`} data-tooltip={`Send "${text}"`} className="max-w-full min-w-0" data-simple-suggestion>
+      <span className="truncate">{quickReplyLabel(text)}</span>
+    </Button>
   );
 }
 
@@ -179,7 +188,7 @@ export function SimpleRowView({ row, renderTurn }: { row: SimpleRow<unknown>; re
         <div className={`group/bubble flex min-h-6 min-w-0 items-center gap-1.5 text-ui text-muted ${indent(chat)}`} data-simple-line={row.line.retry ? 'retry' : 'done'}>
           <span className="min-w-0 [overflow-wrap:anywhere]">{row.line.text}</span>
           {row.line.retry && (
-            <Button variant="quiet" size="sm" disabled={chat.working} onClick={() => chat.send(TRY_AGAIN)} data-simple-retry>
+            <Button variant="quiet" size="sm" disabled={chat.working} onClick={() => void chat.send(TRY_AGAIN)} data-simple-retry>
               Retry
             </Button>
           )}

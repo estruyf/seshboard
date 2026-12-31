@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { OUTCOME_WORD, REMOTE_FEATURE_COMPANION_CARDS, type CardAction, type CardActionKind, type CompanionCard, type Computer, type Contract, type RemoteCompanion, type RemoteCompanionCard, type RemoteDutyRun, type RpcClient } from '@seshboard/protocol/client';
+import { OUTCOME_WORD, REMOTE_FEATURE_COMPANION_CARDS, type CardAction, type CompanionCard, type Computer, type Contract, type RemoteCompanion, type RemoteCompanionCard, type RemoteDutyRun, type RpcClient } from '@seshboard/protocol/client';
 import { useComputers } from '../../state/computersStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import { CardHandlersProvider, type CardCompanion, type CardHandlers } from '../companions/CompanionCardView.tsx';
@@ -47,8 +47,8 @@ export function RemoteCardHandlers({ client, computerId, companionId, children }
   const [review, setReview] = useState<{ proposal: RemoteProposal; card: CompanionCard; action: CardAction } | null>(null);
   const handlers = useMemo<CardHandlers>(
     () => ({
-      press: async (cardId: string, action: CardActionKind, item?: number) => {
-        await callComputer(client, computerId, 'companion.cardAction', { id: companionId, cardId, action, ...(item !== undefined ? { item } : {}) });
+      press: async (cardId: string, action: CardAction, item?: number) => {
+        await callComputer(client, computerId, 'companion.cardAction', { id: companionId, cardId, action: action.kind, label: action.label, ...(item !== undefined ? { item } : {}) });
       },
       openSession: (sessionId: string) => {
         // A session it started on yet another computer is that computer's key there, not a session of this one.

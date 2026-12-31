@@ -28,7 +28,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import { accountTag, BUILT_IN_PIPELINES, costOf, REMOTE_GREP_LIMIT, RemotePermissionMode, RpcError, sharesOf, weightOf, type AskThread, type NamedCompanion, type Pipeline, type PipelineRun, type PipelineRunState, type PipelineRunStep, type ProviderMode, type RemoteAppUpdate, type CatchUp, type GitChanges, type MidTurnReply, type PrChecks, type PrDraft, type WorktreeStatus, type PermissionRequest, type QueuedMessage, type SessionHostInfo, type SessionSummary, type TokenCounts, type TranscriptMessage, type TranscriptUpdate, type UsageBreakdown, type UsageGroup, type UsagePeriod, type UsageRow } from '@seshboard/protocol';
+import { accountTag, answerCard, BUILT_IN_PIPELINES, costOf, REMOTE_GREP_LIMIT, RemotePermissionMode, RpcError, sharesOf, weightOf, type AskThread, type CompanionCard, type NamedCompanion, type Pipeline, type PipelineRun, type PipelineRunState, type PipelineRunStep, type ProviderMode, type RemoteAppUpdate, type CatchUp, type GitChanges, type MidTurnReply, type PrChecks, type PrDraft, type WorktreeStatus, type PermissionRequest, type QueuedMessage, type SessionHostInfo, type SessionSummary, type TokenCounts, type TranscriptMessage, type TranscriptUpdate, type UsageBreakdown, type UsageGroup, type UsagePeriod, type UsageRow } from '@seshboard/protocol';
 import { blockedResult, markedText } from '@seshboard/protocol/bridge';
 import type { ThemeFile, ThemeModeFile } from '@seshboard/protocol/theme-format';
 import { createAppStateStore } from '../packages/engine/src/db/appState.ts';
@@ -38,7 +38,7 @@ import { openCacheDatabase } from '../packages/engine/src/db/database.ts';
 import { RemoteHub, type RemotePipelines, type SharedGit, type SharedGitMethod } from '../packages/engine/src/remote/remoteHub.ts';
 import { SessionOrigins } from '../packages/engine/src/remote/sessionOrigins.ts';
 import { CODEX_MODES } from '../packages/engine/src/providers/codex/codexModes.ts';
-import { COACH, COACH_CHAT, COACH_PROMPT, coach, coachProject, coachPrompt, coachSessions, coachTranscript } from './demo-coach.ts';
+import { COACH, COACH_CHAT, COACH_PROMPT, coach, coachBrief, coachProject, coachPrompt, coachSessions, coachTranscript } from './demo-coach.ts';
 import { demoCanvases, showsCanvas } from './demo-canvases.ts';
 import { NOVA_QUESTION, NOVA_ROOT, novaTranscript } from './demo-nova.ts';
 import { VEGA, VEGA_CHAT, vega, vegaSession, vegaTranscript } from './demo-vega.ts';
@@ -877,6 +877,31 @@ const coachAnswered = (choice: string) => {
   suggestions.set(COACH_CHAT, 'Thanks, put it in the week');
   coachSays(...added);
 };
+// Its brief: there while the file `simple-brief` is. With `card-fails` too, a button on it can't be carried out.
+const briefFile = join(dir, 'simple-brief');
+const cardFails = join(dir, 'card-fails');
+if (process.env.SESHBOARD_DEMO_SIMPLE === '1') writeFileSync(briefFile, '');
+else rmSync(briefFile, { force: true });
+let coachCards: CompanionCard[] = [];
+const cardsOf = (id: string): CompanionCard[] => {
+  if (id !== COACH || !existsSync(briefFile)) coachCards = id === COACH ? [] : coachCards;
+  else if (!coachCards.length) coachCards = [coachBrief(Date.now())];
+  return id === COACH ? coachCards : [];
+};
+const pressCard = async (id: string, cardId: string, action: string, item?: number, label?: string) => {
+  const card = cardsOf(id).find((c) => c.id === cardId);
+  const part = item === undefined ? card : card?.items[item];
+  const button = part?.actions.find((a) => a.kind === action && (label === undefined || a.label === label));
+  if (!card || !button) throw new Error('That card has no such button.');
+  if (existsSync(cardFails)) {
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    throw new Error('Claude Code is not signed in.');
+  }
+  coachCards = coachCards.map((c) => (c === card ? answerCard(c, button, item) : c));
+  hub.companionCardsChanged(id, coachCards);
+  const at = Date.now();
+  if (button.kind === 'message') coachSays({ ...text(`c0-card-${at}`, 'user', button.arg ?? button.label, 0), timestamp: at }, { ...text(`c0-card-reply-${at}`, 'assistant', 'Good to hear. Enjoy the ride.', 0), timestamp: at });
+};
 /** The paired computer Vega's session is on, by its id here; null while Vega isn't there. */
 let elsewhereId: string | null = null;
 const demoSeen: Record<string, number> = {};
@@ -1142,6 +1167,8 @@ const hub: RemoteHub = new RemoteHub({
       const there = parseRemoteKey(key);
       return there && computers.lastSessionOf(there.computerId, there.sessionId);
     },
+    cards: cardsOf,
+    cardAction: pressCard,
     seen: () => demoSeen,
     markSeen: (id, seen) => {
       for (const [job, at] of Object.entries(seen)) demoSeen[job] = Math.max(demoSeen[job] ?? 0, at);

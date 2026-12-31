@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { CANVAS_RETURNED } from '@seshboard/protocol/client';
-import { replyPrompt, replyToBubble, suggestionRow, type RemoteCompanion, type RemoteMessage } from '@seshboard/protocol/remote-client';
+import { replyPrompt, replyToBubble, suggestionRow, type RemoteCompanion, type RemoteCompanionCard, type RemoteMessage } from '@seshboard/protocol/remote-client';
 import { phoneJobs } from './companionReplies.ts';
 import { simplePhoneGap, simplePhoneJob, simplePhoneRows, simpleTurnItems, simpleWords, type SimplePhoneOptions, type SimplePhoneRow } from './simpleChat.ts';
 import type { TranscriptItem, ToolUse } from './steps.ts';
@@ -27,6 +27,14 @@ describe('Simple chat on the phone', () => {
     expect(show(simplePhoneRows(items, options({ results })).rows)).toEqual(['you:m1', 'Looked at your notes and Strava', 'companion:a3']);
     const open = simplePhoneRows(items, options({ results, opened: new Set(['m1']) })).rows.find((r) => r.kind === 'details');
     expect(open?.kind === 'details' && simpleTurnItems(open.items)).toMatchObject([{ kind: 'run', steps: [{ type: 'thinking' }, { id: 't1' }, { id: 't2' }] }]);
+  });
+
+  it('puts a card in its place by time, and leaves one from before the loaded messages for later', () => {
+    const card = (id: string, at: number) => ({ id, at, kind: 'brief', icon: 'info', title: 'Brief', line: '', items: [], footer: null, actions: [], state: 'done', tokens: null }) as RemoteCompanionCard;
+    const cards = [card('new', 9), card('mid', 2.5), card('old', 0)];
+    const keys = (hasMore: boolean) => simplePhoneRows(items, options({ results, cards, hasMore })).rows.flatMap((r) => (r.kind === 'keep' ? [r.key] : r.kind === 'bubble' ? [r.key] : []));
+    expect(keys(false)).toEqual(['companion-card:old', 'm1', 'companion-card:mid', 'a3', 'companion-card:new']);
+    expect(keys(true)).not.toContain('companion-card:old');
   });
 
   it('keeps a session’s report out of sight and says a compaction plainly', () => {

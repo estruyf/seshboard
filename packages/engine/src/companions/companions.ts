@@ -102,6 +102,9 @@ import {
   sourceKindWord,
   sourceName,
   type CardAction,
+  answerCard,
+  answersCard,
+  unanswerCard,
   type WakeEvent,
   type WakeFire,
   cardText,
@@ -2272,42 +2275,62 @@ export class Companions {
    * A button on one of its cards. Later and Keep as is put it away; Just this once sends the sentence to it as your
    * words; Change it and Update it change the duty; Turn the duty off does. Review, Save a new one and the link buttons
    * are the window's own; Review marks the card done once the duty is saved.
+   *
+   * What you chose is kept on the card before anything is sent, so every window and phone shows it at once and a second
+   * press (a double click, another device) sends nothing. When it can't be carried out, the buttons come back and the
+   * reason is thrown.
    */
-  async cardAction(id: string, cardId: string, action: CardActionKind, item?: number): Promise<void> {
+  async cardAction(id: string, cardId: string, action: CardActionKind, item?: number, label?: string): Promise<void> {
     const companion = this.deps.store.get(id);
     const card = this.deps.store.card(cardId);
     if (!companion || !card || card.companionId !== id) throw new Error('That card is gone.');
-    // A button on one of the brief's cards: Later takes that card out; a message goes to it as your words.
-    if (item !== undefined) {
-      const entry = card.items[item];
-      const button = entry?.actions.find((a) => a.kind === action);
-      if (!entry || !button) throw new Error('That card has no such button.');
-      if (action === 'later') this.deps.store.updateCard(cardId, card.state, { items: card.items.filter((_, i) => i !== item) });
-      else if (action === 'message' && button.arg) await this.messageFromUser(id, button.arg, null);
-      this.cardsChanged(id);
-      return;
+    const part = item === undefined ? card : card.items[item];
+    if (!part) throw new Error('That card has no such button.');
+    // Pressed already: the same button again is the same press, another one comes too late.
+    if (part.chosen && (item !== undefined || card.state !== 'open' || part.chosen.kind === action)) {
+      if (part.chosen.kind === action && (label === undefined || label === part.chosen.label)) return;
+      throw new Error(`You already chose “${part.chosen.label}”.`);
     }
-    const button = card.actions.find((a) => a.kind === action);
-    if (!button && action !== 'review' && action !== 'later') throw new Error('That card has no such button.');
-    const done = (state: CompanionCard['state'] = 'done', patch: Partial<Pick<CompanionCard, 'title' | 'line' | 'actions'>> = {}) => {
-      this.deps.store.updateCard(cardId, state, patch);
-      this.cardsChanged(id);
-    };
+    if (item === undefined && card.state !== 'open') throw new Error('That card is answered already.');
+    const same = part.actions.filter((a) => a.kind === action);
+    // Two buttons can both send a message: without its words, an older window's press could send the other one's.
+    if (same.length > 1 && label === undefined) throw new Error('Update Seshboard on this device to use this button.');
+    const button = same.find((a) => a.label === label) ?? (same.length === 1 ? same[0] : undefined);
+    if (!button && (item !== undefined || (action !== 'review' && action !== 'later'))) throw new Error('That card has no such button.');
+    if (!answersCard(action)) return;
+    const after = answerCard(card, button ?? { kind: action, label: action === 'later' ? 'Later' : 'Review and save' }, item);
+    this.keepCard(after);
+    try {
+      await this.carryOut(companion, card, action, button);
+    } catch (error) {
+      const now = this.deps.store.card(cardId);
+      if (now) this.keepCard(unanswerCard(now, card, action, item));
+      throw error;
+    }
+  }
+
+  /** Stores a card you answered, or whose answer did not go, and tells the windows and phones. */
+  private keepCard(card: CompanionCard): void {
+    this.deps.store.updateCard(card.id, card.state, { items: card.items, actions: card.actions, chosen: card.chosen });
+    this.cardsChanged(card.companionId);
+  }
+
+  /** Does what a card's button says; throws when it can't. */
+  private async carryOut(companion: StoredCompanion, card: CompanionCard, action: CardActionKind, button: CardAction | undefined): Promise<void> {
+    const { id } = companion;
     switch (action) {
+      case 'message':
+        // One without words of its own says what it reads.
+        await this.messageFromUser(id, button!.arg || button!.label, null);
+        return;
       case 'retry': {
         const { session, text } = JSON.parse(button!.arg ?? '{}') as CardRetry;
         if (!this.reachesSession(companion, session)) throw new Error('That session is no longer in its projects.');
         // You pressed it and its label showed the words: they go as yours. Its turn's end runs the duty again.
         await this.deps.send(session, text);
-        return done();
+        return;
       }
-      case 'later':
-      case 'keep':
-      case 'review':
-      case 'both':
-        return done();
       case 'once':
-        done();
         await this.messageFromUser(id, `Just this once: ${button!.arg ?? ''}`, null);
         return;
       case 'change':
@@ -2317,14 +2340,13 @@ export class Companions {
         if (!duty) throw new Error('That duty is gone.');
         const next = proposal ? { name: duty.name, sentence: proposal.sentence, when: proposal.when, sources: proposal.sources.length ? proposal.sources : duty.sources, outcome: proposal.outcome } : patch ?? {};
         this.saveDuty(id, { id: duty.id, name: next.name ?? duty.name, sentence: next.sentence ?? duty.sentence, when: next.when ?? duty.when, sources: next.sources ?? duty.sources, outcome: next.outcome ?? duty.outcome, on: (patch?.on as boolean | undefined) ?? duty.on });
-        return done();
+        return;
       }
       case 'duty-off':
         // One duty, or several from the upgrade's notice; one deleted since is off already.
         for (const dutyId of button?.arg?.split(',') ?? []) if (this.deps.store.dutiesOf(id).some((d) => d.id === dutyId)) this.setDutyOn(id, dutyId, false);
-        return done();
+        return;
       case 'undo':
-        done('undone');
         await this.messageFromUser(id, `Undo what you did on your own: ${card.title}. ${button!.arg ?? ''}`.trim(), null);
         return;
       case 'why':
@@ -2332,21 +2354,34 @@ export class Companions {
         return;
       case 'stop':
         this.stopDoing(companion, card.ref);
-        this.deps.store.updateCard(cardId, card.state, { actions: card.actions.filter((a) => a.kind !== 'stop'), line: `${card.line} It tells you next time.` });
+        this.deps.store.updateCard(card.id, card.state, { line: `${card.line} It tells you next time.` });
         this.cardsChanged(id);
         return;
-      case 'discard':
-        return done('discarded');
-      case 'run-brief':
-        done();
-        await this.lookNow(id);
+      case 'run-brief': {
+        const held = await this.lookNow(id);
+        if (held) throw new Error(held);
         return;
-      case 'message':
-        if (button?.arg) await this.messageFromUser(id, button.arg, null);
-        return;
+      }
       default:
-        return done();
+        // Later, Keep as is, Discard, Review and Save a new one only answer the card.
+        return;
     }
+  }
+
+  /**
+   * You wrote in its chat yourself, not with a card's button: what its brief asked is answered in your own words, so the
+   * brief is done. Its buttons still work, for what you did not mention.
+   */
+  wroteInChat(sessionId: string): void {
+    const companion = this.ofSession(sessionId);
+    if (companion && this.closeBriefs(companion.id)) this.cardsChanged(companion.id);
+  }
+
+  /** Its open briefs are done; whether there were any. */
+  private closeBriefs(id: string): boolean {
+    const open = this.deps.store.cardsOf(id).filter((card) => card.kind === 'brief' && card.state === 'open');
+    for (const card of open) this.deps.store.updateCard(card.id, 'done');
+    return open.length > 0;
   }
 
   // --- Runs of its own and Wakes on (#424, boards 11, 12, 22) ---------------------------------------------------------
@@ -2510,6 +2545,8 @@ export class Companions {
       this.addCard(companion, { kind: 'notice', icon: 'warn', title: 'The brief failed.', line: ran.error, actions: [{ kind: 'run-brief', label: 'Run it now' }], ref: `brief:${at}` });
     } else {
       const opening = (ran.answer ?? '').split('\n').map((l) => l.trim()).find(Boolean) ?? (items.length ? `${items.length === 1 ? 'One thing needs' : `${items.length} things need`} you today.` : 'Nothing needs you today.');
+      // The next brief takes the place of the one before.
+      this.closeBriefs(id);
       this.addCard(companion, { kind: 'brief', icon: 'info', title: briefHeader(at, ran.tokens), line: cardText(opening, 300), items: items.slice(0, BRIEF_ITEMS + live.length), footer: briefDutiesLine(results), actions: [], ref: `brief:${at}`, tokens: ran.tokens });
     }
     this.deps.log(ran.error ? 'warn' : 'info', `Companion ${companion.name}: the brief ${ran.error ? `failed: ${ran.error}` : `has ${items.length} cards, with ${ran.tokens ?? 'unknown'} tokens`}`);

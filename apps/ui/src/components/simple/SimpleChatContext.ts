@@ -21,8 +21,8 @@ export interface SimpleChatValue {
   places: PlainPlaces;
   /** It is on a turn now: Retry and the suggested reply wait. */
   working: boolean;
-  /** Sends a message as if you typed it. */
-  send(text: string): void;
+  /** Sends a message as if you typed it; false when it did not go, which it says itself. */
+  send(text: string): Promise<boolean>;
   /** Puts a message over the box to reply to it; null where there is no box to write in. */
   reply: ((to: ReplyTarget) => void) | null;
   /** What a click on a quote does: goes to its message and flashes it. Null for one this chat doesn't have. */

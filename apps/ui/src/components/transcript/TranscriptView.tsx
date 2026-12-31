@@ -2886,7 +2886,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
       renderItem(item)
     );
   const suggestion = useSuggestion(simpleView, activeHost?.suggestion);
-  const sendSimple = useStableCallback((text: string) => void send(text, []).catch((e: Error) => setActionError(e.message)));
+  const sendSimple = useStableCallback((text: string) => send(text, []).then((went) => went !== false, (e: Error) => (setActionError(e.message), false)));
   const toggleTurn = useStableCallback(openTurns.toggle);
   const simpleJobOf = (id: string): SimpleJob | null => {
     if (isQueuedJob(id)) {

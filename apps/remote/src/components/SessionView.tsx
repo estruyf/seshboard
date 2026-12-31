@@ -212,6 +212,9 @@ export function SessionView({
   const cardsOn = Boolean(ownCompanion) && features.includes(REMOTE_FEATURE_COMPANION_CARDS);
   const companionCards: RemoteCompanionCard[] = usePhoneCards(client, ownCompanion?.id ?? null, cardsOn);
   const shownCards = cardsOn && client ? phoneCards(companionCards, Date.now()) : [];
+  // The others are in Simple chat's stream, each in its place.
+  const pinned = shownCards.map((card) => card.id).join(' ');
+  const chatCards = useMemo(() => companionCards.filter((card) => !pinned.split(' ').includes(card.id)), [companionCards, pinned]);
   /** A phone folds both into one line over the messages. */
   const waitingLine = calm && simple ? phoneWaitingLine(ownCompanion?.suggestions ?? [], shownCards) : null;
   const cardStrip = client && ownCompanion && shownCards.length ? <PhoneCompanionCards client={client} companionId={ownCompanion.id} name={ownCompanion.name} cards={companionCards} onOpenSession={onOpenSession} /> : null;
@@ -478,6 +481,8 @@ export function SessionView({
           openJob: app ? null : (job) => (chat.jobs.get(job)?.listed ? chat.openSession(job) : chat.openJobThread(job)),
           onRefresh,
           computer: computerName ?? undefined,
+          cards: chatCards,
+          openSession: onOpenSession ?? null,
         }
       : null;
   const fail = (e: Error) => !lostConnection(e) && setError(e.message);

@@ -39,6 +39,12 @@ export interface CardAction {
   arg?: string;
 }
 
+/** The button you pressed on a card, by its words: the card shows it in place of its buttons. */
+export interface CardChoice {
+  kind: CardActionKind;
+  label: string;
+}
+
 /** One of the brief's cards: an icon, a title, a line, and one or two actions. */
 export interface CardItem {
   icon: CardIcon;
@@ -47,6 +53,8 @@ export interface CardItem {
   actions: CardAction[];
   /** A change card's old value, struck through before `line` (the new one). */
   before?: string;
+  /** What you chose on it; the buttons that answer it are gone then. */
+  chosen?: CardChoice;
 }
 
 /** Where a card stands: open, answered (done), undone (did on its own, then Undo), or discarded (a draft). */
@@ -74,6 +82,62 @@ export interface CompanionCard {
   visual?: { title: string };
   /** It shows a session's whole answer under its line, its visuals included; it comes when it shows (`companions.cardParts`). */
   answer?: true;
+  /** The last button you pressed on it (not on one of the brief's cards, which keep their own). */
+  chosen?: CardChoice;
+}
+
+/** What answering needs of a card: this computer's, or one as a phone or another computer gets it. */
+interface AnswerableCard {
+  kind: string;
+  state: string;
+  actions: ReadonlyArray<{ kind: string; label: string }>;
+  chosen?: { kind: string; label: string } | undefined;
+  items: ReadonlyArray<{ actions: ReadonlyArray<{ kind: string; label: string }>; chosen?: { kind: string; label: string } | undefined }>;
+}
+
+/** Whether a button answers its card, so it goes once: opening a session or a link may be done again. */
+export const answersCard = (kind: string): boolean => kind !== 'open-session' && kind !== 'open-url';
+
+/** Why? and Stop doing this answer only themselves: Undo stays on the card. */
+const ONLY_ITSELF = new Set(['why', 'stop']);
+
+/** The buttons left once `kind` was pressed. */
+export function buttonsAfter<A extends { kind: string }>(actions: readonly A[], kind: string): A[] {
+  return actions.filter((a) => (ONLY_ITSELF.has(kind) ? a.kind !== kind : !answersCard(a.kind)));
+}
+
+/** Whether a brief still waits for you: one of its cards has a choice you have not made. One without choices never does. */
+export const briefWaits = (card: Pick<AnswerableCard, 'state' | 'items'>): boolean => card.state === 'open' && card.items.some((item) => item.actions.some((a) => answersCard(a.kind)));
+
+/**
+ * A card once you pressed `action` on it, or on the brief's card at `item`: it keeps what you chose. A brief is done
+ * with the last of its choices. The brief's cards stay where they are, so an older window's `item` is still the same card.
+ */
+export function answerCard<C extends AnswerableCard>(card: C, action: { kind: string; label: string }, item?: number): C {
+  const chosen = { kind: action.kind, label: action.label };
+  if (item !== undefined) {
+    const next = { ...card, items: card.items.map((it, i) => (i === item ? { ...it, actions: buttonsAfter(it.actions, action.kind), chosen } : it)) };
+    return card.state === 'open' && !briefWaits(next) ? { ...next, state: 'done' } : next;
+  }
+  if (ONLY_ITSELF.has(action.kind)) return { ...card, actions: buttonsAfter(card.actions, action.kind), chosen };
+  return { ...card, state: action.kind === 'undo' ? 'undone' : action.kind === 'discard' ? 'discarded' : 'done', chosen };
+}
+
+/**
+ * A card whose choice could not be carried out (the message did not go): its buttons are back as they were in `before`.
+ * `now` is the card as it is now, so what was answered on it meanwhile stays answered.
+ */
+export function unanswerCard<C extends AnswerableCard>(now: C, before: C, kind: string, item?: number): C {
+  if (item !== undefined) return { ...now, state: before.state, items: now.items.map((it, i) => (i === item ? before.items[i]! : it)) };
+  return { ...now, state: before.state, chosen: before.chosen, actions: before.actions.filter((a) => a.kind === kind || now.actions.some((left) => left.kind === a.kind)) };
+}
+
+/** What you chose on a card, for its folded line. Later says little next to a real answer; Undo and Discard are the line's own word. */
+export function choicesOn(card: Pick<AnswerableCard, 'chosen' | 'items'>): string | null {
+  if (card.chosen) return card.chosen.kind === 'undo' || card.chosen.kind === 'discard' ? null : card.chosen.label;
+  const chosen = card.items.flatMap((item) => item.chosen ?? []);
+  const said = chosen.filter((c) => c.kind !== 'later');
+  return (said.length ? said : chosen.slice(0, 1)).map((c) => c.label).join(', ') || null;
 }
 
 /** What a card shows under its line, in order: a session's text (Markdown), or a visual it drew (`show_widget`'s input). */

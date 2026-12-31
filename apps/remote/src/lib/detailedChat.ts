@@ -180,7 +180,7 @@ export function newInThread(chat: Pick<DetailedChat, 'rowOf'>, thread: Pick<Chat
 
 /** What the chat itself has since you last looked: the first new row, and how many. Yours are never new. */
 export function newInChat(chat: Pick<DetailedChat, 'main' | 'timeOf'>, seen: number): { key: string; count: number } | null {
-  const fresh = chat.main.filter((row) => (row.kind === 'card' || (row.kind === 'item' && row.item.kind === 'text')) && (chat.timeOf(row) ?? 0) > seen);
+  const fresh = chat.main.filter((row) => ((row.kind === 'card' && row.card.state === 'open') || (row.kind === 'item' && row.item.kind === 'text')) && (chat.timeOf(row) ?? 0) > seen);
   return fresh.length ? { key: fresh[0]!.key, count: fresh.length } : null;
 }
 
