@@ -76,7 +76,7 @@ describe('Simple chat on the phone', () => {
   it('says which message yours answers, without the marker in your words', () => {
     const sent = replyPrompt(replyToBubble({ key: 'a3', side: 'companion', text: 'A **good** one.' }), 'Thanks!');
     const item = message('m4', sent);
-    expect(item.kind === 'message' && simpleWords(item)).toEqual({ text: 'Thanks!', pictures: 0, attached: [], quote: { key: 'a3', who: 'companion', job: null, excerpt: 'A good one.' }, sent });
+    expect(item.kind === 'message' && simpleWords(item)).toEqual({ text: 'Thanks!', pictures: 0, attached: [], canvas: null, quote: { key: 'a3', who: 'companion', job: null, excerpt: 'A good one.' }, sent });
     // A reply to that reply quotes its words, not its quote.
     expect(replyToBubble({ key: 'm4', side: 'you', text: sent }).excerpt).toBe('Thanks!');
   });

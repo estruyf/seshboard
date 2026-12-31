@@ -150,6 +150,8 @@ export interface WebPreviewGuardDeps {
   startFromPage(request: StartFromPageRequest): void;
   /** Files on this computer in the browser (`localFilePages.ts`): served on `seshboard-file:` in every browser profile's partition. */
   localFiles: LocalFilePages;
+  /** You tapped, clicked or typed in a canvas's page (its origin), at most once a second: `host.send` needs one. */
+  canvasTouched(origin: string): void;
   /** The preload of the browser's pages (`src/preload/page.ts`). */
   pagePreload: string;
 }
@@ -196,6 +198,27 @@ export const isBrowserSession = (candidate: Session): boolean => [...guardedSess
 const canvasSessions = new WeakSet<Session>();
 /** The port each canvas of another computer shows through now, by its partition's session. */
 const remoteCanvasHomes = new WeakMap<Session, string>();
+
+/** Input that is yours in a page: what Chromium itself counts as a user's activation, and no moves or scrolls. */
+const TOUCHES = new Set(['mouseDown', 'keyDown', 'rawKeyDown', 'touchStart', 'gestureTap']);
+
+/**
+ * Tells the engine when you use a canvas's page (docs/canvases.md, Sending a message). From the input as the browser
+ * process got it, so the page's own scripts can't make one up.
+ */
+function reportTouches(guest: WebContents, touched: (origin: string) => void): void {
+  let last = 0;
+  guest.on('input-event', (_event, input) => {
+    const now = Date.now();
+    if (!TOUCHES.has(input.type) || now - last < 1_000) return;
+    last = now;
+    try {
+      touched(new URL(guest.getURL()).origin);
+    } catch {
+      // No page yet.
+    }
+  });
+}
 
 function guardPartition(partition: string, deps: WebPreviewGuardDeps): Session {
   const known = guardedSessions.get(partition);
@@ -400,6 +423,7 @@ export function installWebPreviewGuards(deps: WebPreviewGuardDeps): void {
     // A canvas's page is guarded as a preview with the browser off: it stays on this computer, and other links open in the browser.
     contents.on('did-attach-webview', (_event, guest) => {
       guardPage(contents, guest, canvasSessions.has(guest.session) || remoteCanvasHomes.has(guest.session) ? { ...deps, browser: () => false } : deps);
+      if (canvasSessions.has(guest.session)) reportTouches(guest, deps.canvasTouched);
       const kept = restoring.get(guest);
       if (kept) void restorePage(guest, kept.page);
     });

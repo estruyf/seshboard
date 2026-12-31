@@ -36,6 +36,8 @@ export { checkRemoteSessions, unreadableLine, type CheckedSessions } from './rem
 export { remoteOrchestratorOf, remoteOrchestratorOfWorker, remoteOverview, type RemoteOverviewGroup, type RemoteOverviewRow, type RemoteWorker } from './remoteOrchestrator.ts';
 export { workersLine, WORKER_GROUPS, type WorkerState } from './orchestrator.ts';
 export { parseBriefs, withoutBriefs, type Brief } from './sessionLinks.ts';
+export type { CanvasSendChoice } from './canvases.ts';
+export { canvasIconUrl, type CanvasIconName } from './canvasIcon.ts';
 export { agentMessageSender, approvalNote, parseAgentMessage, type AgentMessageApproval, type AgentMessageView } from './agentMessage.ts';
 export { parseCompanionReply, writeCompanionReply, type ReplyTarget } from './companionReply.ts';
 export { companionNameError, MAX_COMPANION_NAME } from './companions.ts';

@@ -1645,6 +1645,69 @@ export function runPhoneCanvasStep(shotBoth: (win: BrowserWindow, name: string) 
   });
 }
 
+/**
+ * A canvas that sends a message (`host.send`, docs/canvases.md), on the phone alone: a real tap on Save in Coach's
+ * Training log, the question as a sheet with the text, Allow once, then the canvas's own link goes back to the chat,
+ * where the message names the canvas and Coach answered.
+ */
+export function runPhoneCanvasSendStep(shotBoth: (win: BrowserWindow, name: string) => Promise<void>): Promise<string> {
+  const coachFile = process.env.SESHBOARD_SMOKE_PHONE_LINK ? join(dirname(process.env.SESHBOARD_SMOKE_PHONE_LINK), 'simple-chat') : null;
+  return onPhone(async (js, win) => {
+    if (!coachFile) return 'ok: skipped, no made-up computer';
+    const touch = await touchOn(win);
+    writeFileSync(coachFile, '');
+    try {
+      const chip = `document.querySelector('[data-remote-companions="chips"] [data-remote-companion="Coach"]')`;
+      if (!(await waitInPage(win, `Boolean(${chip})`, 5_000))) return 'Home has no Coach';
+      await js(`${chip}.click()`);
+      if (!(await waitInPage(win, "document.querySelector('[data-remote-session-view] [data-remote-canvases]')", 10_000))) return 'Coach’s chat has no Canvases button';
+      await js("document.querySelector('[data-remote-canvases]').click()");
+      if (!(await waitInPage(win, "document.querySelector('[data-remote-canvas-row=training-log]')", 5_000))) return 'Training log is not among the canvases';
+      await js("document.querySelector('[data-remote-canvas-row=training-log]').click()");
+      if (!(await waitInPage(win, "document.querySelector('[data-remote-canvas]')?.dataset.remoteCanvasState === 'shown'", 20_000))) return `the canvas did not open (${String(await js("document.querySelector('[data-remote-canvas]')?.innerText ?? 'no canvas'"))})`;
+      const there = (code: string) => win.webContents.mainFrame.framesInSubtree.filter((f) => f !== win.webContents.mainFrame).at(-1)!.executeJavaScript(code);
+      const waitThere = async (code: string) => {
+        for (const end = Date.now() + 10_000; Date.now() < end; await new Promise((resolve) => setTimeout(resolve, 100))) if (await there(code).catch(() => false)) return true;
+        return false;
+      };
+      if (!(await waitThere("document.body?.dataset.ready === 'yes'"))) return 'its page did not load';
+      const status = () => there("document.getElementById('status').textContent").catch(() => 'no page') as Promise<string>;
+      /** Where an element of the canvas is on the phone's screen, and a real tap on it. */
+      const tapThere = async (id: string) => {
+        const inside = (await there(`(() => { const r = document.getElementById('${id}').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2 }; })()`)) as Point;
+        const frame = (await js("(() => { const r = document.querySelector('[data-remote-canvas-frame]').getBoundingClientRect(); return { x: r.left, y: r.top }; })()")) as Point;
+        await tapAt(win.webContents.debugger, { x: Math.round(frame.x + inside.x), y: Math.round(frame.y + inside.y) });
+      };
+      await tapThere('save');
+      const sheet = "document.querySelector('[data-remote-sheet=\"canvas-send\"]')";
+      if (!(await waitInPage(win, `!!${sheet}`, 8_000))) return `a tap on Save did not ask on the phone: ${await status()}`;
+      const asked = String(await js(`${sheet}.innerText`));
+      if (!asked.includes('Send this to Coach?') || !asked.includes('Training log') || !asked.includes('Easy run, 8 km in 48 minutes.')) return `the question does not name the canvas, the companion and the text: ${asked}`;
+      const once = `${sheet}?.querySelector('[data-canvas-send-answer="once"]')`;
+      if (!(await waitInPage(win, `${once} && !${once}.disabled`, 3_000))) return 'the question has no Allow once';
+      await shotBoth(win, 'phone-canvas-send-ask');
+      await touch.tap(once);
+      if (!(await waitThere("document.body.dataset.status === 'sent'"))) return `allowed, it did not go: ${await status()}`;
+      if (!(await waitInPage(win, `!${sheet}`, 3_000))) return 'the question stayed after the answer';
+      await shotBoth(win, 'phone-canvas-send-sent');
+      await tapThere('reply');
+      const view = "document.querySelector('[data-remote-session-view]')";
+      if (!(await waitInPage(win, `!document.querySelector('[data-remote-canvas]') && !!${view}`, 8_000))) return 'the canvas’s link did not go to the chat';
+      const bubble = `[...(${view}?.querySelectorAll('[data-simple-bubble="you"]') ?? [])].find((b) => b.querySelector('[data-canvas-from="training-log"]'))`;
+      if (!(await waitInPage(win, `${bubble}?.innerText.includes('Easy run, 8 km')`, 5_000))) return 'the message does not show in the chat with its canvas';
+      if (await js(`${view}.innerText.includes('Message from the canvas')`)) return 'the chat shows the marking itself';
+      await shotBoth(win, 'phone-canvas-send-chat');
+      await touch.tap(`${bubble}.querySelector('[data-canvas-from-open]')`);
+      if (!(await waitInPage(win, "document.querySelector('[data-remote-canvas=training-log]')", 8_000))) return 'a tap on the canvas’s name did not open it';
+      return 'ok: a tap on Save asked on the phone with the text, Allow once sent it, the canvas’s link went to the reply, and the message names the canvas and opens it';
+    } finally {
+      await js("document.querySelector('[data-remote-canvas-back]')?.click()").catch(() => {});
+      await touch.off();
+      rmSync(coachFile, { force: true });
+    }
+  });
+}
+
 /** The compaction at the top of the made-up session (`SESHBOARD_DEMO_VISUAL`): one quiet line, its summary behind a tap. */
 export function runPhoneCompactedStep(shotBoth: (win: BrowserWindow, name: string) => Promise<void>): Promise<string> {
   return onPhone(async (js, win) => {

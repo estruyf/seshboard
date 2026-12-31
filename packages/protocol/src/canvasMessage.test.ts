@@ -3,8 +3,19 @@ import { claimsUserApproval } from './agentMessage.ts';
 import { CANVAS_MESSAGE_PREFIX, parseCanvasMessage, writeCanvasMessage } from './canvasMessage.ts';
 import { fencedBlocks } from './contextBlocks.ts';
 import { simplePrompt } from './simpleChat.ts';
+import { replyToBubble, replyWords } from './simpleReply.ts';
 
 const view = { canvas: 'weekschema', name: 'Weekschema', project: 'Training', text: 'Ran 10 km\n\nFelt good' };
+
+describe('where a canvas message shows', () => {
+  const sent = writeCanvasMessage({ canvas: 'week', name: 'Weekschema', project: 'training', text: 'Ran 8 km\n\nFelt good' });
+  it('is what you entered, in lists and in Simple chat', () => {
+    expect(replyWords(sent)).toBe('Ran 8 km\n\nFelt good');
+    expect(simplePrompt(sent)).toBe('Ran 8 km\n\nFelt good');
+    expect(replyToBubble({ key: 'k', side: 'you', text: sent }).excerpt).toContain('Ran 8 km');
+    expect(replyToBubble({ key: 'k', side: 'you', text: sent }).excerpt).not.toContain('Message from the canvas');
+  });
+});
 
 describe('a canvas message', () => {
   it('reads back as it was written, with and without a project', () => {

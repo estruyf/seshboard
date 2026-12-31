@@ -1,6 +1,6 @@
 import { createContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { ChevronLeft, ChevronRight, ExternalLink, LoaderCircle, PanelsTopLeft, RotateCw, X } from 'lucide-react';
-import { canvasEnded, canvasProblem, canvasRowLine, canvasThemeCss, offeredCanvas, REMOTE_FEATURE_CANVASES, sameCanvasName, type RemoteCanvas, type CanvasProblem, type RemoteMessage, type ThemeTokens } from '@seshboard/protocol/remote-client';
+import { canvasEnded, canvasProblem, canvasRowLine, canvasThemeCss, offeredCanvas, REMOTE_FEATURE_CANVASES, sameCanvasName, type CanvasSendChoice, type RemoteCanvas, type RemoteContract, type CanvasProblem, type RemoteMessage, type ThemeTokens } from '@seshboard/protocol/remote-client';
 import { saidByFrame, type AppSays, type CanvasNotice } from '../canvasFrame/messages.ts';
 import { canvasLink, canvasNoticeLine } from '../lib/canvases.ts';
 import { CanvasLine } from '../lib/canvasLine.ts';
@@ -8,19 +8,23 @@ import { modeNow, subscribeMode } from '../lib/themeApply.ts';
 import type { Client } from './Connected.tsx';
 import { useOverlayHistory } from './overlayHistory.ts';
 import { Sheet } from './Sheet.tsx';
+import { toast } from './Toasts.tsx';
 import { Button, RoundButton } from './ui.tsx';
 
 /** The page canvases run in, next to the app (`canvasPage.ts`, `src/canvasFrame/`). */
 const FRAME_URL = `${import.meta.env.BASE_URL}canvas.html`;
 /** Longer than the computer waits for a canvas to start, so its own words say what went wrong. */
 const OPEN_CALL = { timeoutMs: 45_000 };
+/** A browser counts a tap for about this long: one on this app's own buttons is not one in the page. */
+const OWN_TAP_MS = 5_000;
 /** Offers you put away, by session: each until the companion opens or names a canvas again. */
 const putAway = new Map<string, string>();
 
 /** A session's canvases and the ways to them: null on a computer that can't show them here. */
 export interface PhoneCanvases {
   list: RemoteCanvas[];
-  /** Opens the one a call or a card names; false when it isn't among them. */
+  /** The one a call, a card or a message names; null when it isn't among them. */
+  find(canvas: string, project?: string | null): RemoteCanvas | null;
   has(canvas: string, project?: string | null): boolean;
   open(canvas: string, project?: string | null): void;
   /** The only one at once, or the list to pick from. */
@@ -59,9 +63,10 @@ export function usePhoneCanvases(client: Client, features: readonly string[], se
   const offered = useMemo(() => offeredCanvas(messages, list), [messages, list]);
   return useMemo(() => {
     if (!on) return null;
-    const find = (canvas: string, project?: string | null) => list.find((c) => (sameCanvasName(canvas, c.id) || sameCanvasName(canvas, c.name)) && (!project || !c.project || sameCanvasName(project, c.project)));
+    const find = (canvas: string, project?: string | null) => list.find((c) => (sameCanvasName(canvas, c.id) || sameCanvasName(canvas, c.name)) && (!project || !c.project || sameCanvasName(project, c.project))) ?? null;
     return {
       list,
+      find,
       has: (canvas, project) => Boolean(find(canvas, project)),
       open: (canvas, project) => setOpenKey(find(canvas, project)?.key ?? null),
       show: () => (list.length === 1 ? setOpenKey(list[0]!.key) : setPicking(true)),
@@ -117,7 +122,7 @@ export function CanvasesButton({ canvases }: { canvases: PhoneCanvases | null })
 }
 
 /** The list to pick from, and the canvas you opened. */
-export function CanvasOverlays({ canvases, client, sessionId, computer, chat }: { canvases: PhoneCanvases | null; client: Client; sessionId: string; computer: string; /** Whose chat Back goes to. */ chat: string }) {
+export function CanvasOverlays({ canvases, client, sessionId, computer, chat, onOpenSession }: { canvases: PhoneCanvases | null; client: Client; sessionId: string; computer: string; /** Whose chat Back goes to. */ chat: string; /** Opens another conversation (`host.showSession`). */ onOpenSession?: ((sessionId: string) => void) | undefined }) {
   const opened = canvases?.openKey ?? null;
   // Kept while it is open: one removed on the computer still has a name to say so.
   const last = useRef<RemoteCanvas | null>(null);
@@ -144,7 +149,7 @@ export function CanvasOverlays({ canvases, client, sessionId, computer, chat }: 
           </ul>
         </Sheet>
       )}
-      {opened !== null && last.current?.key === opened && <PhoneCanvas key={opened} canvas={last.current} there={now} client={client} sessionId={sessionId} computer={computer} chat={chat} onClose={canvases.close} />}
+      {opened !== null && last.current?.key === opened && <PhoneCanvas key={opened} canvas={last.current} there={now} client={client} sessionId={sessionId} computer={computer} chat={chat} onClose={canvases.close} onOpenSession={onOpenSession} />}
     </>
   );
 }
@@ -154,6 +159,63 @@ function themeOf(): { css: string; dark: boolean } {
   const style = getComputedStyle(document.documentElement);
   const tokens = new Proxy({}, { get: (_target, token) => style.getPropertyValue(`--sb-${String(token)}`).trim() || undefined }) as ThemeTokens;
   return { css: canvasThemeCss(tokens, tokens, { sans: style.getPropertyValue('--font-sans'), mono: style.getPropertyValue('--font-mono') }), dark: modeNow() === 'dark' };
+}
+
+type SendAsk = RemoteContract['events']['canvases.sendAsk']['_output'];
+
+/** You tapped or typed in the canvas's page, not on this app around it. */
+function tappedIn(frame: HTMLIFrameElement | null, ownTap: number): boolean {
+  if (!frame || !navigator.userActivation?.isActive) return false;
+  return document.activeElement === frame || Date.now() - ownTap > OWN_TAP_MS;
+}
+
+/** The question before a canvas sends a message (`host.send`), as on the computer. Closing it answers no. */
+function CanvasSendSheet({ ask, onAnswer }: { ask: SendAsk; onAnswer(answer: CanvasSendChoice): Promise<void> }) {
+  const { canvas, target } = ask;
+  const [busy, setBusy] = useState<CanvasSendChoice | null>(null);
+  // The second tap of a double tap in the canvas is no answer.
+  const [ready, setReady] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(() => setReady(true), 500);
+    return () => clearTimeout(timer);
+  }, []);
+  const answer = (choice: CanvasSendChoice) => {
+    if (busy) return;
+    setBusy(choice);
+    void onAnswer(choice).finally(() => setBusy(null));
+  };
+  const off = !ready || busy !== null;
+  return (
+    <Sheet
+      title={`Send this to ${target.name}?`}
+      subtitle={`${canvas.name}${canvas.project ? `, a canvas of ${canvas.project},` : ''} wants to send a message to this ${target.kind}. It arrives marked as coming from the canvas.`}
+      onClose={() => answer('no')}
+      hook="canvas-send"
+      footer={
+        <div className="grid w-full gap-2" data-canvas-send-ask={ask.askId}>
+          <Button variant="primary" disabled={off} aria-busy={busy === 'once'} onClick={() => answer('once')} data-canvas-send-answer="once">
+            {busy === 'once' ? 'Sending…' : 'Allow once'}
+          </Button>
+          {ask.always && (
+            <Button disabled={off} aria-busy={busy === 'always'} onClick={() => answer('always')} data-canvas-send-answer="always">
+              {busy === 'always' ? 'Sending…' : 'Always allow'}
+            </Button>
+          )}
+          <Button disabled={off} onClick={() => answer('no')} data-canvas-send-answer="no">
+            Don’t allow
+          </Button>
+        </div>
+      }
+    >
+      <div className="flex flex-col gap-2">
+        <p className="max-h-[35dvh] overflow-y-auto rounded-lg bg-text/6 px-3 py-2 text-body whitespace-pre-wrap [overflow-wrap:anywhere]" data-canvas-send-text>
+          {ask.text}
+        </p>
+        {target.paused && <p className="text-ui text-caution" data-canvas-send-paused>{`${target.name} is paused. Sending this makes it work on the message now.`}</p>}
+        {ask.always && <p className="text-meta text-muted">{`Always allow covers every message from this canvas to ${target.name}, until its code changes. Take it back on your computer, with Configure in the canvas’s header.`}</p>}
+      </div>
+    </Sheet>
+  );
 }
 
 interface Page {
@@ -168,12 +230,14 @@ interface Page {
  * (`sandbox="allow-scripts allow-forms"`, never `allow-same-origin`), so this app's keys, storage and connection are out
  * of its reach. All it can ask, `CanvasLine` takes to that one canvas. A link it opens is offered here first.
  */
-function PhoneCanvas({ canvas, there, client, sessionId, computer, chat, onClose }: { canvas: RemoteCanvas; /** As the computer's list has it now; null once it is gone. */ there: RemoteCanvas | null; client: Client; sessionId: string; computer: string; chat: string; onClose: () => void }) {
+function PhoneCanvas({ canvas, there, client, sessionId, computer, chat, onClose, onOpenSession }: { canvas: RemoteCanvas; /** As the computer's list has it now; null once it is gone. */ there: RemoteCanvas | null; client: Client; sessionId: string; computer: string; chat: string; onClose: () => void; onOpenSession: ((sessionId: string) => void) | undefined }) {
   const [page, setPage] = useState<Page | null>(null);
   const [shown, setShown] = useState(false);
   const [problem, setProblem] = useState<CanvasProblem | null>(null);
   const [notice, setNotice] = useState<{ notice: CanvasNotice; detail: string } | null>(null);
   const [link, setLink] = useState<{ url: string; label: string } | null>(null);
+  /** What the canvas asks to send (`host.send`). */
+  const [send, setSend] = useState<SendAsk | null>(null);
   /** Counts Reload and Open again. */
   const [again, setAgain] = useState(0);
   const [mode, setMode] = useState(modeNow);
@@ -189,7 +253,46 @@ function PhoneCanvas({ canvas, there, client, sessionId, computer, chat, onClose
     return () => before?.focus({ preventScroll: true });
   }, []);
 
-  const line = useMemo(() => new CanvasLine((message, transfer) => frame.current?.contentWindow?.postMessage(message, '*', transfer), () => latest.current.away), []);
+  const line = useMemo(() => new CanvasLine((message, transfer) => frame.current?.contentWindow?.postMessage(message, '*', transfer), () => latest.current.away, () => tappedIn(frame.current, ownTap.current)), []);
+  // A tap in the page counts up here too, but so does one on this app's own buttons: those are told apart.
+  const ownTap = useRef(Date.now());
+  useEffect(() => {
+    const tapped = () => void (ownTap.current = Date.now());
+    const events = ['pointerdown', 'pointerup', 'click', 'keydown'] as const;
+    for (const event of events) window.addEventListener(event, tapped, true);
+    return () => events.forEach((event) => window.removeEventListener(event, tapped, true));
+  }, []);
+
+  // `host.send` asks on the device you tapped, and `host.showSession` opens the conversation there.
+  const going = useRef({ onClose, onOpenSession });
+  going.current = { onClose, onOpenSession };
+  const handleNow = useRef<string | null>(null);
+  useEffect(() => {
+    if (!client) return;
+    const offs = [
+      client.on('canvases.sendAsk', (ask) => ask.handle === handleNow.current && setSend(ask)),
+      client.on('canvases.sendDone', ({ askId }) => setSend((now) => (now?.askId === askId ? null : now))),
+      client.on('canvases.showSession', (event) => {
+        if (event.handle !== handleNow.current) return;
+        going.current.onClose();
+        if (event.sessionId !== sessionId) going.current.onOpenSession?.(event.sessionId);
+      }),
+    ];
+    return () => {
+      // The computer lets go of the question with the connection.
+      setSend(null);
+      for (const off of offs) off();
+    };
+  }, [client, sessionId]);
+  const answerSend = async (answer: CanvasSendChoice) => {
+    if (!client || !send) return;
+    try {
+      await client.call('canvases.sendAnswer', { askId: send.askId, answer });
+    } catch (error) {
+      toast((error as Error).message, { tone: 'error' });
+    }
+    setSend((now) => (now?.askId === send.askId ? null : now));
+  };
 
   // Opened again over each new connection. The page stays when the canvas is still where it was: what you typed is in it.
   useEffect(() => {
@@ -202,6 +305,7 @@ function PhoneCanvas({ canvas, there, client, sessionId, computer, chat, onClose
       (opened) => {
         if (!live) return void client.call('canvases.close', { handle: opened.handle }).catch(() => {});
         handle = opened.handle;
+        handleNow.current = handle;
         line.use({ client, handle });
         setProblem(null);
         const before = latest.current.page;
@@ -222,6 +326,7 @@ function PhoneCanvas({ canvas, there, client, sessionId, computer, chat, onClose
     return () => {
       live = false;
       line.use(null);
+      handleNow.current = null;
       if (handle) void client.call('canvases.close', { handle }).catch(() => {});
     };
   }, [client, sessionId, canvas.key, again]);
@@ -386,6 +491,7 @@ function PhoneCanvas({ canvas, there, client, sessionId, computer, chat, onClose
         </div>
       )}
       <div aria-hidden className="h-[env(safe-area-inset-bottom)] shrink-0" />
+      {send && <CanvasSendSheet key={send.askId} ask={send} onAnswer={answerSend} />}
     </div>
   );
 }

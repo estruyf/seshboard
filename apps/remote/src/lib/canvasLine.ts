@@ -21,6 +21,8 @@ export class CanvasLine {
     private readonly say: (message: AppSays, transfer: Transferable[]) => void,
     /** What a request gets while the computer is away. */
     private readonly away: () => string,
+    /** You tapped or typed in the page just now: the computer lets it send a message (`host.send`) for a moment. */
+    private readonly tapped: () => boolean = () => false,
   ) {}
 
   /** Null while the computer is away. */
@@ -30,6 +32,8 @@ export class CanvasLine {
 
   async ask({ id, method, path, headers, body }: CanvasAsk): Promise<void> {
     if (this.asks.has(id)) return;
+    // Now, not once it is its turn.
+    const tapped = this.tapped();
     const mine: { cancelled: boolean; end: (() => void) | null } = { cancelled: false, end: null };
     this.asks.set(id, mine);
     if (this.running >= AT_ONCE) await new Promise<void>((resolve) => this.waiting.push(resolve));
@@ -39,7 +43,7 @@ export class CanvasLine {
       if (mine.cancelled) return;
       if (!to) throw new Error(this.away());
       if (body && body.byteLength > REMOTE_CANVAS_UPLOAD) throw new Error('That is too much to send to a canvas from a phone');
-      const answer = await to.client.call('canvases.request', { handle: to.handle, method, path, headers, body: body ? toBase64(body) : '' });
+      const answer = await to.client.call('canvases.request', { handle: to.handle, method, path, headers, body: body ? toBase64(body) : '', ...(tapped ? { tapped } : {}) });
       mine.end = () => void to.client.call('canvases.cancel', { handle: to.handle, request: answer.request }).catch(() => {});
       if (mine.cancelled) return void (answer.more && mine.end());
       const first = fromBase64(answer.body);

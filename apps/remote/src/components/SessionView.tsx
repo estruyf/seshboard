@@ -1017,7 +1017,7 @@ export function SessionView({
           />
         )}
         </div>
-        <CanvasOverlays canvases={canvases} client={client} sessionId={sessionId} computer={computerName ?? 'your computer'} chat={ownCompanion?.name ?? 'the session'} />
+        <CanvasOverlays canvases={canvases} client={client} sessionId={sessionId} computer={computerName ?? 'your computer'} chat={ownCompanion?.name ?? 'the session'} onOpenSession={onOpenSession} />
         {runSheet && runState && <RunSheet state={runState} client={client} canOpen={(id) => listed.has(id) && id !== sessionId} onOpenStep={(id) => onOpenSession?.(id)} onClose={() => setRunSheet(false)} />}
         {overviewSheet && overview && <OrchestratorSheet groups={overview} canOpen={(id) => listed.has(id) && id !== sessionId && Boolean(onOpenSession)} onOpenSession={(id) => onOpenSession?.(id)} onClose={() => setOverviewSheet(false)} />}
         {companionSheet === 'activity' && ownCompanion && activity && (

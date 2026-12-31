@@ -38,6 +38,18 @@ describe('CanvasLine', () => {
     expect(said.map((m) => ('body' in m ? [m.type, text(m.body), m.more] : m.type))).toEqual([['answer', 'one', true], ['piece', 'two', true], ['piece', '', false]]);
   });
 
+  it('says that you tapped the page when it asked, also when the request waited for its turn', async () => {
+    const calls: Array<Record<string, unknown>> = [];
+    let tapped = true;
+    const client = { call: async (_method: string, params: Record<string, unknown>) => (calls.push(params), { ...answer, body: '', more: false }) } as never;
+    const line = new CanvasLine(() => {}, () => 'away', () => tapped);
+    line.use({ client, handle: 'mine' });
+    await line.ask(ask);
+    tapped = false;
+    await line.ask({ ...ask, id: 'p1-2' });
+    expect(calls.map((c) => c.tapped)).toEqual([true, undefined]);
+  });
+
   it('says why while the computer is away, and when a request fails', async () => {
     const { said, client, line } = setup({ 'canvases.request': () => Promise.reject(new Error('The canvas doesn’t answer')) });
     await line.ask(ask);

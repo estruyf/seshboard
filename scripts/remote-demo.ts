@@ -20,7 +20,7 @@
  * A file `elsewhere` in its folder, with the path of another demo computer's link file in it, pairs this one with that
  * one and adds Vega, a companion with a session there (`demo-vega.ts`). With a link file, what a computer's sessions
  * are sent goes to `<link file>.sent`, one JSON line each; a message with "refuse this" in it is refused.
- * Coach and "Tidy up the release notes" have canvases (`demo-canvases.ts`); "show me" in a message there has the agent open one, and "go away" in Tidy up takes the computer out of reach for a moment.
+ * Coach and "Tidy up the release notes" have canvases (`demo-canvases.ts`); Coach's "Training log" sends what you save there to Coach (`host.send`); "show me" in a message there has the agent open one, and "go away" in Tidy up takes the computer out of reach for a moment.
  * `SESHBOARD_DEMO_THEME` names the built-in theme it shows (`catppuccin`, `nord`…; Demo Time without it).
  */
 import { appendFileSync, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
@@ -962,7 +962,7 @@ let agentPageDone = () => {};
 
 /** The session with canvases, next to Coach's chat. */
 const CANVAS_SESSION = 'a0000000-0000-4000-8000-000000000006';
-const canvases = demoCanvases(dir, COACH_CHAT, [COACH_CHAT, CANVAS_SESSION], () => hub.canvasesChanged());
+const canvases = demoCanvases(dir, COACH_CHAT, [COACH_CHAT, CANVAS_SESSION], () => hub.canvasesChanged(), { id: COACH, name: 'Coach', db: cache.db, deliver: (message) => void deliver(COACH_CHAT, message) });
 const hub: RemoteHub = new RemoteHub({
   db: cache.db,
   appState,

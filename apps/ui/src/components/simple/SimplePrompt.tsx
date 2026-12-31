@@ -1,4 +1,4 @@
-import { simplePrompt, type SimpleRow } from '@seshboard/protocol/client';
+import { parseCanvasMessage, simplePrompt, type SimpleRow } from '@seshboard/protocol/client';
 import type { DisplayItem } from '../transcript/displayItems.ts';
 import { messageImageSlots } from '../transcript/imageLayout.ts';
 import { Markdown } from '../transcript/Markdown.tsx';
@@ -13,6 +13,15 @@ export function SimplePrompt({ row, item, sessionId }: { row: Extract<SimpleRow<
     return (
       <SimpleBubble row={row} text={text}>
         <p className="whitespace-pre-wrap select-text">{text}</p>
+      </SimpleBubble>
+    );
+  }
+  // What you entered in a canvas is text, not Markdown (`SimpleBubble` names the canvas over it).
+  const canvas = parseCanvasMessage(item.text);
+  if (canvas) {
+    return (
+      <SimpleBubble row={row} text={canvas.text} sent={item.text}>
+        <p className="whitespace-pre-wrap select-text">{canvas.text}</p>
       </SimpleBubble>
     );
   }

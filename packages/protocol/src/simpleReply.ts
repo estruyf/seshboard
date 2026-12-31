@@ -4,6 +4,7 @@
  * in Detailed, where it is in that message's thread. Pure, without zod.
  */
 
+import { parseCanvasMessage } from './canvasMessage.ts';
 import { parseCompanionReply, REPLY_PART_LENGTH, replyExcerpt, writeCompanionReply, type ReplyTarget } from './companionReply.ts';
 import { parseGithubBlocks, withoutContext } from './githubContext.ts';
 import { isAbsolutePath } from './paths.ts';
@@ -63,5 +64,5 @@ export function bubbleQuote(text: string): ReplyTarget | null {
   return to && to.key !== null ? { ...to, job: null } : null;
 }
 
-/** Your words in a prompt, without the head and the quote of a reply: for Up next and other lists of what you sent. */
-export const replyWords = (text: string): string => parseCompanionReply(text)?.text ?? text;
+/** Your words in a prompt, without the head and the quote of a reply, or what marks a canvas's message: for Up next and other lists of what you sent. */
+export const replyWords = (text: string): string => parseCompanionReply(text)?.text ?? parseCanvasMessage(text)?.text ?? text;

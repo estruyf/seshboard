@@ -1,4 +1,4 @@
-import { answeredQuestion, askedWith, chatDays, mainStream, parseAgentMessage, parseCompanionReply, parseSessionUpdate, readThreads, replyPreviews, requestLines, stepsUnderWords, threadOfRequest, writeCompanionReply, type AskedHere, type AskedQuestionState, type ChatThread, type ChatThreads, type CompanionQuestion, type HandledQuestion, type ChatRequest, type ReplyPreview, type ThreadJob, type ThreadLink } from '@seshboard/protocol/client';
+import { answeredQuestion, askedWith, chatDays, mainStream, parseAgentMessage, parseCompanionReply, parseSessionUpdate, readThreads, replyPreviews, replyWords, requestLines, stepsUnderWords, threadOfRequest, writeCompanionReply, type AskedHere, type AskedQuestionState, type ChatThread, type ChatThreads, type CompanionQuestion, type HandledQuestion, type ChatRequest, type ReplyPreview, type ThreadJob, type ThreadLink } from '@seshboard/protocol/client';
 import { chatItems, threadKey } from '../companions/chatItems.ts';
 import { chatSide } from '../companions/companionChatLayout.ts';
 import type { RenderItem } from '../transcript/displayItems.ts';
@@ -220,7 +220,7 @@ export function saysAnswer(row: RenderItem, asked: DetailedModel['asked']): bool
 
 /** The first line of what a row says, for a link to it ("Also in …") and Overview. */
 export function firstLineOf(row: RenderItem | null, max = 80): string {
-  const text = row?.kind === 'user' ? (parseSessionUpdate(row.text)?.title ?? parseAgentMessage(row.text)?.text ?? parseCompanionReply(row.text)?.text ?? row.text) : row?.kind === 'text' ? row.text : row?.kind === 'command' ? `${row.name} ${row.args}` : row?.kind === 'companion-card' ? row.card.title : '';
+  const text = row?.kind === 'user' ? (parseSessionUpdate(row.text)?.title ?? parseAgentMessage(row.text)?.text ?? replyWords(row.text)) : row?.kind === 'text' ? row.text : row?.kind === 'command' ? `${row.name} ${row.args}` : row?.kind === 'companion-card' ? row.card.title : '';
   const line = (text.split('\n').map((l) => l.trim()).find(Boolean) ?? '').replace(/^(#+|[-*]|\d+\.)\s+/, '').replace(/\*\*/g, '');
   return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
 }
