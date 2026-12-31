@@ -25,7 +25,8 @@ export interface CompanionsSmoke {
   /** Where the engine writes what the stand-ins got (`smoke-orchestrator.jsonl`) and the tools answered (`smoke-session-tools.jsonl`). */
   logs: { starts: string; tools: string };
   /** A throwaway git repository, added as a project in the engine only; `remove` takes both away. */
-  project(): { path: string; remove(): void };
+  /** `tell`: the open window reads its projects again when it comes and goes, for a step that looks at a list of them. */
+  project(tell?: boolean): { path: string; remove(): void };
   /** Messages in a stand-in's conversation, as its agent would have written them (the engine's `smokeLive`). */
   live(sessionId: string, messages: Array<{ type: 'user' | 'assistant'; uuid: string; content: unknown; timestamp: string; isCompactSummary?: boolean }>): void;
   /** Ends a stand-in's turn with a reply, as its agent would (the engine's `smokePipelineTurn`). */
@@ -141,7 +142,7 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     // Step 2, Projects: the projects, the reach, the agent and its instructions.
     if (!(await dialogStep(2))) return 'Next did not go to step 2 (Projects)';
     await setFieldValue(win, '[data-companion-dialog] [data-companion-instructions]', 'Keep pull requests small.');
-    // Only the ones I pick: a dropdown with a search field, its picks summed up on the button. Then back to All.
+    // Only the ones I pick: Add project opens a list with a search field, and each pick is a row. Then back to All.
     await js(win, `document.querySelector('[data-companion-dialog] [data-companion-projects="pick"]').click()`);
     const picker = `document.querySelector('[data-companion-dialog] [data-companion-project-picker]')`;
     if (!(await waitInPage(win, `!!${picker}`, 3_000))) return 'Only the ones I pick shows no project picker';
@@ -156,10 +157,15 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     await setFieldValue(win, '[data-project-multi-search]', projectName);
     if (!(await waitInPage(win, `${rows}.length < ${listed.length} && ${rows}[0].dataset.promptProject === ${JSON.stringify(pickedRoot)}`, 3_000))) return `searching the picker for ${projectName} left ${String(await js(win, `JSON.stringify(${rows}.map((r) => r.innerText.trim()))`))}`;
     await js(win, `${rows}[0].click()`);
-    if (!(await waitInPage(win, `${picker}.innerText.includes(${JSON.stringify(projectName)})`, 3_000))) return `the picker's button says ${JSON.stringify(await js(win, `${picker}.innerText`))} after a pick`;
+    const pickedRow = `document.querySelector('[data-companion-dialog] [data-companion-project-row=${JSON.stringify(JSON.stringify(pickedRoot)).slice(1, -1)}]')`;
+    if (!(await waitInPage(win, `${pickedRow}?.innerText.includes(${JSON.stringify(projectName)}) && !!${pickedRow}.querySelector('[data-project-icon]')`, 3_000))) return `${projectName} has no row with its icon after a pick`;
     await js(win, `document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
     await waitInPage(win, `!document.querySelector('[data-project-multi-search]')`, 2_000);
     if (!(await waitInPage(win, `!!document.querySelector('[data-companion-dialog]')`, 1_000))) return 'Escape in the project picker closed New companion';
+    await deps.shotBoth('companion-new-projects');
+    // Its × takes it off again; with none left, Next waits and it is not back on All projects.
+    await js(win, `${pickedRow}.querySelector('[data-chosen-remove]').click()`);
+    if (!(await waitInPage(win, `!${pickedRow} && document.querySelector('[data-companion-dialog] [data-companion-project-none]')?.innerText.includes('at least one') && document.querySelector('[data-companion-dialog] [data-companion-projects="pick"]').getAttribute('aria-checked') === 'true' && document.querySelector('[data-companion-dialog] [data-companion-next]').disabled`, 3_000))) return 'removing the only project did not hold up Next, or went back to All projects';
     await js(win, `document.querySelector('[data-companion-dialog] [data-companion-projects="all"]').click()`);
     // Reach: Its projects by default; Anywhere shows its warning. Back to Its projects, which the steps after expect.
     const dialogReach = `document.querySelector('[data-companion-dialog] [data-companion-reach]')?.dataset.companionReach`;
@@ -421,6 +427,8 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     const settingsCard = `document.querySelector('[data-settings-page="companions"] [data-companion-settings]')`;
     if (!(await waitInPage(win, `!!${settingsCard}`, 5_000))) return 'Edit… did not open Settings › Companions';
     if (!(await js(win, `${settingsCard}.querySelector('[data-companion-work]')?.dataset.companionWork === 'on-demand' && ${settingsCard}.querySelector('[data-companion-work-details]')?.dataset.companionWorkDetails === 'off'`))) return 'a new companion does not work On demand, with the brief and events folded, in Settings';
+    const chosen = await chosenProjectChecks(win, deps, settingsCard);
+    if (chosen) return chosen;
     // Look: Plain initial and back, its header avatar following.
     await js(win, `${settingsCard}.querySelector('[data-companion-look-segments] [data-companion-appearance="initial"]').click()`);
     if (!(await waitInPage(win, `!!${settingsCard}.querySelector('[data-companion-avatar="initial"]') && !${settingsCard}.querySelector('[data-companion-body]')`, 3_000))) return 'Plain initial did not show the initial or still offers a body';
@@ -1526,7 +1534,7 @@ async function sourceReposChecks(win: BrowserWindow, deps: CompanionsSmoke, card
   if (!(await waitInPage(win, `${line}.querySelector('[role=alert]')?.innerText.includes('owner/name')`, 3_000))) return 'a repository without an owner was not refused';
   await setFieldValue(win, input, 'https://github.com/Octo/Teleport/pulls');
   await add();
-  if (!(await waitInPage(win, `!!${line}.querySelector('[data-companion-source-repo="octo/teleport"]') && ${short} === 'Its projects + 1'`, 5_000))) return `adding a repository by its link did not take (${String(await js(win, `${line}.innerText.slice(0, 300)`))})`;
+  if (!(await waitInPage(win, `!!${line}.querySelector('[data-companion-source-repo="octo/teleport"]') && ${short} === 'Its projects + octo/teleport'`, 5_000))) return `adding a repository by its link did not take (${String(await js(win, `${line}.innerText.slice(0, 300)`))})`;
   await into('[data-companion-source-repos-field]');
   await deps.shotBoth('companion-source-repositories');
 
@@ -1542,7 +1550,7 @@ async function sourceReposChecks(win: BrowserWindow, deps: CompanionsSmoke, card
   await into('[data-companion-duty-add-repos]');
   await deps.shotBoth('companion-duty-add-repository');
   await js(win, `${offer}.querySelector('[data-companion-duty-add-repos-confirm]').click()`);
-  if (!(await waitInPage(win, `!${offer} && ${short} === 'Its projects + 2'`, 5_000))) return 'Add it did not add the repository to the GitHub source';
+  if (!(await waitInPage(win, `!${offer} && ${short} === 'Its projects + octo/teleport, octo/second'`, 5_000))) return 'Add it did not add the repository to the GitHub source';
   await js(win, `${form}.querySelector('[data-companion-duty-cancel]').click()`);
 
   await js(win, `${line}.querySelector('[data-companion-source-repos-choice="all"]').click()`);
@@ -1552,6 +1560,54 @@ async function sourceReposChecks(win: BrowserWindow, deps: CompanionsSmoke, card
   if (!(await waitInPage(win, `!!${confirm}`, 3_000))) return 'Remove on the GitHub source did not ask first';
   await js(win, `${confirm}.click()`);
   return (await waitInPage(win, `!${line}`, 5_000)) ? null : 'the GitHub source was not removed';
+}
+
+/**
+ * Where it works, Only the ones I pick: two projects picked show as rows with their icon and path, × removes one, and
+ * removing the last says what that means and stays off All projects. Discard puts it back: nothing is saved.
+ */
+async function chosenProjectChecks(win: BrowserWindow, deps: CompanionsSmoke, card: string): Promise<string | null> {
+  const rows = `[...${card}.querySelectorAll('[data-companion-settings-project-row]')]`;
+  await js(win, `${card}.querySelector('[data-companion-settings-projects="pick"]').click()`);
+  if (!(await waitInPage(win, `!!${card}.querySelector('[data-companion-settings-project-picker]')`, 3_000))) return 'Only the ones I pick in Settings has no Add project';
+  await js(win, `${card}.querySelector('[data-companion-settings-project-picker]').scrollIntoView({ block: 'center' })`);
+  await js(win, `${card}.querySelector('[data-companion-settings-project-picker]').click()`);
+  const options = `[...document.querySelectorAll('[data-prompt-project]')]`;
+  if (!(await waitInPage(win, `${options}.length >= 2`, 3_000))) return 'Add project lists no two projects to pick';
+  for (const i of [0, 1]) await js(win, `${options}[${i}].click()`);
+  await js(win, `document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+  if (!(await waitInPage(win, `!document.querySelector('[data-project-multi-search]') && ${rows}.length === 2 && ${rows}.every((r) => r.querySelector('[data-project-icon]') && r.querySelector('[data-tooltip*="/"], [data-tooltip*="\\\\"]') && r.querySelector('[data-chosen-remove][aria-label^="Remove "]'))`, 3_000))) return `two picked projects do not show as rows with an icon, their path and Remove (${String(await js(win, `${rows}.map((r) => r.innerText).join(' | ')`))})`;
+  await deps.shotBoth('companion-settings-projects');
+  await js(win, `${rows}[0].querySelector('[data-chosen-remove]').click()`);
+  if (!(await waitInPage(win, `${rows}.length === 1 && document.activeElement === ${rows}[0].querySelector('[data-chosen-remove]')`, 3_000))) return 'Remove did not take one project off, with the focus on the next row';
+  // Many: the list folds after twelve, and one that left Seshboard comes first, says so and can be removed.
+  const extra = Array.from({ length: 14 }, () => deps.project(true));
+  try {
+    const roots = JSON.stringify(extra.map((p) => p.path));
+    await js(win, `${card}.querySelector('[data-companion-settings-project-picker]').click()`);
+    if (!(await waitInPage(win, `${roots}.every((r) => ${options}.some((o) => o.dataset.promptProject === r))`, 8_000))) return 'the made-up projects did not get into Add project';
+    await js(win, `(async () => { for (const r of ${roots}) { ${options}.find((o) => o.dataset.promptProject === r).click(); await new Promise((d) => requestAnimationFrame(d)); } })()`);
+    await js(win, `document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
+    const more = `${card}.querySelector('[data-companion-settings-project-more="15"]')`;
+    if (!(await waitInPage(win, `${rows}.length === 12 && ${more}?.innerText.trim() === 'Show all 15'`, 3_000))) return `fifteen projects do not fold to twelve with Show all 15 (${String(await js(win, `${rows}.length`))} rows)`;
+    const gone = extra.at(-1)!;
+    gone.remove();
+    if (!(await waitInPage(win, `${rows}[0]?.dataset.companionSettingsProjectRow === ${JSON.stringify(gone.path)} && ${rows}[0].innerText.includes('No longer in Seshboard')`, 8_000))) return 'a project that left Seshboard does not come first and say so';
+    await deps.shotBoth('companion-settings-projects-many');
+    await js(win, `${more}.click()`);
+    if (!(await waitInPage(win, `${rows}.length === 15`, 3_000))) return 'Show all did not show every project';
+    await js(win, `${rows}[0].querySelector('[data-chosen-remove]').click()`);
+    if (!(await waitInPage(win, `${rows}.length === 14 && !${rows}.some((r) => r.innerText.includes('No longer in Seshboard'))`, 3_000))) return 'the project that left Seshboard could not be removed';
+    for (const p of extra) await js(win, `${rows}.find((r) => r.dataset.companionSettingsProjectRow === ${JSON.stringify(p.path)})?.querySelector('[data-chosen-remove]').click()`);
+    if (!(await waitInPage(win, `${rows}.length === 1`, 3_000))) return 'the made-up projects were not all removed again';
+  } finally {
+    for (const p of extra) p.remove();
+  }
+  await js(win, `${rows}[0].querySelector('[data-chosen-remove]').click()`);
+  if (!(await waitInPage(win, `!${rows}.length && ${card}.querySelector('[data-companion-settings-project-none]')?.innerText.includes('does not go back to all projects') && ${card}.querySelector('[data-companion-settings-projects="pick"]').getAttribute('aria-checked') === 'true' && !!${card}.querySelector('[data-companion-settings-discard]')`, 3_000))) return 'removing the last project does not say what it means, or went back to All projects';
+  await deps.shotBoth('companion-settings-projects-none');
+  await js(win, `${card}.querySelector('[data-companion-settings-discard]').click()`);
+  return (await waitInPage(win, `${card}.querySelector('[data-companion-settings-projects="all"]').getAttribute('aria-checked') === 'true' && !${card}.querySelector('[data-companion-settings-unsaved]')`, 3_000)) ? null : 'Discard did not put All projects back';
 }
 
 /**

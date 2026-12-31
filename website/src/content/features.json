@@ -6538,7 +6538,7 @@
     },
     {
       "id": "feature:companion-settings-sections",
-      "name": "Settings › Companions › <name> in six parts with a sticky index (Profile · Reach · Rules · How it works · Duties · Limits): its face, a status line (\"Working · 3 jobs · Proactive · next brief tomorrow 08:30\") and On/Off on top; labels stack over controls in a narrow panel",
+      "name": "Settings › Companions › <name> in six parts with a sticky index (Profile · Reach · Rules · How it works · Duties · Limits): its face, a status line (\"Working · 3 jobs · Proactive · next brief tomorrow 08:30\") and On/Off on top; the projects you picked show by name with their icon and a button to remove each (one that left Seshboard says so), also in New companion; labels stack over controls in a narrow panel",
       "page": "companions/overview"
     },
     {

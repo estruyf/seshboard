@@ -2,10 +2,8 @@ import { useId, useMemo, useRef, useState } from 'react';
 import { briefDays, briefRule, DEFAULT_BRIEF, NEW_COMPANION_MODE, newCompanionWork, WEEK_ORDER, WORK_MODE_TEXT, WORK_MODES, type BriefRule, type WorkMode, firstUnusedBody, firstUnusedColor, BUILTIN_PROFILE_ID, MAX_COMPANION_INSTRUCTIONS, MAX_COMPANION_NAME, companionNameError, suggestCompanionName, type AutonomyPreset, type CompanionReach, type CompanionVoice, type PersonaChoice } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { openCompanion, useCompanions } from '../../state/companionsStore.ts';
-import { useProjects } from '../../state/projectsStore.ts';
 import { Button } from '../ui/Button.tsx';
 import { PersonaField } from '../personas/PersonaField.tsx';
-import { ProjectMultiSelect } from '../projects/ProjectMultiSelect.tsx';
 import { Dialog } from '../ui/Dialog.tsx';
 import { FIELD } from '../ui/fieldStyles.ts';
 import { Radio, RadioGroup } from '../ui/Radio.tsx';
@@ -13,7 +11,8 @@ import { Select } from '../ui/Select.tsx';
 import { useCompanionAgent } from './companionAgent.tsx';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
 import { CompanionReachField, reachIntro } from './CompanionReachField.tsx';
-import { CANVAS_HINT, CompanionCanvasField, type CompanionPurpose, PROJECTS_HINT, PurposeCards } from './CompanionChatFields.tsx';
+import { CANVAS_HINT, CompanionCanvasField, type CompanionPurpose, PurposeCards } from './CompanionChatFields.tsx';
+import { CompanionProjectsField } from './CompanionProjectsField.tsx';
 import { useChatFields } from './useChatFields.ts';
 import { LookRadios, useOtherBodies, type LookChoice, SELECT_FIELD } from './CompanionLookFields.tsx';
 import { applyPreset, AutonomyLimits, AutonomyPicker } from './AutonomyPresets.tsx';
@@ -48,7 +47,6 @@ export function CompanionDialog({ onClose }: { onClose(): void }) {
   const client = connection.status === 'connected' ? connection.client : null;
   const companions = useCompanions((s) => s.companions);
   const others = useMemo(() => companions.map((c) => c.name), [companions]);
-  const projects = useProjects((s) => s.listed);
   const [step, setStep] = useState(0);
   const [purpose, setPurpose] = useState<CompanionPurpose>('projects');
   const personal = purpose === 'personal';
@@ -226,24 +224,7 @@ export function CompanionDialog({ onClose }: { onClose(): void }) {
               <p className="text-ui font-medium text-text">
                 Projects {personal && <span className="font-normal text-muted">(optional)</span>}
               </p>
-              <RadioGroup label="Projects" className="flex flex-col items-start gap-1.5">
-                <Radio checked={all} onSelect={() => setAll(true)} dataAttrs={{ 'data-companion-projects': 'all' }}>
-                  All projects, also ones you add later
-                </Radio>
-                <Radio checked={!all} onSelect={() => setAll(false)} dataAttrs={{ 'data-companion-projects': 'pick' }}>
-                  Only the ones I pick
-                </Radio>
-              </RadioGroup>
-              {!all && (
-                <div className="ml-6 flex flex-col gap-1" data-companion-project-list>
-                  {projects.length === 0 ? (
-                    <p className="text-meta text-muted">Add a project first.</p>
-                  ) : (
-                    <ProjectMultiSelect projects={projects} picked={picked} onChange={setPicked} label="Projects it reaches" search="Find a project" placeholder="Pick projects" className="w-64 max-w-full" dataAttrs={{ 'data-companion-project-picker': true }} />
-                  )}
-                  {noProjects && projects.length > 0 && (personal ? <p className="text-meta text-muted">{PROJECTS_HINT}</p> : <p className="text-meta text-error">Pick at least one.</p>)}
-                </div>
-              )}
+              <CompanionProjectsField name={name.trim() || 'It'} all={all} onAll={setAll} picked={picked} onPicked={setPicked} required={!personal} hook="companion" />
             </div>
 
             {personal && (

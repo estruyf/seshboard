@@ -1,7 +1,8 @@
-import { Check, ChevronDown, Search } from 'lucide-react';
+import { Check, ChevronDown, Plus, Search } from 'lucide-react';
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react';
 import { useProjects } from '../../state/projectsStore.ts';
 import { ProjectIcon } from '../ProjectIcon.tsx';
+import { Button } from '../ui/Button.tsx';
 import { FIELD } from '../ui/fieldStyles.ts';
 import { Highlight } from '../ui/Highlight.tsx';
 import { Popover } from '../ui/Popover.tsx';
@@ -23,9 +24,10 @@ export function pickerSummary(projects: PickerProject[], picked: string[], empty
  * A dropdown of projects where you pick several (a prompt for more than one project, the projects a companion reaches).
  * It looks like the project Select on a project's page: each project with its icon, and a check on the ones picked. It
  * stays open while you pick; Escape or a click outside closes it. With `search`, a field over the list filters it by
- * name, as Select's does: the arrow keys move and Enter picks or unpicks the row highlighted.
+ * name, as Select's does: the arrow keys move and Enter picks or unpicks the row highlighted. `action` makes it a plain
+ * button with those words, for a place that lists the picks itself.
  */
-export function ProjectMultiSelect({ projects, picked, onChange, label, search, placeholder, className = 'w-full', dataAttrs }: { projects: PickerProject[]; picked: string[]; onChange(roots: string[]): void; label: string; search?: string; placeholder?: string; className?: string; dataAttrs?: Record<`data-${string}`, string | boolean | undefined> }) {
+export function ProjectMultiSelect({ projects, picked, onChange, label, search, placeholder, action, className = 'w-full', dataAttrs }: { projects: PickerProject[]; picked: string[]; onChange(roots: string[]): void; label: string; search?: string; placeholder?: string; action?: string; className?: string; dataAttrs?: Record<`data-${string}`, string | boolean | undefined> }) {
   const buttonRef = useRef<HTMLButtonElement>(null);
   const listRef = useRef<HTMLDivElement>(null);
   const id = useId();
@@ -54,29 +56,36 @@ export function ProjectMultiSelect({ projects, picked, onChange, label, search, 
       if (row) toggle(row.root);
     }
   };
+  const show = () => {
+    if (open) return setOpen(null);
+    const rect = buttonRef.current!.getBoundingClientRect();
+    setQuery('');
+    setActive(0);
+    setOpen({ x: rect.left, y: rect.bottom + 4, width: Math.max(rect.width, 220) });
+  };
   return (
     <>
-      <button
-        ref={buttonRef}
-        type="button"
-        aria-haspopup="listbox"
-        aria-expanded={open !== null}
-        aria-label={label}
-        onClick={() => {
-          if (open) return setOpen(null);
-          const rect = buttonRef.current!.getBoundingClientRect();
-          setQuery('');
-          setActive(0);
-          setOpen({ x: rect.left, y: rect.bottom + 4, width: Math.max(rect.width, 220) });
-        }}
-        className={`${FIELD} no-drag flex h-7 items-center gap-1.5 px-2.5 text-left text-ui text-text ${className}`}
-        data-prompt-projects
-        {...dataAttrs}
-      >
-        {only && <span className="flex shrink-0 items-center">{icon(only)}</span>}
-        <span className="min-w-0 flex-1 truncate">{pickerSummary(projects, picked, placeholder)}</span>
-        <ChevronDown size={12} aria-hidden className="shrink-0 text-muted" />
-      </button>
+      {action ? (
+        <Button ref={buttonRef} size="sm" className="self-start" icon={<Plus size={13} aria-hidden />} aria-haspopup="listbox" aria-expanded={open !== null} aria-label={label} onClick={show} data-prompt-projects {...dataAttrs}>
+          {action}
+        </Button>
+      ) : (
+        <button
+          ref={buttonRef}
+          type="button"
+          aria-haspopup="listbox"
+          aria-expanded={open !== null}
+          aria-label={label}
+          onClick={show}
+          className={`${FIELD} no-drag flex h-7 items-center gap-1.5 px-2.5 text-left text-ui text-text ${className}`}
+          data-prompt-projects
+          {...dataAttrs}
+        >
+          {only && <span className="flex shrink-0 items-center">{icon(only)}</span>}
+          <span className="min-w-0 flex-1 truncate">{pickerSummary(projects, picked, placeholder)}</span>
+          <ChevronDown size={12} aria-hidden className="shrink-0 text-muted" />
+        </button>
+      )}
       {open && (
         <Popover x={open.x} y={open.y} minWidth={open.width} onClose={() => setOpen(null)} anchor={buttonRef} className="max-w-[min(32rem,calc(100vw-16px))]">
           {search && (

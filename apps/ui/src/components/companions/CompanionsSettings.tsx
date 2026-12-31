@@ -15,10 +15,11 @@ import { Switch } from '../ui/Toggle.tsx';
 import { PersonaField } from '../personas/PersonaField.tsx';
 import { NewPersonaButton, PersonasSettings } from '../personas/PersonasSettings.tsx';
 import { usePersonas } from '../../state/personasStore.ts';
-import { ProjectMultiSelect } from '../projects/ProjectMultiSelect.tsx';
 import { useCompanionAgent } from './companionAgent.tsx';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
 import { useAvatarState, useStatusOf } from './useCompanionFace.ts';
+import { sameProjects } from './chosenProjects.ts';
+import { CompanionProjectsField } from './CompanionProjectsField.tsx';
 import { activeSectionOf, companionStatusLine, dayWord, instructionsLine, SETTINGS_SECTIONS, type SettingsSectionId } from './companionSettingsLayout.ts';
 import { basename, shortAge } from '../../lib/format.ts';
 import { Row } from './CompanionSettingsRow.tsx';
@@ -223,7 +224,7 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
   const changed =
     name.trim() !== companion.name ||
     all !== (companion.projects === null) ||
-    (!all && picked.join('\n') !== (companion.projects ?? []).join('\n')) ||
+    (!all && !sameProjects(picked, companion.projects ?? [])) ||
     (profileId === BUILTIN_PROFILE_ID ? null : profileId) !== companion.profileId ||
     (model || null) !== companion.model ||
     (effort || null) !== companion.effort ||
@@ -352,21 +353,7 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
 
         <SettingsSection id="where" index={index}>
           <Row label="Projects" help={PROJECTS_HINT}>
-            <div className="flex flex-col gap-1.5">
-              <RadioGroup label="Projects" className="flex flex-col items-start gap-1.5">
-                <Radio checked={all} onSelect={() => setAll(true)} dataAttrs={{ 'data-companion-settings-projects': 'all' }}>
-                  All projects
-                </Radio>
-                <Radio checked={!all} onSelect={() => setAll(false)} dataAttrs={{ 'data-companion-settings-projects': 'pick' }}>
-                  Only the ones I pick
-                </Radio>
-              </RadioGroup>
-              {!all && (
-                <div className="ml-6">
-                  <ProjectMultiSelect projects={projects} picked={picked} onChange={setPicked} label="Projects it reaches" search="Find a project" placeholder="Pick projects" className="w-64 max-w-full" dataAttrs={{ 'data-companion-settings-project-picker': true }} />
-                </div>
-              )}
-            </div>
+            <CompanionProjectsField name={name.trim() || companion.name} all={all} onAll={setAll} picked={picked} onPicked={setPicked} hook="companion-settings" />
           </Row>
           <Row label="Its canvas" help={CANVAS_HINT} hook="canvas">
             <CompanionCanvasField projects={all ? null : picked} value={chat.canvas} open={chat.canvasOpen} onChange={chat.setCanvas} onOpen={chat.setCanvasOpen} />
