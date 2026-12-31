@@ -158,7 +158,7 @@ import { readWorkflowRuns } from './claude/workflowFiles.ts';
 import { claudeWorktreeOf, createProjectResolver } from './claude/projectResolver.ts';
 import { sdkSessionSource, type SessionSource } from './claude/sessionSource.ts';
 import { TranscriptCache } from './claude/transcriptCache.ts';
-import { currentGithubName, findCheckout, githubPage, githubRepo, githubRepos } from './git/remotes.ts';
+import { currentGithubName, findCheckout, githubPage, githubRepo, githubRepos, repoPages } from './git/remotes.ts';
 import { ChecksWatcher, readCheckLogs, readChecks } from './git/prChecks.ts';
 import { createPullRequest, defaultGh, draftRefusal, firstUsefulLine, ghStatus, parseRemoteUrl, PrFailure, prOf, readPrDraft, runGh } from './git/pullRequest.ts';
 import { githubStarStatus, StarFailure, starSeshboard } from './git/githubStar.ts';
@@ -7804,6 +7804,7 @@ function startEngine(options: EngineOptions, cache: CacheDatabase): Engine {
       }
     },
     'git.github': async ({ cwd }) => (resolver.resolve(cwd).gitDir ? githubPage(cwd) : null),
+    'git.pages': async ({ cwd }) => (resolver.resolve(cwd).gitDir ? repoPages(cwd) : null),
     'git.stage': async ({ cwd, paths, staged }) => {
       try {
         await stage(cwd, paths, staged);

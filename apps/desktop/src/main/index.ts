@@ -71,7 +71,7 @@ import { runNavRailCustomizeStep, runNavRailHeadersStep, runNavRailLayoutStep, r
 import { runAttentionChipStep, runAttentionListStep, runAttentionPrefsStep, runAttentionPushStep, runAttentionSettingsStep, runAttentionWaitingStep, runAttentionWizardStep, type AttentionSmokeDeps } from './attentionSmoke.ts';
 import { checkCompactedLine, runCompactedStep } from './compactedSmoke.ts';
 import { runSidebarCompactStep, runSidebarFoldProjectStep, runSidebarGroupByComputerStep, runSidebarGroupByProjectStep, type SidebarGroupSmokeDeps } from './sidebarGroupSmoke.ts';
-import { paletteCommand, pressSide, runBrowserDownloadStep, runBrowserFavoritesStep, runBrowserIntroStep, runBrowserLastTabStep, runBrowserLinkStep, runBrowserPaletteStep, runBrowserPasskeysStep, runBrowserProfilesStep, runBrowserOutsideLinkStep, runBrowserSearchStep, runBrowserPickStep, runSideButtonsStep, runBrowserPinStep, runBrowserStopStep, runBrowserSuggestionsStep, runBrowserHistoryStep, runBrowserTextPageStep, runBrowserViewStep, runBrowserWindowStep, runPopoutProfilesStep, runSessionBrowserStep, type BrowserSmokeDeps } from './browserSmoke.ts';
+import { paletteCommand, pressSide, runBrowserDownloadStep, runBrowserFavoritesStep, runBrowserIntroStep, runBrowserLastTabStep, runBrowserLinkStep, runBrowserPaletteStep, runBrowserPasskeysStep, runBrowserProfilesStep, runBrowserRepositoryStep, runBrowserOutsideLinkStep, runBrowserSearchStep, runBrowserPickStep, runSideButtonsStep, runBrowserPinStep, runBrowserStopStep, runBrowserSuggestionsStep, runBrowserHistoryStep, runBrowserTextPageStep, runBrowserViewStep, runBrowserWindowStep, runPopoutProfilesStep, runSessionBrowserStep, type BrowserSmokeDeps } from './browserSmoke.ts';
 import { RendererQueue } from './rendererQueue.ts';
 import { runScreenshotTour } from './screenshotTour.ts';
 import { SmokeRun } from './smokeRunner.ts';
@@ -8533,6 +8533,9 @@ async function otherComputerChecks(win: BrowserWindow): Promise<string> {
     if (!(await loaded('Rate limits'))) return 'the page of the other computer’s dev server did not load';
     await shot(win, 'computers-dev-server.png');
     await click('[data-remote-session] [data-web-preview] [data-browser-new-tab]');
+    // Its repository there is on the new tab too, from that computer's git.
+    if (!(await waitInPage(win, `document.querySelector('[data-remote-session] [data-repo-tile="github"]')?.dataset.repoUrl === 'https://github.com/acme/harbor-api' && document.querySelector('[data-remote-session] [data-repo-tile="branch"]')`, 5_000))) return 'a new tab in a remote session does not show its repository there';
+    await bothSchemes('computers-repository');
     if (!(await waitInPage(win, "document.querySelector('[data-remote-session] [data-web-preview-offer]')?.innerText.includes('npm run docs')", 8_000))) return 'an empty tab of a remote session does not list its dev server';
     await shot(win, 'computers-dev-server-offer.png');
     // The link opened its port here: it can be closed again, and a click on the server opens another.
@@ -24176,6 +24179,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step("browser profiles: two made in Settings, a cookie and local storage kept apart, Open in other profile, the agent's open in a profile, Reset, Delete", () => runBrowserProfilesStep(win, browserDeps), { timeoutMs: 60_000 });
   await step("session browser: a reply's link opens in the session's panel, the row shows the globe", () => runSessionBrowserStep(win, browserDeps));
   await step("browser last tab: closing a session's last tab leaves a New tab with the favourites, the panel open", () => runBrowserLastTabStep(win, browserDeps), { timeoutMs: 60_000 });
+  await step("browser repository: a session's new tab offers its repository and branch, a click loads it", () => runBrowserRepositoryStep(win, browserDeps), { timeoutMs: 60_000 });
   await step('browser window: a session\'s tabs move to a window of their own, the agent finds the page there, Move back and closing put them back', () =>
     runBrowserWindowStep(win, { ...browserDeps, browserWindowOf: (id) => { const open = browserPopouts.get(id); return open && !open.isDestroyed() ? open : undefined; }, shotOf: (target, name) => shot(target, name) }), { timeoutMs: 60_000 });
   await step('browser profiles in a pop-out: the tab keeps its profile there and back, the menu lists them all, and Reset works', () =>

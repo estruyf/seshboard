@@ -322,6 +322,16 @@
       "page": "companions/jobs"
     },
     {
+      "id": "palette:open-repository",
+      "name": "Open repository",
+      "page": "browser/in-a-session"
+    },
+    {
+      "id": "feature:browser-repository",
+      "name": "Repository, pull request and branch of the session as tiles on a new browser tab",
+      "page": "browser/in-a-session"
+    },
+    {
       "id": "palette:create-pr",
       "name": "Create pull request…",
       "page": "terminal-changes-git/git"

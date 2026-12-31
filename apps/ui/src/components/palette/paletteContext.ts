@@ -53,6 +53,8 @@ export interface PaletteGit {
   prBlocked: string | null;
   /** A remote is on GitHub, so gh can open a pull request there. */
   github: boolean;
+  /** The repository's page, on GitHub or another host; null when no remote says one. */
+  repoUrl: string | null;
   /** The branch's open pull request, from gh. */
   pr: { number: number; url: string } | null;
   /** The branch is behind its upstream and can be pulled now (⌘⇧L). */

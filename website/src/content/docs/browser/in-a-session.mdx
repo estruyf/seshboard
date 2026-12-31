@@ -21,6 +21,20 @@ The same button or key hides the panel, and shows it again with its tabs as you 
 
 The pages keep running while another panel is in front, or another session is open.
 
+## Your repository
+
+A new tab in a session has a row named after the project, above your favourites:
+
+- **The repository**, such as `acme/web`. With a fork, it is the one your `origin` remote points at.
+- **The pull request** of the session's branch, such as **#123**, when it has one. This needs the GitHub CLI.
+- **The branch**, when it is on GitHub and isn't the default branch.
+
+A click opens the page in that tab, with the tab's [browser profile](/browser/profiles/). *Open repository* in the [command palette](/command-palette/) opens it too, in the session's browser.
+
+It works with GitHub and GitHub Enterprise. A repository on another server, such as GitLab, shows without its branch. Azure DevOps repositories don't show. The addresses never hold a user name or token from your git remote.
+
+For a session on another computer, the row shows the repository there. That needs **Full access** on that computer, and this version of Seshboard on both. For a [companion](/companions/overview/) with projects picked, it shows the repositories of up to three of them.
+
 ## Your dev server
 
 When a project action, a terminal tab or a background command starts a dev server, **Open preview** opens its page in the session's browser. An empty tab lists the servers under **Running in this session:**. See [Web preview](/sessions/web-preview/#open-it) for where Open preview shows.

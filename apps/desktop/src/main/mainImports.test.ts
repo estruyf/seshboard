@@ -173,6 +173,7 @@ const PROTOCOL_FILES_MAIN_REACHES = [
   'remoteOrchestrator.ts',
   'remoteTranscript.ts',
   'remoteWorktreeBase.ts',
+  'repoWeb.ts',
   'retention.ts',
   'rpc.ts',
   'savedPrompts.ts',
