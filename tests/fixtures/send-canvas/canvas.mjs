@@ -85,6 +85,6 @@ async function sendToCoach(text) {
     const { sessionId } = await host.send({ text, target: { companion: 'Coach' } });
     state = { status: 'sent', sessionId };
   } catch (error) {
-    state = { status: 'failed', code: error.code, message: error.message, sessionId: before };
+    state = { status: 'failed', code: error.code, message: error.message.replace(/^host.send: /, ''), sessionId: before };
   }
 }

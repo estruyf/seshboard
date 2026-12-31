@@ -9,7 +9,7 @@ import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { CompanionSession, TranscriptMessage } from '@seshboard/protocol';
 import { CanvasHost, canvasTrustKey, findCanvases } from '../packages/engine/src/canvas/canvasHost.ts';
-import { CanvasCalls, type CanvasCallDeps } from '../packages/engine/src/canvas/canvasCalls.ts';
+import { CanvasCalls, type CanvasCallsDeps } from '../packages/engine/src/canvas/canvasCalls.ts';
 import { CanvasSender } from '../packages/engine/src/canvas/canvasSend.ts';
 import { CanvasSendAllows } from '../packages/engine/src/canvas/canvasSendAllows.ts';
 import type { SharedCanvases } from '../packages/engine/src/remote/remoteHub.ts';
@@ -43,7 +43,7 @@ export function demoCanvases(dir: string, owns: string, reaches: readonly string
     deliver: async (_target, message) => (coach.deliver(message), { sessionId: owns, queued: false }),
   });
   // Only what Training log calls; anything else fails as a call of an older Seshboard would.
-  const calls = { companions: () => [companion], companionOf: (id: string) => (id === owns ? coach.id : null), sessions: () => [chat], projectRoot: () => folder, send: (caller, params) => sender.send(caller, params), showSession: () => {}, now: Date.now } satisfies Partial<CanvasCallDeps> as unknown as CanvasCallDeps;
+  const calls = { companions: () => [companion], companionOf: (id: string) => (id === owns ? coach.id : null), sessions: () => [chat], projectRoot: () => folder, send: (caller, params) => sender.send(caller, params), showSession: () => {}, now: Date.now } satisfies Partial<CanvasCallsDeps> as unknown as CanvasCallsDeps;
   const host = new CanvasHost({
     calls: new CanvasCalls(calls),
     projectCompanions: () => [coach.id],

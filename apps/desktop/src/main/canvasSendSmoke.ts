@@ -97,6 +97,8 @@ export async function runCanvasSendStep(win: BrowserWindow, deps: CompanionsSmok
     await js(win, `${bubble}.querySelector('[data-canvas-from-open]').click()`);
     if (!(await waitInPage(win, `${panel}?.dataset.canvasView === 'page'`, 8_000))) return 'the canvas\u2019s name over the message did not open it';
 
+    if (!(await waitThere("document.body?.dataset.ready === 'yes'"))) return 'opened again, its page did not load';
+
     // Again at once: the limit, in words; still one message.
     await there("document.getElementById('note').value = 'And a second one'");
     await save();

@@ -1654,6 +1654,9 @@ export function runPhoneCanvasSendStep(shotBoth: (win: BrowserWindow, name: stri
   const coachFile = process.env.SESHBOARD_SMOKE_PHONE_LINK ? join(dirname(process.env.SESHBOARD_SMOKE_PHONE_LINK), 'simple-chat') : null;
   return onPhone(async (js, win) => {
     if (!coachFile) return 'ok: skipped, no made-up computer';
+    // A window that was never on screen doesn't know where the canvas's page is, which has a process of its own: a tap there would land on the app.
+    const hidden = !win.isVisible();
+    if (hidden) win.showInactive();
     const touch = await touchOn(win);
     writeFileSync(coachFile, '');
     try {
@@ -1703,6 +1706,7 @@ export function runPhoneCanvasSendStep(shotBoth: (win: BrowserWindow, name: stri
     } finally {
       await js("document.querySelector('[data-remote-canvas-back]')?.click()").catch(() => {});
       await touch.off();
+      if (hidden && process.platform === 'darwin') win.hide();
       rmSync(coachFile, { force: true });
     }
   });
