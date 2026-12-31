@@ -112,6 +112,7 @@ export const COMPUTER_METHODS = [
   'git.prDraft',
   'git.prCreate',
   'git.prFor',
+  'git.pages',
   'git.prReady',
   'git.prChecks',
   'git.prCheckLogs',

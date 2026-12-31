@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { existsSync, readFileSync } from 'node:fs';
 import { createServer, type Server, type ServerResponse } from 'node:http';
 import { join } from 'node:path';
@@ -5,7 +6,7 @@ import type { AddressInfo } from 'node:net';
 import { BrowserWindow, ipcMain, session, webContents, type WebContents } from 'electron';
 import { setFieldValue, until, waitInPage } from './pageDriver.ts';
 import type { BrowserToolRequest, BrowserToolResult } from '@seshboard/protocol/bridge';
-import { WEB_PREVIEW_PARTITION, type BrowserSearchEngine } from '@seshboard/protocol/client';
+import { isSameOrInside, WEB_PREVIEW_PARTITION, type BrowserSearchEngine } from '@seshboard/protocol/client';
 import { MOD_KEY_PROPERTY, platformModifiers } from './smokeKeys.ts';
 import { isSessionPage, runPageMenuEntry } from './webPreview.ts';
 
@@ -1292,6 +1293,85 @@ export async function runBrowserFavoritesStep(win: BrowserWindow, deps: BrowserS
   await js(`${q('[data-bookmark-remove]')}.click()`);
   if (!(await waitInPage(win, `!${q('[data-bookmark-dialog]')} && ${star}.getAttribute('aria-pressed') === 'false'`, 3_000))) return 'Remove did not take the bookmark away';
   return 'ok: bookmarked from the star into a folder, kept after a reload, listed and opened on an empty tab, removed from ⌘D';
+}
+
+/**
+ * "browser repository": a session's new tab has no repository while its folder has no remote. With one (a token in its
+ * address), a row above the rest has the repository and the pushed branch, without the token, and a click loads the
+ * repository in that tab. github.com is answered here, so nothing reaches the network. Only in the demo home: it gives
+ * the session's repository a remote and a branch, and takes both away again.
+ */
+export async function runBrowserRepositoryStep(win: BrowserWindow, deps: BrowserSmokeDeps): Promise<string> {
+  if (!process.env.SESHBOARD_SMOKE_DEMO) return 'ok: skipped, only in the demo home (it adds a git remote)';
+  const js = (code: string) => win.webContents.executeJavaScript(code);
+  deps.setBrowser(true);
+  if (!(await waitInPage(win, q('[data-nav="home"]'), 3_000))) return 'no Home icon';
+  await js(`${q('[data-nav="home"]')}.click()`);
+  const row = `[...document.querySelectorAll('[data-session-list] [data-session-id]')].find((r) => r.textContent.includes('Fix the cart button typo'))`;
+  if (!(await waitInPage(win, row, 5_000))) return 'the demo session "Fix the cart button typo" is not in the sidebar';
+  const id = (await js(`${row}.dataset.sessionId`)) as string;
+  await js(`${row}.click()`);
+  const S = `[data-current-session="${id}"]`;
+  const P = `${S} [data-web-preview]`;
+  const rail = q(`${S} [data-tool-rail] [data-toggle-web]`);
+  if (!(await waitInPage(win, `${rail} && ${q(S)}.dataset.cwd`, 5_000))) return 'the session has no Browser button on its rail';
+  const cwd = (await js(`${q(S)}.dataset.cwd`)) as string;
+  const home = process.env.HOME ?? process.env.USERPROFILE ?? '';
+  if (!home || !isSameOrInside(cwd, home)) return 'the session folder is not in the demo home';
+  const git = (...args: string[]) => execFileSync('git', args, { cwd, encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+  if (git('remote')) return 'the demo repository has a remote already';
+  if (!(await js(`!!${q(P)}`))) await js(`${rail}.click()`);
+  const empty = q(`${P} [data-web-preview-empty]`);
+  const tabs = `document.querySelectorAll(${JSON.stringify(`${P} [data-web-preview-tabs] [data-browser-tab]`)}).length`;
+  const newTab = async () => {
+    const before = (await js(tabs)) as number;
+    await js(`${q(`${P} [data-browser-new-tab]`)}.click()`);
+    return waitInPage(win, `${tabs} === ${before + 1} && ${empty} && !${empty}.hasAttribute('data-new-tab-waiting')`, 3_000);
+  };
+  if (!(await waitInPage(win, q(`${P} [data-browser-new-tab]`), 3_000))) return 'the Browser button did not open the panel';
+
+  const branch = git('symbolic-ref', '--short', 'HEAD');
+  // The fake gh has a pull request on this one.
+  const pushed = 'feat/issue-start';
+  const pages = session.fromPartition(WEB_PREVIEW_PARTITION);
+  const asked: string[] = [];
+  try {
+    if (!(await newTab())) return 'no new tab in the session';
+    if (await js(`!!${q(`${P} [data-repo-tile]`)}`)) return 'a new tab shows a repository without a remote';
+    git('remote', 'add', 'origin', 'https://smoke:smoke-token@github.com/smoke-owner/smoke-repo.git');
+    git('switch', '-q', '-c', pushed);
+    git('update-ref', `refs/remotes/origin/${pushed}`, 'HEAD');
+    if (!(await newTab())) return 'no second new tab in the session';
+    const tile = (kind: string) => q(`${P} [data-new-tab-repo] [data-repo-tile="${kind}"]`);
+    if (!(await waitInPage(win, tile('github'), 3_000))) return 'the new tab shows no repository';
+    if (!(await waitInPage(win, tile('branch'), 20_000))) return 'the new tab shows no branch';
+    const urls = (await js(`[...document.querySelectorAll(${JSON.stringify(`${P} [data-repo-tile]`)})].map((t) => t.dataset.repoUrl)`)) as string[];
+    if (urls[0] !== 'https://github.com/smoke-owner/smoke-repo' || urls.at(-1) !== `https://github.com/smoke-owner/smoke-repo/tree/${pushed}`) return `the tiles open ${urls.join(', ')}`;
+    if (await js(`${q(P)}.outerHTML.includes('smoke-token')`)) return 'the panel holds the token of the remote';
+    for (const size of ['side', 'half']) {
+      const button = q(`${P} [data-web-preview-size="${size}"]`);
+      if (await js(`!!${button}`)) await js(`${button}.click()`);
+      await deps.shot(`browser-repository-${size}`);
+    }
+    pages.protocol.handle('https', (request) => {
+      asked.push(request.url);
+      return new Response('<title>Smoke repository</title><h1>Repository</h1>', { headers: { 'content-type': 'text/html' } });
+    });
+    const count = (await js(tabs)) as number;
+    await js(`${tile('github')}.click()`);
+    if (!(await waitInPage(win, `!${empty} && ${q(`${P} [data-browser-address]`)}.value.replace(/\\/$/, '') === 'github.com/smoke-owner/smoke-repo'`, 5_000))) return 'the tile did not open the repository';
+    if (!(await until(() => pageWithTitle('Smoke repository') !== undefined, 10_000))) return `the repository did not load (asked: ${asked.join(', ')})`;
+    if ((await js(tabs)) !== count) return 'the repository did not open in the same tab';
+    return `ok: no remote, no tiles; ${urls.length} tiles with one, without its token, and the repository loaded in the tab`;
+  } finally {
+    if (pages.protocol.isProtocolHandled('https')) pages.protocol.unhandle('https');
+    if (git('symbolic-ref', '--short', 'HEAD') !== branch) {
+      git('switch', '-q', branch);
+      git('branch', '-q', '-D', pushed);
+    }
+    if (git('remote')) git('remote', 'remove', 'origin');
+    await js(`${q(`${P} [data-web-preview-size="side"]`)}?.click(); ${q(`${P} [data-web-preview-close]`)}?.click()`);
+  }
 }
 
 function escape(win: BrowserWindow): void {

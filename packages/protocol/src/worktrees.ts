@@ -17,6 +17,14 @@ export const WorktreePullRequest = z.object({
 });
 export type WorktreePullRequest = z.infer<typeof WorktreePullRequest>;
 
+/** A checkout's repository on the web (`repoWebPage`), and its branch's page. */
+export const RepoPages = z.object({
+  repo: z.object({ name: z.string(), url: z.string(), github: z.boolean() }),
+  /** The branch checked out, when it is on GitHub and isn't the default one. */
+  branch: z.object({ name: z.string(), url: z.string() }).nullable(),
+});
+export type RepoPages = z.infer<typeof RepoPages>;
+
 /** One entry of `git worktree list`, with what it takes to decide whether it can go. */
 export const WorktreeEntry = z.object({
   path: z.string(),

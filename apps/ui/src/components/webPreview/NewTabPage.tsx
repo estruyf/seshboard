@@ -1,4 +1,4 @@
-import { Copy, ExternalLink, Folder, History, Trash2 } from 'lucide-react';
+import { Copy, ExternalLink, Folder, FolderGit2, GitBranch, GitPullRequest, History, Trash2 } from 'lucide-react';
 import { useState } from 'react';
 import type { BrowserBookmark } from '@seshboard/protocol/client';
 import { shortUrl } from '@seshboard/protocol/client';
@@ -12,17 +12,50 @@ import { Menu, type MenuEntry } from '../Menu.tsx';
 import { bookmarksFor, type BookmarkGroup } from './bookmarks.ts';
 import { TabIcon } from './BrowserPane.tsx';
 import { BROWSER_OWNER, tabName } from './browserTabs.ts';
-import { FavoriteTiles, menuAt } from './FavoriteTiles.tsx';
+import { FavoriteTiles, menuAt, TILE } from './FavoriteTiles.tsx';
+import { GitHubIcon } from '../GitHubIcon.tsx';
+import type { RepoTile } from './repoTiles.ts';
+import type { RepoSection } from './useRepoTiles.ts';
 
 /** How many closed tabs a new tab lists. */
 const RECENT = 5;
 
+const REPO_ICON: Record<RepoTile['kind'], typeof FolderGit2 | typeof GitHubIcon> = { github: GitHubIcon, repo: FolderGit2, pr: GitPullRequest, branch: GitBranch };
+
+/** The session's repository, pull request and branch, one row above the favourites. Three columns at any width, so the row never wraps; the repository's is twice as wide, for its whole name. */
+function RepoTiles({ section, onOpen }: { section: RepoSection; onOpen(url: string): void }) {
+  if (!section.tiles.length && section.state !== 'late') return null;
+  return (
+    <section aria-label={section.title} aria-hidden={section.tiles.length ? undefined : true} className={`w-full ${section.tiles.length ? '' : 'invisible'}`} data-new-tab-repo={section.state}>
+      <h2 className="mb-2 truncate text-meta font-semibold text-muted">{section.title}</h2>
+      <div className={`grid gap-2 ${section.tiles[1]?.kind === 'pr' || section.tiles[1]?.kind === 'branch' || section.tiles.length < 2 ? 'grid-cols-[2fr_1fr_1fr]' : 'grid-cols-3'}`}>
+        {section.tiles.map((tile) => {
+          const Icon = REPO_ICON[tile.kind];
+          return (
+            <button key={tile.url} type="button" onClick={() => onOpen(tile.url)} aria-label={tile.label} data-tooltip={`${tile.label}\n${shortUrl(tile.url)}`} className={TILE} data-repo-tile={tile.kind} data-repo-url={tile.url}>
+              <Icon size={20} aria-hidden className="shrink-0" />
+              <span className="w-full truncate text-center">{tile.name}</span>
+            </button>
+          );
+        })}
+        {/* The room of a row that may still come. */}
+        {!section.tiles.length && (
+          <div className={TILE}>
+            <span className="size-5" />
+            <span>&nbsp;</span>
+          </div>
+        )}
+      </div>
+    </section>
+  );
+}
+
 /**
- * What a new tab offers under its address bar: your favourites as tiles, then bookmarks (this session's project
+ * What a new tab offers under its address bar: the session's repository (`repo`), your favourites as tiles, then bookmarks (this session's project
  * first, then everywhere's, each by folder), then the tabs closed lately. `onOpen` loads a page; `onFavorite` opens a
  * favourite (its own tab in the Browser view). Nothing to offer, nothing.
  */
-export function NewTabSections({ owner, onOpen, onFavorite }: { owner: string; onOpen(url: string): void; onFavorite(url: string): void }) {
+export function NewTabSections({ owner, repo, onOpen, onFavorite }: { owner: string; repo?: RepoSection; onOpen(url: string): void; onFavorite(url: string): void }) {
   const project = useSessions((s) => (owner === BROWSER_OWNER ? null : (s.sessions.get(owner)?.projectRoot ?? null)));
   const projectName = useProjects((s) => (project ? (s.projects.get(project)?.name ?? basename(project)) : null));
   const bookmarks = useBrowserBookmarks((s) => s.bookmarks);
@@ -73,6 +106,7 @@ export function NewTabSections({ owner, onOpen, onFavorite }: { owner: string; o
     );
   return (
     <div className="flex w-full max-w-xl flex-col gap-5 text-left" data-new-tab-sections="">
+      {repo && <RepoTiles section={repo} onOpen={onOpen} />}
       <FavoriteTiles onOpen={onFavorite} />
       {groups(projectName ? `For ${projectName}` : 'Bookmarks', own, 'project')}
       {groups(own.length ? 'Everywhere' : 'Bookmarks', everywhere, 'everywhere')}

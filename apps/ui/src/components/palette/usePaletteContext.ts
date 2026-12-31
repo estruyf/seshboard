@@ -77,12 +77,13 @@ function useGitState(cwd: string | null, busy: boolean, readOnly: boolean): Pale
       client.call('worktree.status', { cwd }),
       client.call('git.changes', { cwd, base: 'uncommitted' }),
       client.call('git.github', { cwd }).catch(() => null),
+      client.call('git.pages', { cwd }).catch(() => null),
       // gh's list is cached in the engine, so this is quick after the first time.
       client.call('git.prFor', { cwd }).catch(() => ({ pr: null })),
       // A recent read is reused, so this is quick while the git button shows them.
       client.call('git.prChecks', { cwd }).catch(() => ({ checks: null })),
     ]).then(
-      ([status, changes, github, { pr }, { checks }]) => {
+      ([status, changes, github, pages, { pr }, { checks }]) => {
         if (cancelled) return;
         const plan = planGit(status, busy, readOnly);
         setGit({
@@ -91,6 +92,7 @@ function useGitState(cwd: string | null, busy: boolean, readOnly: boolean): Pale
           hasRemote: status.hasRemote,
           prBlocked: plan.blocked.pr,
           github: github !== null,
+          repoUrl: pages?.repo.url ?? null,
           pr: pr?.state === 'open' ? { number: pr.number, url: pr.url } : null,
           pullable: plan.blocked.pull === null,
           failingChecks: checks?.checks.filter((check) => check.bucket === 'fail').length ?? 0,

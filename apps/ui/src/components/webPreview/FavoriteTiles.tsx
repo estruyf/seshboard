@@ -112,6 +112,9 @@ export function FavoriteBar() {
   );
 }
 
+/** A new tab's tile: an icon with a name under it. */
+export const TILE = 'flex min-w-0 flex-col items-center gap-1.5 rounded-lg bg-text/6 px-2 py-3 text-ui text-text hover:bg-border/45';
+
 /** The favourites as tiles with their names, for a new tab and the empty Browser view: a click opens one (`onOpen`), a right click shows its menu. None, nothing. */
 export function FavoriteTiles({ onOpen }: { onOpen(url: string): void }) {
   const favorites = useBrowserFavorites((s) => s.favorites);
@@ -128,7 +131,7 @@ export function FavoriteTiles({ onOpen }: { onOpen(url: string): void }) {
             onClick={() => onOpen(favorite.url)}
             onContextMenu={(e) => setMenu({ ...menuAt(e), favorite })}
             data-tooltip={`${favorite.title}\n${shortUrl(favorite.url)}`}
-            className="flex min-w-0 flex-col items-center gap-1.5 rounded-lg bg-text/6 px-2 py-3 text-ui text-text hover:bg-border/45"
+            className={TILE}
             data-browser-favorite={favorite.url}
           >
             <TabIcon tab={favorite} size={20} />

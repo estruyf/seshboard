@@ -1194,6 +1194,7 @@ export const COMMANDS: PaletteCommand[] = [
 
   // The folder is a git repository
   { id: 'commit', title: 'Commit…', group: 'git', icon: GitCommitHorizontal, keywords: 'git message', when: (ctx) => inGit(ctx) && ctx.git!.changed > 0, run: (api) => api.sessionRequest('commit') },
+  { id: 'open-repository', title: 'Open repository', group: 'git', icon: FolderGit2, keywords: 'git github gitlab repo page web browser view', when: (ctx) => inGit(ctx) && ctx.git!.repoUrl !== null, run: (api, ctx) => api.openUrl(ctx.git!.repoUrl!) },
   {
     id: 'create-pr',
     // Once the branch has an open pull request, the same command opens it.
