@@ -1719,6 +1719,15 @@ export function runPhoneCanvasSendStep(shotBoth: (win: BrowserWindow, name: stri
         const frame = (await js("(() => { const r = document.querySelector('[data-remote-canvas-frame]').getBoundingClientRect(); return { x: r.left, y: r.top }; })()")) as Point;
         await tapAt(win.webContents.debugger, { x: Math.round(frame.x + inside.x), y: Math.round(frame.y + inside.y) });
       };
+      // The canvas's page loads before Chromium has a frame of it on screen, and until then a tap there goes to the app
+      // around it. So first taps on its status line, which does nothing, until the page hears one.
+      await there("addEventListener('click', () => (document.body.dataset.heard = 'yes'), { once: true, capture: true }); 0");
+      let heard = false;
+      for (const end = Date.now() + 10_000; !heard && Date.now() < end; heard = Boolean(await there("document.body.dataset.heard === 'yes'"))) {
+        await tapThere('status');
+        await new Promise((resolve) => setTimeout(resolve, 100));
+      }
+      if (!heard) return 'a tap on the canvas does not reach its page';
       await tapThere('save');
       const sheet = "document.querySelector('[data-remote-sheet=\"canvas-send\"]')";
       if (!(await waitInPage(win, `!!${sheet}`, 8_000))) return `a tap on Save did not ask on the phone: ${await status()}`;
