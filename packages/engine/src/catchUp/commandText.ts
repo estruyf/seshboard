@@ -1,4 +1,4 @@
-import { commandLabel } from '@seshboard/protocol';
+import { commandLabel, doublesLast, inflectSentence } from '@seshboard/protocol';
 import { isTestCommand } from './testCommands.ts';
 import { oneLine, type ToolCall } from './turn.ts';
 
@@ -11,34 +11,33 @@ import { oneLine, type ToolCall } from './turn.ts';
 /** Past tenses that don't add -ed. */
 const IRREGULAR: Record<string, string> = {
   begin: 'began', build: 'built', do: 'did', find: 'found', get: 'got', give: 'gave', keep: 'kept', make: 'made', put: 'put',
-  read: 'read', rebuild: 'rebuilt', redo: 'redid', rerun: 'reran', 're-run': 're-ran', rewrite: 'rewrote', run: 'ran', send: 'sent',
+  read: 'read', run: 'ran', send: 'sent',
   set: 'set', split: 'split', take: 'took', undo: 'undid', write: 'wrote', see: 'saw', spin: 'spun', hide: 'hid', bring: 'brought',
+  choose: 'chose', cut: 'cut', draw: 'drew', drive: 'drove', forget: 'forgot', go: 'went', lay: 'laid', let: 'let', overwrite: 'overwrote',
+  quit: 'quit', shrink: 'shrank', shut: 'shut', teach: 'taught', tear: 'tore', tell: 'told', understand: 'understood', unset: 'unset',
 };
-/** Longer verbs that double their last letter, which the one-syllable rule below doesn't catch. */
-const DOUBLING = new Set(['commit', 'submit', 'admit', 'forget', 'quit', 'equip', 'refer', 'prefer', 'occur', 'control']);
-/** One syllable ending in one vowel and one consonant doubles it: stop, tag, grep (not fix, show, say). */
-const SHORT_CVC = /^[^aeiou]*[aeiou][^aeiouwxy]$/;
-/** Words a description can start with that aren't verbs ("Only…", "Also…", "TypeScript check"). */
-const NOT_VERBS = /^(only|also|then|now|just|still|again|first|next|finally|the|a|an|and|all|both|some|this|that|these|those|my|our|new|\w+ly|\w+ed)$/;
 
 /**
  * "Run the tests" as "Ran the tests": Claude starts a command's description with a verb ("Install package
- * dependencies"), put in the past tense for "What it did". Left as written when it doesn't start with one.
+ * dependencies"), put in the past tense for "What it did". Left as written when its verbs aren't certain.
  */
 export function pastTense(description: string): string {
-  const match = /^([A-Za-z][a-z]*(?:-[a-z]+)?)\b(.*)$/s.exec(description);
-  if (!match) return description;
-  const [, word, rest] = match as unknown as [string, string, string];
+  return inflectSentence(description, pastOf);
+}
+
+/** run → ran, copy → copied, commit → committed, re-run → re-ran. Keeps the word's capitalisation. */
+function pastOf(word: string): string {
+  const hyphen = word.lastIndexOf('-') + 1;
+  if (hyphen > 0) return word.slice(0, hyphen) + pastOf(word.slice(hyphen));
   const verb = word.toLowerCase();
-  if (NOT_VERBS.test(verb)) return description;
-  let past = IRREGULAR[verb];
+  let past = IRREGULAR[verb] ?? (verb.startsWith('re') && IRREGULAR[verb.slice(2)] ? `re${IRREGULAR[verb.slice(2)]}` : undefined);
   if (!past) {
     if (verb.endsWith('e')) past = `${verb}d`;
     else if (/[^aeiou]y$/.test(verb)) past = `${verb.slice(0, -1)}ied`;
-    else if (DOUBLING.has(verb) || SHORT_CVC.test(verb)) past = `${verb}${verb.at(-1)}ed`;
+    else if (doublesLast(verb)) past = `${verb}${verb.at(-1)}ed`;
     else past = `${verb}ed`;
   }
-  return `${word[0] === word[0]!.toUpperCase() ? past[0]!.toUpperCase() + past.slice(1) : past}${rest}`;
+  return word[0] === word[0]!.toUpperCase() ? past[0]!.toUpperCase() + past.slice(1) : past;
 }
 
 /** "Run Vitest" as "run Vitest", for the middle of a sentence; "TypeScript check" and "CI" keep their capitals. */

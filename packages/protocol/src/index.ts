@@ -54,6 +54,7 @@ export * from './lineTransport.ts';
 export * from './paths.ts';
 export * from './modelMenu.ts';
 export * from './commandLabel.ts';
+export * from './stepVerbs.ts';
 export * from './memory.ts';
 export * from './memoryText.ts';
 export * from './sideQuestions.ts';

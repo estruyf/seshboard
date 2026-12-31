@@ -276,6 +276,12 @@ describe('the fallback summary', () => {
     expect(pastTense('Narrow the header padding')).toBe('Narrowed the header padding');
     expect(pastTense('Stop the dev server')).toBe('Stopped the dev server');
     expect(pastTense('Only list staged files')).toBe('Only list staged files');
+    expect(pastTense('Build, install and run the app')).toBe('Built, installed and ran the app');
+    expect(pastTense('Build/install the app')).toBe('Built/installed the app');
+    expect(pastTense('Re-run the tests')).toBe('Re-ran the tests');
+    expect(pastTense('Render the page')).toBe('Rendered the page');
+    expect(pastTense('Build the app and run tests')).toBe('Build the app and run tests');
+    for (const text of ['npm test', 'Voer de tests uit', 'Test results summary']) expect(pastTense(text)).toBe(text);
     expect(ranLine(call({ command: 'cd apps/ui && npx vitest run' }))).toBe('Ran the tests');
     expect(ranLine(call({ command: `node -e "const pkg = require('./package.json'); console.log(pkg.version)"` }))).toBe('Ran a Node script');
     expect(failedLine(call({ command: `awk -F, '{ total += $3 } END { print total }' apps/ui/src/data/usage.csv` }))).toBe('An awk command failed');
