@@ -195,6 +195,8 @@ export async function runNavRailLayoutStep(win: BrowserWindow, deps: NavRailSmok
     return `ok: 52px, ${rail.items.join(', ')} between New session and Settings, ${count} on Sessions, Upcoming and Activity with their project filters in the panel, Settings with its sections there`;
   } finally {
     deps.host(waiting, folder.path, 'closed');
+    // Its row goes a moment later, and the next step counts the rows.
+    await waitInPage(win, `!document.querySelector('[data-session-list] [data-session-id="${waiting}"]')`, 5_000);
     folder.remove();
     await home(win, deps);
   }
