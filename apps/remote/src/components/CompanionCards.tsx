@@ -165,6 +165,9 @@ function PhoneCard({ client, companionId, card, onOpenSession, onReview }: { cli
   );
 }
 
+/** Longer than the 10 minutes a try gets on the computer, after its sources are tested, so its own words say what went wrong. */
+const TRY_CALL = { timeoutMs: 720_000 };
+
 /** The duty sheet: the proposal, Try it now with what you would get, and Save. */
 export function PhoneDutySheet({ client, companionId, proposal, onClose, onSaved }: { client: Client; companionId: string; proposal: PhoneProposal; onClose: () => void; onSaved: () => void }) {
   const [run, setRun] = useState<RemoteDutyRun | null>(null);
@@ -173,7 +176,7 @@ export function PhoneDutySheet({ client, companionId, proposal, onClose, onSaved
     if (busy) return;
     setBusy('try');
     try {
-      setRun((await client.call('companion.tryDuty', { id: companionId, proposal: proposal.raw })).run);
+      setRun((await client.call('companion.tryDuty', { id: companionId, proposal: proposal.raw }, TRY_CALL)).run);
     } catch (e) {
       toast(`Could not try it: ${(e as Error).message}`, { tone: 'error' });
     } finally {
