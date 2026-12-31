@@ -238,6 +238,7 @@ const CompanionCardSchema = z.object({
   ref: z.string().nullable(),
   tokens: z.number().nullable(),
   visual: z.object({ title: z.string() }).optional(),
+  answer: z.literal(true).optional(),
 });
 const SourceStatusSchema = z.object({ state: z.enum(['ok', 'key-missing', 'signed-out', 'failed', 'off', 'unknown']), word: z.string(), detail: z.string().nullable(), checkedAt: z.number().nullable() });
 const SourceToolSchema = z.object({ name: z.string(), description: z.string().nullable(), group: z.enum(SOURCE_LEVELS) });
@@ -248,7 +249,7 @@ const SourceOptionSchema = z.object({ kind: z.enum(SOURCE_KINDS), ref: z.string(
 const SourceReposSchema = z.object({ reach: z.enum(REPO_REACHES), names: z.array(z.string().max(200)).max(MAX_SOURCE_REPOS) });
 /** One of a companion's sources as Settings shows it (`SourceView`). */
 const SourceViewSchema = SourceOptionSchema.extend({ id: z.string(), on: z.boolean(), level: z.enum(SOURCE_LEVELS), notes: z.string(), tools: z.record(z.string(), z.boolean()).optional(), repos: SourceReposSchema.optional(), kindWord: z.string(), usedBy: z.array(z.object({ id: z.string(), name: z.string() })) });
-const DutyRunSchema = z.object({ at: z.number(), kind: z.enum(['run', 'try']), result: z.enum(['found', 'nothing', 'failed']), summary: z.string(), tokens: z.number().nullable(), error: z.string().optional(), ms: z.number().optional(), card: z.object({ title: z.string(), line: z.string(), visual: z.string().optional() }).nullable().optional(), session: z.string().optional(), waits: z.boolean().optional() });
+const DutyRunSchema = z.object({ at: z.number(), kind: z.enum(['run', 'try']), result: z.enum(['found', 'nothing', 'failed']), summary: z.string(), tokens: z.number().nullable(), error: z.string().optional(), ms: z.number().optional(), card: z.object({ title: z.string(), line: z.string(), visual: z.string().optional(), answer: z.literal(true).optional() }).nullable().optional(), session: z.string().optional(), waits: z.boolean().optional() });
 const DutyWhenSchema = z.union([z.object({ kind: z.literal('brief'), days: z.array(z.number().int().min(0).max(6)).max(7).optional() }), z.object({ kind: z.literal('at'), rule: BriefRuleSchema }), z.object({ kind: z.literal('every'), hours: z.number().int().min(MIN_DUTY_HOURS).max(MAX_DUTY_HOURS) }), z.object({ kind: z.literal('event'), event: z.enum(DUTY_EVENTS), schedule: z.object({ id: z.string().min(1).max(100), name: z.string().max(200) }).optional() })]);
 /** A duty as Save takes it (`CompanionDuty` without its runs). */
 const DutyInputSchema = z.object({ id: z.string().max(100).optional(), name: z.string().min(1).max(MAX_DUTY_NAME), sentence: z.string().min(1).max(MAX_DUTY_SENTENCE), when: DutyWhenSchema, sources: z.array(z.string().max(100)).max(20), outcome: z.enum(DUTY_OUTCOMES), on: z.boolean().optional() });
@@ -2133,8 +2134,8 @@ export const contract = {
     'companions.cardAction': { params: z.object({ id: z.string().min(1).max(100), cardId: z.string().min(1).max(100), action: z.enum(CARD_ACTIONS), item: z.number().int().min(0).max(50).optional() }), result: z.object({}) },
     /** Its cards in its chat (the brief, events, what it did on its own, drafts, notices), newest first. */
     'companions.cards': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ cards: z.array(CompanionCardSchema) }) },
-    /** The visual on one of its cards, as the session drew it; null when it has none. */
-    'companions.cardVisual': { params: z.object({ id: z.string().min(1).max(100), cardId: z.string().min(1).max(100) }), result: z.object({ visual: z.object({ code: z.string(), title: z.string() }).nullable() }) },
+    /** What one of its cards shows under its line: a session's answer or a visual it drew, in order; empty for none. */
+    'companions.cardParts': { params: z.object({ id: z.string().min(1).max(100), cardId: z.string().min(1).max(100) }), result: z.object({ parts: z.array(z.union([z.object({ kind: z.literal('text'), text: z.string() }), z.object({ kind: z.literal('visual'), code: z.string(), title: z.string() })])) }) },
     /** Runs its brief now (Run it now): null when it ran, else why it couldn't (paused, Do not disturb, a usage limit). */
     'companions.lookNow': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ held: z.string().nullable() }) },
     /** Answers a suggestion: Start sends it to the companion, Not now and Never put it away. */

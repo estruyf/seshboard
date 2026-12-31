@@ -2411,7 +2411,7 @@ describe('Companions: duties', () => {
       sources: sourcesDeps(),
       scheduleOf: (id) => (id === 'briefing' ? 'daily' : id === 'other' ? 'else' : null),
       latestOfSchedule: () => 'briefing',
-      visualOf: async (id) => (id === 'briefing' ? { code: '<svg><title>x</title></svg>', title: 'build_times' } : null),
+      visualOf: async (id) => (id === 'briefing' ? { kind: 'visual', code: '<svg><title>x</title></svg>', title: 'build_times' } : null),
       runWork: async (companion, sessionId, prompt) => {
         prompts.push(prompt);
         const outside = await ctx.companions.run(companion.id, sessionId, 'duty_result', { found: true, summary: 'x', visual_from: 'elsewhere' }, 'work');
@@ -2449,11 +2449,41 @@ describe('Companions: duties', () => {
     expect(card).toMatchObject({ title: 'Briefing', visual: { title: 'build_times' }, actions: [{ kind: 'open-session', arg: 'briefing' }, { kind: 'later' }] });
     expect(JSON.stringify(card)).not.toContain('<svg>');
     await companions.cardAction(id, card!.id, 'later');
-    expect(companions.cardVisual(id, card!.id)).toEqual({ code: '<svg><title>x</title></svg>', title: 'build_times' });
-    expect(companions.cardVisual('someone-else', card!.id)).toBeNull();
+    expect(companions.cardParts(id, card!.id)).toEqual([{ kind: 'visual', code: '<svg><title>x</title></svg>', title: 'build_times' }]);
+    expect(companions.cardParts('someone-else', card!.id)).toEqual([]);
     // Found: what you ask in that session afterwards doesn't run it again.
     await turn('briefing');
     expect(prompts).toHaveLength(2);
+  });
+
+  it('shows a session’s whole answer on the card, and tells the run which one it took', async () => {
+    const said: string[] = [];
+    const parts = [{ kind: 'visual' as const, code: '<svg></svg>', title: 'steps' }, { kind: 'text' as const, text: '### Report\n\nAll steps passed.' }];
+    const ctx = setup({
+      sources: sourcesDeps(),
+      answerOf: async (id, start) => (id === 'briefing' && (!start || start === '### Report') ? parts : null),
+      runWork: async (companion, sessionId, prompt) => {
+        expect(prompt).toContain('answer_from');
+        const report = (args: Record<string, unknown>) => ctx.companions.run(companion.id, sessionId, 'duty_result', { found: true, summary: 'passed', title: 'Report', line: 'All good.', ...args }, 'work');
+        expect((await report({ answer_from: 'elsewhere' })).error).toBe(true);
+        for (const answer_start of ['Nobody said this', '### Report']) said.push((await report({ answer_from: 'briefing', answer_start })).text);
+        return { tokens: 1, error: null };
+      },
+    });
+    const { companions, sessions } = ctx;
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    sessions.set('briefing', { projectRoot: APP.root, title: 'Daily report', profileId: null });
+    sessions.set('elsewhere', { projectRoot: '/not/its/project', title: 'Private', profileId: null });
+    const dutyId = companions.saveDuty(id, { name: 'Report', sentence: 'do the daily report', when: { kind: 'every', hours: 2 }, sources: [], outcome: 'tell' });
+    const run = await companions.runDuty(id, { ...companions.infos()[0]!.duties[0]!, id: dutyId }, 'run');
+    expect(said[0]).toContain('without the session’s answer');
+    expect(said[1]).toContain('begins “### Report All steps passed.”');
+    expect(run.card).toEqual({ title: 'Report', line: 'All good.', answer: true });
+    const [card] = companions.cards(id);
+    expect(card).toMatchObject({ answer: true, actions: [{ kind: 'open-session', arg: 'briefing' }, { kind: 'later' }] });
+    // The answer is kept apart: the cards are sent often.
+    expect(JSON.stringify(card)).not.toContain('All steps passed.');
+    expect(companions.cardParts(id, card!.id)).toEqual(parts);
   });
 
   it('says a session stopped without its result, sends it Try again from the card or the chat, and then brings the result, also for a duty at a time', async () => {

@@ -641,6 +641,7 @@ function TryBox({ run }: { run: DutyRun }) {
         <div className="rounded-lg bg-text/5 px-3 py-2" data-companion-duty-try-card>
           <p className="text-ui font-semibold text-text">{run.card.title}</p>
           <p className="text-ui text-muted">{run.card.line}</p>
+          {run.card.answer && <p className="text-meta text-muted">With the session’s full answer.</p>}
           {run.card.visual && <p className="text-meta text-muted">With the visual “{visualTitle(run.card.visual)}”.</p>}
         </div>
       ) : run.result === 'nothing' ? (

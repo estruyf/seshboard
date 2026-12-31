@@ -37,7 +37,7 @@ export interface DutyRun {
   /** How long it took, in milliseconds (a try's header says it). */
   ms?: number;
   /** What it would show you: the card's title and line (a try's dashed box), when it found something. */
-  card?: { title: string; line: string; visual?: string } | null;
+  card?: { title: string; line: string; visual?: string; answer?: true } | null;
   /** The session it was about: once it found something there, that session's later turns don't run it again. */
   session?: string;
   /** That session stopped before it had its result (its card says why): its next turn runs the duty again. */
@@ -186,7 +186,7 @@ export function dutyPrompt(input: { companion: string; duty: Pick<CompanionDuty,
     input.sources.some((s) => s.name === GITHUB_NAME) ? githubHint(input.github ?? { repos: [], readAll: false }) : '',
     input.session ? `It is about this session, which finished: ${input.session.id} “${input.session.title}”. Read it with read_session.` : '',
     outcome[input.duty.outcome],
-    'When a session you report on drew a chart or another visual with the user’s numbers, give its id as visual_from in duty_result: the card then shows that visual under your line, so don’t repeat all its numbers.',
+    'When a session already did what this duty asks for, or you pass on what a session said, the user wants that answer itself, not a summary: give its id as answer_from in duty_result. The card shows its whole last answer, chart included, so keep line to one short sentence. If it went on since, add answer_start. For only a chart it drew, use visual_from instead.',
     'When a session you should report on stopped before it had its result (it waits for the user, or it failed), that is news, never “nothing new”: report found true, say in the card what it waits for or what went wrong and what the user does first, and give its id as waiting_session. With retry, the short message that makes it try again (such as “Try again”, or the word it asked for), the card gets a button that sends it. You run again after its next turn.',
     'If a source fails (signed out, a key missing, an error), say so once in duty_result and stop.',
     'Finish with duty_result: found true and a card (title and one line) when there is something new for the user, or found false when there is nothing new. Nothing new sends the user nothing.',
@@ -248,6 +248,8 @@ export const DUTY_TOOL_SPECS: readonly OrchestratorToolSpec[] = [
         summary: { type: 'string', maxLength: 120, description: 'A few words for the duty’s status line, such as “2 overdue” or “nothing new”' },
         title: { type: 'string', maxLength: 200, description: 'With found: the card’s title' },
         line: { type: 'string', maxLength: 500, description: 'With found: the card’s line, what needs the user' },
+        answer_from: { type: 'string', maxLength: 200, description: 'With found: the id of a session in your projects whose whole answer the card shows, with the visuals in it' },
+        answer_start: { type: 'string', maxLength: 200, description: 'With answer_from, when it is not the session’s last answer: the first words of the answer, exactly as written' },
         visual_from: { type: 'string', maxLength: 200, description: 'With found: the id of a session in your projects whose latest visual (a chart it drew) the card shows' },
         waiting_session: { type: 'string', maxLength: 200, description: 'With found: the id of a session in your projects that stopped before it had its result' },
         retry: { type: 'string', maxLength: 60, description: 'With waiting_session: the message that makes it try again, in its language. The user sends it with a button that shows it.' },

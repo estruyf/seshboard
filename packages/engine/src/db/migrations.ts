@@ -1832,9 +1832,9 @@ export const migrations: readonly string[] = [
     PRIMARY KEY (project_root, profile_id)
   );
   `,
-  // v135: the visual (a chart a session drew) on a companion's card, as JSON with its code. Apart from the card, which is
+  // v135: what a companion's card shows of a session (its answer, a chart it drew), as JSON (`CardPart[]`). Apart from the card, which is
   // read and sent often. The session may be gone later: keep it.
   `
-  ALTER TABLE companion_cards ADD COLUMN visual_json TEXT;
+  ALTER TABLE companion_cards ADD COLUMN parts_json TEXT;
   `,
 ];

@@ -1,9 +1,10 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { AlertTriangle, BellRing, CheckCircle2, ChevronDown, ChevronRight, CircleHelp, Clock, FileText, GitPullRequest, Hammer, Info, ListChecks, Moon, Rocket } from 'lucide-react';
-import { visualOf, type CardAction, type CardActionKind, type CardIcon, type CompanionCard, type DutyProposal, type NamedCompanion, type Visual } from '@seshboard/protocol/client';
+import { visualOf, type CardAction, type CardActionKind, type CardIcon, type CardPart, type CompanionCard, type DutyProposal, type NamedCompanion } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { openRow } from '../../state/useRemoteRows.ts';
 import { toast } from '../../state/toastStore.ts';
+import { Markdown } from '../transcript/Markdown.tsx';
 import { VisualBlock } from '../transcript/VisualBlock.tsx';
 import { Button } from '../ui/Button.tsx';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
@@ -118,23 +119,27 @@ function Folded({ companion, card, word, children }: { companion: CardCompanion;
   );
 }
 
-/** The visual on a card (a duty's chart), as the session drew it: its code is loaded when the card shows. */
-function CardVisual({ companion, card }: { companion: NamedCompanion | CardCompanion; card: CompanionCard }) {
+/** What a card shows of a session: its whole answer, or a chart it drew. It is loaded when the card shows. */
+function CardParts({ companion, card }: { companion: NamedCompanion | CardCompanion; card: CompanionCard }) {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
-  const [visual, setVisual] = useState<Visual | null>(null);
+  const [parts, setParts] = useState<CardPart[]>([]);
   useEffect(() => {
     if (!client) return;
     let live = true;
-    void client.call('companions.cardVisual', { id: companion.id, cardId: card.id }).then(({ visual: v }) => live && setVisual(v && visualOf({ widget_code: v.code, title: v.title })), () => {});
+    void client.call('companions.cardParts', { id: companion.id, cardId: card.id }).then((r) => live && setParts(r.parts), () => {});
     return () => {
       live = false;
     };
   }, [client, companion.id, card.id]);
-  if (!visual) return null;
+  if (!parts.length) return null;
   return (
-    <div className="mt-2" data-companion-card-visual>
-      <VisualBlock id={`card:${card.id}`} visual={visual} sessionId={('sessionId' in companion && companion.sessionId) || ''} />
+    <div className="mt-2 flex min-w-0 flex-col gap-3 text-body text-text" data-companion-card-parts={card.answer ? 'answer' : 'visual'}>
+      {parts.map((part, i) => {
+        if (part.kind === 'text') return <Markdown key={i} text={part.text} html />;
+        const visual = visualOf({ widget_code: part.code, title: part.title });
+        return visual && <VisualBlock key={i} id={`card:${card.id}:${i}`} visual={visual} sessionId={('sessionId' in companion && companion.sessionId) || ''} />;
+      })}
     </div>
   );
 }
@@ -175,7 +180,7 @@ export function CompanionCardView({ companion, card }: { companion: NamedCompani
           ))}
         </ul>
       )}
-      {card.visual && !handlers && <CardVisual companion={companion} card={card} />}
+      {(card.visual || card.answer) && !handlers && <CardParts companion={companion} card={card} />}
       {card.footer && <p className="mt-1 text-meta text-muted" data-companion-card-footer>{card.footer}</p>}
     </>
   );
@@ -194,7 +199,7 @@ export function CompanionCardView({ companion, card }: { companion: NamedCompani
     return (
       <Folded companion={companion} card={card} word={word}>
         <p className="text-ui text-muted">{card.line}</p>
-        {card.visual && !handlers && <CardVisual companion={companion} card={card} />}
+        {(card.visual || card.answer) && !handlers && <CardParts companion={companion} card={card} />}
       </Folded>
     );
   }

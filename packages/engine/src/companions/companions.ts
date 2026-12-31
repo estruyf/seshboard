@@ -105,6 +105,7 @@ import {
   type WakeEvent,
   type WakeFire,
   cardText,
+  type CardPart,
   briefDutiesLine,
   briefHeader,
   briefPrompt,
@@ -187,7 +188,7 @@ import {
 import { refusedCall } from '../orchestrator/refusedCall.ts';
 import { AgentWaits, MESSAGES_PER_HOUR, MESSAGES_WITHOUT_YOU, MessageLimits, waitedResult, waitMs, type WaitEnd } from '../orchestrator/agentWaits.ts';
 import { parseRemoteKey, remoteSessionKey } from '../orchestrator/remoteStart.ts';
-import type { CardVisual, CompanionStore, StoredCompanion, StoredCompanionAsk } from './companionStore.ts';
+import type { CompanionStore, StoredCompanion, StoredCompanionAsk } from './companionStore.ts';
 import type { GithubScope } from './ghScope.ts';
 import type { RunScope } from './lookGuard.ts';
 import { companionScopeCheck, OUT_OF_SCOPE_REASON, outsideFileReason, type ScopeCheck } from './scopeGuard.ts';
@@ -244,7 +245,9 @@ export interface CompanionsDeps {
   pr(sessionId: string): { number: number; url: string; state: 'open' | 'merged' | 'closed' } | null;
   catchUp(sessionId: string): CatchUp | null;
   /** The latest visual a session drew, with its code; null for none. */
-  visualOf?(sessionId: string): Promise<CardVisual | null>;
+  visualOf?(sessionId: string): Promise<CardPart | null>;
+  /** A session's answer (`sessionAnswer`): its latest, or the one that has the words of `start`; null for none. */
+  answerOf?(sessionId: string, start: string | null): Promise<CardPart[] | null>;
   /** The schedule that started a session, and the latest session a schedule started; null for none. */
   scheduleOf?(sessionId: string): string | null;
   latestOfSchedule?(scheduleId: string): string | null;
@@ -434,7 +437,7 @@ interface WorkContext {
   reported: number;
   cards: CompanionCard[];
   /** A duty run's duty_result. */
-  result?: { found: boolean; summary: string; title: string; line: string; failed: string; visual?: { sessionId: string } & CardVisual; waits?: { session: string; retry: string } };
+  result?: { found: boolean; summary: string; title: string; line: string; failed: string; shows?: { sessionId: string; answer: boolean; parts: CardPart[] }; waits?: { session: string; retry: string } };
   /** The brief's cards (brief_card), and its duties' results by duty id. */
   items?: CompanionCard['items'];
   /** The brief's duties. */
@@ -506,6 +509,12 @@ export interface RemoteAskEnd {
  * sessions in their projects. Each start asks you on a card in the companion's session; it goes through the same holds
  * as any other (the focus and usage limits), and runs with the project's own mode, model and worktree base.
  */
+
+/** What a card says it shows: a session's answer, or a visual alone by its title (as the card or the run keeps it). */
+const shownOn = <T>(shows: { answer: boolean; parts: readonly CardPart[] }, title: (title: string) => T): { answer?: true; visual?: T } => {
+  const visual = shows.parts.find((p) => p.kind === 'visual');
+  return shows.answer ? { answer: true } : visual?.kind === 'visual' ? { visual: title(visual.title) } : {};
+};
 
 /** A skill's name as Claude Code writes it: letters, digits, dots, dashes and underscores, a plugin's with a colon. */
 const SKILL_REF = /^[\w.-]+(?::[\w.-]+)*$/;
@@ -1992,7 +2001,7 @@ export class Companions {
       tokens: ran.tokens,
       ...(ran.error || context?.failed ? { error: ran.error ?? context?.failed } : missed ? { error: missed } : {}),
       ms: Date.now() - started,
-      card: context?.found ? { title: context.title || duty.name, line: context.line || context.summary, ...(context.visual ? { visual: context.visual.title } : {}) } : null,
+      card: context?.found ? { title: context.title || duty.name, line: context.line || context.summary, ...(context.shows ? shownOn(context.shows, (title) => title) : {}) } : null,
       ...(context?.waits ? { session: context.waits.session, waits: true } : about ? { session: about } : {}),
     };
     if (stored && kind === 'run') {
@@ -2001,7 +2010,7 @@ export class Companions {
       // Something new is a card, also from Run now on a duty in the brief (the brief itself doesn't come here); nothing
       // new is nothing at all.
       if (run.result === 'found') this.closeWaitingCards(id, stored.id);
-      if (run.result === 'found') this.addCard(companion, { kind: 'event', icon: 'duty', title: run.card!.title, line: run.card!.line, actions: [...(context?.waits?.retry ? [{ kind: 'retry' as const, label: `Send “${context.waits.retry}”`, arg: JSON.stringify({ session: context.waits.session, text: context.waits.retry } satisfies CardRetry) }] : []), ...(context?.waits || context?.visual ? [{ kind: 'open-session' as const, label: 'Open session', arg: context.waits?.session ?? context.visual!.sessionId }] : []), { kind: 'later', label: 'Later' }], ref: `duty:${stored.id}`, tokens: ran.tokens }, context?.visual ?? null);
+      if (run.result === 'found') this.addCard(companion, { kind: 'event', icon: 'duty', title: run.card!.title, line: run.card!.line, actions: [...(context?.waits?.retry ? [{ kind: 'retry' as const, label: `Send “${context.waits.retry}”`, arg: JSON.stringify({ session: context.waits.session, text: context.waits.retry } satisfies CardRetry) }] : []), ...(context?.waits || context?.shows ? [{ kind: 'open-session' as const, label: 'Open session', arg: context.waits?.session ?? context.shows!.sessionId }] : []), { kind: 'later', label: 'Later' }], ref: `duty:${stored.id}`, tokens: ran.tokens, ...(context?.shows ? shownOn(context.shows, (title) => ({ title })) : {}) }, context?.shows?.parts);
       // A source failed in the run: it pauses once, until that source works again.
       if (context?.failed && !fresh.paused) {
         const named = sources.find((s) => context.failed.toLowerCase().includes(sourceName(s).replace(/^[/@]/, '').toLowerCase())) ?? sources[0];
@@ -2024,16 +2033,29 @@ export class Companions {
       return { text: 'Kept for the brief.' };
     }
     const from = typeof args.visual_from === 'string' ? args.visual_from.trim() : '';
-    let visual: CardVisual | null = null;
-    if (result.found && from) {
+    const answerFrom = typeof args.answer_from === 'string' ? args.answer_from.trim() : '';
+    let shows: { sessionId: string; answer: boolean; parts: CardPart[] } | null = null;
+    if (result.found && answerFrom) {
       // As read_session: only from a session in its projects.
+      if (!this.reachesSession(companion, answerFrom)) return fail('answer_from is no session in your projects. Call duty_result again with the right id, or without it.');
+      const start = typeof args.answer_start === 'string' && args.answer_start.trim() ? args.answer_start.trim() : null;
+      const parts = (await this.deps.answerOf?.(answerFrom, start).catch(() => null)) ?? null;
+      if (parts) shows = { sessionId: answerFrom, answer: true, parts };
+    }
+    if (result.found && from && !shows) {
       if (!this.reachesSession(companion, from)) return fail('visual_from is no session in your projects. Call duty_result again with the right id, or without it.');
-      visual = (await this.deps.visualOf?.(from).catch(() => null)) ?? null;
+      const visual = (await this.deps.visualOf?.(from).catch(() => null)) ?? null;
+      if (visual) shows = { sessionId: from, answer: false, parts: [visual] };
     }
     const waiting = result.found && typeof args.waiting_session === 'string' ? args.waiting_session.trim() : '';
     if (waiting && !this.reachesSession(companion, waiting)) return fail('waiting_session is no session in your projects. Call duty_result again with the right id, or without it.');
-    work.result = { ...result, ...(visual ? { visual: { sessionId: from, ...visual } } : {}), ...(waiting ? { waits: { session: waiting, retry: cardText(args.retry, 60) } } : {}) };
-    if (result.found && from && !visual) return { text: 'Kept. The user gets your card, but that session has no visual to show. Call duty_result again if your line counted on it.' };
+    work.result = { ...result, ...(shows ? { shows } : {}), ...(waiting ? { waits: { session: waiting, retry: cardText(args.retry, 60) } } : {}) };
+    if (shows?.answer) {
+      const first = shows.parts.find((p) => p.kind === 'text');
+      return { text: `Kept. The user gets your card with that session’s answer, which begins “${cardText(first?.kind === 'text' ? first.text : '', 120)}”. If that is not the answer you mean, call duty_result again with answer_start.` };
+    }
+    if (result.found && answerFrom) return { text: `Kept, without the session’s answer: ${args.answer_start ? 'none of its answers has the words of answer_start' : 'it has no answer yet'}. Call duty_result again if your line counted on it.` };
+    if (result.found && from && !shows) return { text: 'Kept. The user gets your card, but that session has no visual to show. Call duty_result again if your line counted on it.' };
     return { text: result.found ? 'Kept. The user gets your card.' : 'Kept. Nothing new: the user gets no message.' };
   }
 
@@ -2340,15 +2362,15 @@ export class Companions {
     return this.deps.store.cardsOf(id);
   }
 
-  /** The visual on one of its cards (`companions.cardVisual`). */
-  cardVisual(id: string, cardId: string): CardVisual | null {
-    return this.deps.store.cardVisual(id, cardId);
+  /** What one of its cards shows of a session (`companions.cardParts`). */
+  cardParts(id: string, cardId: string): CardPart[] {
+    return this.deps.store.cardParts(id, cardId);
   }
 
   /** Adds a card to its chat, and tells the windows and phones. */
-  addCard(companion: StoredCompanion, card: Omit<CompanionCard, 'id' | 'companionId' | 'at' | 'state' | 'items' | 'footer' | 'tokens'> & Partial<Pick<CompanionCard, 'items' | 'footer' | 'tokens' | 'state'>>, visual: CardVisual | null = null): CompanionCard {
-    const full: CompanionCard = { items: [], footer: null, tokens: null, state: 'open', ...card, ...(visual ? { visual: { title: visual.title } } : {}), id: randomUUID(), companionId: companion.id, at: this.deps.store.clock() };
-    this.deps.store.addCard(full, visual && { code: visual.code, title: visual.title });
+  addCard(companion: StoredCompanion, card: Omit<CompanionCard, 'id' | 'companionId' | 'at' | 'state' | 'items' | 'footer' | 'tokens'> & Partial<Pick<CompanionCard, 'items' | 'footer' | 'tokens' | 'state'>>, parts: readonly CardPart[] = []): CompanionCard {
+    const full: CompanionCard = { items: [], footer: null, tokens: null, state: 'open', ...card, id: randomUUID(), companionId: companion.id, at: this.deps.store.clock() };
+    this.deps.store.addCard(full, parts);
     this.cardsChanged(companion.id);
     return full;
   }

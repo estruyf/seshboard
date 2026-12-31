@@ -70,9 +70,14 @@ export interface CompanionCard {
   ref: string | null;
   /** The tokens it took (the brief's, a run's), or null. */
   tokens: number | null;
-  /** The visual (a chart a session drew) under its line, by its title; its code comes when it shows (`companions.cardVisual`). */
+  /** The visual (a chart a session drew) under its line, by its title; its code comes when it shows (`companions.cardParts`). */
   visual?: { title: string };
+  /** It shows a session's whole answer under its line, its visuals included; it comes when it shows (`companions.cardParts`). */
+  answer?: true;
 }
+
+/** What a card shows under its line, in order: a session's text (Markdown), or a visual it drew (`show_widget`'s input). */
+export type CardPart = { kind: 'text'; text: string } | { kind: 'visual'; code: string; title: string };
 
 /** The most cards a companion keeps: older ones go. */
 export const MAX_CARDS = 200;
