@@ -1611,7 +1611,7 @@ async function chosenProjectChecks(win: BrowserWindow, deps: CompanionsSmoke, ca
   if (!(await waitInPage(win, `${options}.length >= 2`, 3_000))) return 'Add project lists no two projects to pick';
   for (const i of [0, 1]) await js(win, `${options}[${i}].click()`);
   await js(win, `document.activeElement?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))`);
-  if (!(await waitInPage(win, `!document.querySelector('[data-project-multi-search]') && ${rows}.length === 2 && ${rows}.every((r) => r.querySelector('[data-project-icon]') && r.querySelector('[data-tooltip*="/"], [data-tooltip*="\\\\"]') && r.querySelector('[data-chosen-remove][aria-label^="Remove "]'))`, 3_000))) return `two picked projects do not show as rows with an icon, their path and Remove (${String(await js(win, `${rows}.map((r) => r.innerText).join(' | ')`))})`;
+  if (!(await waitInPage(win, `!document.querySelector('[data-project-multi-search]') && ${rows}.length === 2 && ${rows}.every((r) => r.querySelector('[data-project-icon]') && [...r.querySelectorAll('[data-tooltip]')].some((t) => /[\\\\/]/.test(t.dataset.tooltip)) && r.querySelector('[data-chosen-remove][aria-label^="Remove "]'))`, 3_000))) return `two picked projects do not show as rows with an icon, their path and Remove (${String(await js(win, `${rows}.map((r) => r.innerText).join(' | ')`))})`;
   await deps.shotBoth('companion-settings-projects');
   await js(win, `${rows}[0].querySelector('[data-chosen-remove]').click()`);
   if (!(await waitInPage(win, `${rows}.length === 1 && document.activeElement === ${rows}[0].querySelector('[data-chosen-remove]')`, 3_000))) return 'Remove did not take one project off, with the focus on the next row';
