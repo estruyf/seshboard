@@ -28,6 +28,7 @@ import { ProfileMark, ProfileSwitch, profileSwitchMenu, useNewTabMenu } from './
 import { useBrowserProfiles } from '../../state/browserProfilesStore.ts';
 import { BROWSER_OWNER, closeTabButton, sameGroup, tabName, zoomLabel, type BrowserTab } from './browserTabs.ts';
 import { NewTabSections } from './NewTabPage.tsx';
+import { useRepoTiles } from './useRepoTiles.ts';
 import { openFavoriteInTab } from '../../state/browserViewStore.ts';
 import type { ServerOffer } from './serverOffers.ts';
 import { readAddress, type Refusal } from './readAddress.ts';
@@ -933,13 +934,16 @@ function EmptyTab({ tabId, owner, offers, browser }: { tabId: string; owner: str
   };
   const closeHere = offers.find((offer) => offer.closeHere)?.closeHere;
   const [closing, setClosing] = useState(false);
+  const repo = useRepoTiles(owner, browser);
   return (
     <div
       tabIndex={-1}
       // Not for a tile's menu, which is drawn elsewhere in the page but bubbles here.
       onFocus={(event) => browser && event.currentTarget.contains(event.target) && hold(true)}
       onBlur={(event) => !event.currentTarget.contains(event.relatedTarget) && hold(false)}
-      className="absolute inset-0 flex flex-col items-center justify-center-safe gap-3 overflow-y-auto bg-sidebar px-6 py-8 text-center outline-none"
+      // Everything shows at once, when git has said whether there is a repository: it is centred, so a part that came later would move the rest. Clear rather than hidden: the focus and a click land all the same.
+      className={`absolute inset-0 flex flex-col items-center justify-center-safe gap-3 overflow-y-auto bg-sidebar px-6 py-8 text-center outline-none ${repo.state === 'waiting' ? '*:opacity-0' : ''}`}
+      data-new-tab-waiting={repo.state === 'waiting' ? '' : undefined}
       data-web-preview-empty=""
       data-tab-id={tabId}
     >
@@ -985,7 +989,7 @@ function EmptyTab({ tabId, owner, offers, browser }: { tabId: string; owner: str
       )}
       {browser && (
         <div className="mt-3 flex w-full justify-center">
-          <NewTabSections owner={owner} onOpen={(url) => useWebPreview.getState().navigate(tabId, url)} onFavorite={(url) => openFavoriteInTab(tabId, url)} />
+          <NewTabSections owner={owner} repo={repo} onOpen={(url) => useWebPreview.getState().navigate(tabId, url)} onFavorite={(url) => openFavoriteInTab(tabId, url)} />
         </div>
       )}
     </div>

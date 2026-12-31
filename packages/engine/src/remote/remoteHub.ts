@@ -263,7 +263,7 @@ export interface RemoteFromDevice {
 const remoteRelay = ({ id, sessionId, title, text, quoteKey, excerpt, at }: CompanionRelay) => ({ id, sessionId, title, text, quoteKey, excerpt, at });
 
 /** The app's own requests behind the git button, which a computer with Full access may use for a session here (#551). */
-export type SharedGitMethod = 'worktree.status' | 'github.origin' | 'git.sync' | 'git.commitMessage' | 'git.commit' | 'git.prDraft' | 'git.prCreate' | 'git.prFor' | 'git.prReady' | 'git.prChecks' | 'git.prCheckLogs';
+export type SharedGitMethod = 'worktree.status' | 'github.origin' | 'git.sync' | 'git.commitMessage' | 'git.commit' | 'git.prDraft' | 'git.prCreate' | 'git.prFor' | 'git.pages' | 'git.prReady' | 'git.prChecks' | 'git.prCheckLogs';
 /** Runs one for a session: this computer adds the folder it works in, and its project's base branch. */
 export type SharedGit = <M extends SharedGitMethod>(method: M, sessionId: string, params: Omit<ParamsOf<Contract, M>, 'cwd' | 'sessionId' | 'projectBase'>) => Promise<ResultOf<Contract, M>>;
 
@@ -2720,6 +2720,7 @@ export class RemoteHub {
           'started a pull request',
         ),
       'git.prFor': ({ sessionId }) => this.gitFor(device, sessionId, (git) => git('git.prFor', sessionId, {})),
+      'git.pages': ({ sessionId }) => this.gitFor(device, sessionId, (git) => git('git.pages', sessionId, {})),
       'git.prReady': ({ sessionId, number }) => this.gitFor(device, sessionId, (git) => git('git.prReady', sessionId, { number }), `marked pull request #${number} ready`),
       'git.prChecks': ({ sessionId, afterPush }) => this.gitFor(device, sessionId, (git) => git('git.prChecks', sessionId, { afterPush })),
       'git.prCheckLogs': ({ sessionId, checks }) => this.gitFor(device, sessionId, (git) => git('git.prCheckLogs', sessionId, { checks })),

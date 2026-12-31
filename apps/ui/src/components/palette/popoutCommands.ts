@@ -247,6 +247,7 @@ const PLANS: Record<string, Plan> = {
 
   // Git, project actions and the session's terminal.
   commit: 'here',
+  'open-repository': 'here',
   'create-pr': 'here',
   'fix-checks': 'here',
   sync: 'here',

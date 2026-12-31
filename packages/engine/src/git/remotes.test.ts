@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
 import { git } from './gitChanges.ts';
-import { currentGithubName, findCheckout, githubPage, githubRepo, githubRepoFromUrl, githubRepos } from './remotes.ts';
+import { currentGithubName, findCheckout, githubPage, githubRepo, githubRepoFromUrl, githubRepos, repoPages } from './remotes.ts';
 
 describe('githubRepoFromUrl', () => {
   it('reads the forms git accepts for GitHub', () => {
@@ -68,6 +68,44 @@ describe('findCheckout', () => {
     expect(await githubPage(dir)).toEqual({ repo: 'me/fork', url: 'https://github.com/me/fork/tree/feature/l%C3%B8gin' });
     expect(await githubPage(await repoWith('git@gitlab.com:x/y.git'))).toBeNull();
     expect(await githubPage(tmpdir())).toBeNull();
+  });
+
+  it('gives a repository’s pages: origin before upstream, the branch once it is on GitHub', async () => {
+    const dir = await repoWith('https://me:ghp_secret@github.com/Me/App.git', 'git@github.com:acme/app.git');
+    await git(dir, ['switch', '-q', '-c', 'main']);
+    await git(dir, ['-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '-q', '--allow-empty', '-m', 'first']);
+    const repo = { name: 'Me/App', url: 'https://github.com/Me/App', github: true };
+    const pushed = (ref: string) => git(dir, ['update-ref', `refs/remotes/${ref}`, 'HEAD']);
+    await pushed('origin/main');
+    expect(await repoPages(dir)).toEqual({ repo, branch: null });
+    await git(dir, ['switch', '-q', '-c', 'feat/x']);
+    // Not pushed, also when it follows another branch there.
+    await git(dir, ['branch', '-q', '--set-upstream-to=origin/main']);
+    expect(await repoPages(dir)).toEqual({ repo, branch: null });
+    await pushed('r1/feat/x');
+    expect(await repoPages(dir)).toEqual({ repo, branch: { name: 'feat/x', url: 'https://github.com/acme/app/tree/feat/x' } });
+    await pushed('origin/feat/x');
+    expect((await repoPages(dir))?.branch?.url).toBe('https://github.com/Me/App/tree/feat/x');
+    // The remote says which branch is its default one.
+    await git(dir, ['symbolic-ref', 'refs/remotes/origin/HEAD', 'refs/remotes/origin/feat/x']);
+    expect(await repoPages(dir)).toEqual({ repo, branch: null });
+    // A worktree of it is the same repository, on its own branch.
+    await pushed('origin/side');
+    const side = join(dir, 'side');
+    await git(dir, ['worktree', 'add', '-q', '-b', 'side', side]);
+    expect(await repoPages(side)).toEqual({ repo, branch: { name: 'side', url: 'https://github.com/Me/App/tree/side' } });
+    await git(side, ['switch', '-q', '--detach']);
+    expect(await repoPages(side)).toEqual({ repo, branch: null });
+  });
+
+  it('gives no pages without a repository, a remote or a web address', async () => {
+    expect(await repoPages(tmpdir())).toBeNull();
+    expect(await repoPages(await repoWith())).toBeNull();
+    expect(await repoPages(await repoWith('/srv/git/app.git'))).toBeNull();
+    // Another host: its repository, no branch. `insteadOf` counts.
+    const lab = await repoWith('lab:group/app.git');
+    await git(lab, ['config', 'url.git@gitlab.com:.insteadOf', 'lab:']);
+    expect(await repoPages(lab)).toEqual({ repo: { name: 'group/app', url: 'https://gitlab.com/group/app', github: false }, branch: null });
   });
 });
 

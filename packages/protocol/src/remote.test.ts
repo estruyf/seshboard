@@ -68,6 +68,7 @@ describe('the remote contracts', () => {
       'files.search',
       'git.commit',
       'git.commitMessage',
+      'git.pages',
       'git.prCheckLogs',
       'git.prChecks',
       'git.prCreate',

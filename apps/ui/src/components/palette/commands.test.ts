@@ -90,7 +90,7 @@ function context(over: Partial<PaletteContext> = {}): PaletteContext {
 }
 
 /** A clean checkout with a GitHub remote. */
-const GIT: PaletteGit = { changed: 0, unstaged: 0, hasRemote: true, prBlocked: null, github: true, pr: null, pullable: false, failingChecks: 0 };
+const GIT: PaletteGit = { changed: 0, unstaged: 0, hasRemote: true, prBlocked: null, github: true, repoUrl: null, pr: null, pullable: false, failingChecks: 0 };
 const inSession = (session: Partial<PaletteSession> = {}, over: Partial<PaletteContext> = {}) =>
   context({ view: 'session', session: { ...SESSION, ...session }, terminal: { ...context().terminal, owner: 's1', cwd: '/work/app' }, ...over });
 const ids = (ctx: PaletteContext) => visibleCommands(ctx).map((c) => c.id);
@@ -383,7 +383,7 @@ describe('when(): a session is open', () => {
 });
 
 describe('when(): git, actions, terminal, panes', () => {
-  const git = { changed: 0, unstaged: 0, hasRemote: true, prBlocked: null, github: true, pr: null, pullable: false, failingChecks: 0 };
+  const git = { changed: 0, unstaged: 0, hasRemote: true, prBlocked: null, github: true, repoUrl: null, pr: null, pullable: false, failingChecks: 0 };
 
   it('offers git commands in a repository, the ones for changes only with changes', () => {
     expect(groupIds(inSession(), 'git')).toEqual([]);
@@ -405,6 +405,15 @@ describe('when(): git, actions, terminal, panes', () => {
     expect(api.openUrl).toHaveBeenCalledWith('https://github.com/o/r/pull/123');
     command.run!(api, inSession({}, { git }));
     expect(api.sessionRequest).toHaveBeenCalledWith('create-pr');
+  });
+
+  it('opens the repository’s page when a remote says one', () => {
+    expect(groupIds(inSession({}, { git }), 'git')).not.toContain('open-repository');
+    const ctx = inSession({}, { git: { ...git, repoUrl: 'https://github.com/o/r' } });
+    expect(groupIds(ctx, 'git')).toContain('open-repository');
+    const api = { openUrl: vi.fn() } as unknown as PaletteApi;
+    COMMANDS.find((c) => c.id === 'open-repository')!.run!(api, ctx);
+    expect(api.openUrl).toHaveBeenCalledWith('https://github.com/o/r');
   });
 
   it('submits review comments while there are some and the message box is on screen', () => {
@@ -512,7 +521,7 @@ describe('when(): New session and Settings', () => {
 
 describe('arrangeCommands', () => {
   it('puts where you are first, then recently used, then the rest', () => {
-    const ctx = inSession({}, { git: { changed: 1, unstaged: 1, hasRemote: true, prBlocked: null, github: true, pr: null, pullable: false, failingChecks: 0 } });
+    const ctx = inSession({}, { git: { changed: 1, unstaged: 1, hasRemote: true, prBlocked: null, github: true, repoUrl: null, pr: null, pullable: false, failingChecks: 0 } });
     const sections = arrangeCommands(visibleCommands(ctx), ctx, ['theme-dark', 'rename-session', 'unknown'], '');
     expect(sections.map((s) => s.label)).toEqual(['This session', 'Git', 'Recently used', 'Commands']);
     // A recent command already shown for where you are isn't listed twice.

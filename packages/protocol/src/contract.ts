@@ -57,7 +57,7 @@ import { ChangesBase, CheckLog, ChecksFinished, DiffImage, GithubStarStatus, Git
 import { AccessSite, SessionAccess } from './access.ts';
 import { Capabilities } from './capabilities.ts';
 import { WorktreeCleanupChange, WorktreeCleanupPreview, WorktreeCleanupRun, WorktreeCleanupState } from './worktreeCleanupSchema.ts';
-import { WorktreeFacts, WorktreeList, WorktreePullRequest, WorktreeRemoveItem, WorktreeRemoveResult, WorktreeSize } from './worktrees.ts';
+import { RepoPages, WorktreeFacts, WorktreeList, WorktreePullRequest, WorktreeRemoveItem, WorktreeRemoveResult, WorktreeSize } from './worktrees.ts';
 import { BranchDeleteItem, BranchDeleteResult, BranchList } from './branches.ts';
 import { ProfileColor, ProfilesSnapshot } from './profiles.ts';
 import { OptionalProviderSchema, ProviderDetection, ProviderQuota, ProvidersSnapshot, ProviderStatus, SessionProviderSchema } from './providers.ts';
@@ -1539,6 +1539,8 @@ export const contract = {
     'git.switch': { params: z.object({ cwd: AbsolutePath, branch: z.string().min(1).max(250) }), result: z.object({ current: z.string().nullable() }) },
     /** The checkout's page on github.com (at the branch when it is pushed); null when no remote is on GitHub. */
     'git.github': { params: z.object({ cwd: AbsolutePath }), result: z.object({ repo: z.string(), url: z.string() }).nullable() },
+    /** The pages of the checkout's repository on the web, from its remotes and what git knows here (no network). Null when no remote says one. */
+    'git.pages': { params: z.object({ cwd: AbsolutePath }), result: RepoPages.nullable() },
     'git.stage': { params: z.object({ cwd: AbsolutePath, paths: z.array(z.string().max(4096)).max(5000), staged: z.boolean() }), result: z.object({}) },
     /** Puts files back to HEAD. New files go to the Trash. */
     'git.revert': { params: z.object({ cwd: AbsolutePath, paths: z.array(z.string().max(4096)).min(1).max(5000) }), result: z.object({}) },

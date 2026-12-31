@@ -942,6 +942,8 @@ const demoGitCall = async (method: SharedGitMethod, sessionId: string, params: R
     }
     case 'git.prFor':
       return { pr: demoGit.pr ? { ...DEMO_PR, state: 'open', draft: false } : null };
+    case 'git.pages':
+      return { repo: { name: 'acme/harbor-api', url: 'https://github.com/acme/harbor-api', github: true }, branch: { name: CHANGES.branch!, url: `https://github.com/acme/harbor-api/tree/${CHANGES.branch}` } };
     case 'git.prChecks': {
       const check = (name: string, bucket: 'pass' | 'fail', job: number) => ({ name, bucket, workflow: 'CI', description: '', link: `https://github.com/acme/harbor-api/actions/runs/4520/job/${job}`, startedAt: new Date(now - 4 * MINUTE).toISOString(), completedAt: new Date(now - MINUTE).toISOString() });
       return { checks: demoGit.pr ? ({ path: CHANGES.root, branch: CHANGES.branch!, pr: DEMO_PR, checks: [check('test', 'fail', 1), check('lint', 'pass', 2)], summary: 'fail', error: null, at: Date.now() } satisfies PrChecks) : null };

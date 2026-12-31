@@ -32,7 +32,7 @@ import { THEME_NAME_MAX, THEME_TOKENS } from './themeFormat.ts';
 import { CanvasIcon, CanvasState } from './canvases.ts';
 import { PAGE_KEYS, REMOTE_ATTACHMENT_BYTES, REMOTE_CANVAS_BODY_CHARS, REMOTE_CANVAS_UPLOAD_CHARS, REMOTE_CHANGED_FILES, REMOTE_DEVICE_NAME_MAX, REMOTE_FILE_PATHS, REMOTE_GREP_LIMIT, REMOTE_IMAGE_BYTES, REMOTE_MAX_FILES, REMOTE_MAX_IMAGES } from './remoteConstants.ts';
 import { RemoteLimitStanding } from './usageLimit.ts';
-import { WorktreePullRequest } from './worktrees.ts';
+import { RepoPages, WorktreePullRequest } from './worktrees.ts';
 import { UsageBreakdown, UsageGroup, UsagePeriod, UsageRow, UsageSnapshot, WindowCost } from './usage.ts';
 
 /**
@@ -1375,6 +1375,8 @@ export const remoteContract = {
       result: z.object({}),
     },
     'git.prFor': { params: z.object({ sessionId: SessionId }), result: z.object({ pr: WorktreePullRequest.nullable() }) },
+    /** Not there on a Seshboard from before it: the asking computer then shows no repository. */
+    'git.pages': { params: z.object({ sessionId: SessionId }), result: RepoPages.nullable() },
     'git.prReady': { params: z.object({ sessionId: SessionId, number: z.number().int().positive() }), result: z.object({}) },
     /** There is no event for a new read: while some run, the asking computer asks again. */
     'git.prChecks': { params: z.object({ sessionId: SessionId, afterPush: z.boolean().default(false) }), result: z.object({ checks: PrChecks.nullable() }) },

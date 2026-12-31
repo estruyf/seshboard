@@ -1,4 +1,5 @@
-import { git } from './gitChanges.ts';
+import { branchWebUrl, repoWebPage, type RepoPages } from '@seshboard/protocol';
+import { baseBranch, git } from './gitChanges.ts';
 
 /**
  * The GitHub `owner/name` a remote URL points at, lowercased; null for other hosts.
@@ -61,6 +62,35 @@ export async function githubPage(cwd: string): Promise<{ repo: string; url: stri
   const base = `https://github.com/${remote.repo}`;
   const branch = remote.name === upstreamRemote ? upstreamBranch : '';
   return { repo: remote.repo, url: branch ? `${base}/tree/${branch.split('/').map(encodeURIComponent).join('/')}` : base };
+}
+
+/**
+ * The checkout's repository on the web, with its branch's page: `origin`'s (your fork, when there is an `upstream`), else
+ * the first remote's that has one. The branch only when it isn't the default one and git has seen it on a GitHub remote,
+ * so one that was never pushed doesn't land on a 404. Local only: nothing is fetched.
+ */
+export async function repoPages(cwd: string): Promise<RepoPages | null> {
+  // `git remote -v` rather than the config: it applies `insteadOf`, so `gh:owner/repo` is an address too.
+  const out = await git(cwd, ['remote', '-v'], { allowExitCodes: [128] }).catch(() => '');
+  const remotes = out.split('\n').flatMap((line) => {
+    const match = /^(\S+)\t(.+) \(fetch\)/.exec(line);
+    const page = match ? repoWebPage(match[2]!) : null;
+    return page ? [{ remote: match![1]!, page }] : [];
+  });
+  remotes.sort((a, b) => Number(b.remote === 'origin') - Number(a.remote === 'origin'));
+  const first = remotes[0];
+  if (!first) return null;
+  const has = async (ref: string) => (await git(cwd, ['rev-parse', '--verify', '--quiet', ref], { allowExitCodes: [1, 128] }).catch(() => '')).trim() !== '';
+  const branch = (await git(cwd, ['symbolic-ref', '--quiet', '--short', 'HEAD'], { allowExitCodes: [1, 128] }).catch(() => '')).trim();
+  let on: RepoPages['branch'] = null;
+  for (const { remote, page } of branch ? remotes.filter((r) => r.page.github) : []) {
+    if (!(await has(`refs/remotes/${remote}/${branch}`))) continue;
+    const head = (await git(cwd, ['symbolic-ref', '--quiet', `refs/remotes/${remote}/HEAD`], { allowExitCodes: [1, 128] }).catch(() => '')).trim();
+    const main = head ? head.slice(`refs/remotes/${remote}/`.length) : await baseBranch(cwd);
+    if (branch !== main) on = { name: branch, url: branchWebUrl(page, branch) };
+    break;
+  }
+  return { repo: first.page, branch: on };
 }
 
 /**

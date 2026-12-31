@@ -89,6 +89,7 @@ export type * from './remote.ts';
 export type * from './computers.ts';
 export type * from './clone.ts';
 export * from './githubRepo.ts';
+export * from './repoWeb.ts';
 export * from './sitePages.ts';
 export * from './browserSearch.ts';
 export * from './computerConstants.ts';
