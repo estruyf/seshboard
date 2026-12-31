@@ -19927,7 +19927,7 @@ async function runRowNewSessionStep(win: BrowserWindow): Promise<string> {
     writeFileSync(join(folder, `${id}.jsonl`), [record('user', { message: { role: 'user', content: title } }, 0), record('assistant', { message: { id: 'msg_smokerow', type: 'message', role: 'assistant', model: 'claude-sonnet-5-5', content: [{ type: 'text', text: 'Done.' }], stop_reason: 'end_turn', stop_sequence: null, usage: { input_tokens: 1, output_tokens: 1 } } }, 4_000)].join('\n') + '\n');
     mkdirSync(join(configDir, 'sessions'), { recursive: true });
     writeFileSync(registryEntry, JSON.stringify({ pid: process.pid, sessionId: id, cwd: tree, startedAt: at, kind: 'interactive', entrypoint: 'cli', status: 'busy', statusUpdatedAt: Date.now(), updatedAt: Date.now() }));
-    if (!(await waitInPage(win, `${shown} && ${row}.dataset.indexed === 'true' && /Claude is working/.test(${row}.getAttribute('aria-label') ?? '')`, 10_000))) return 'the working worktree session has no row';
+    if (!(await waitInPage(win, `${shown} && ${row}.dataset.indexed === 'true' && /Claude is working/.test(${row}.getAttribute('aria-label') ?? '')`, 10_000))) return `the working worktree session has no row that is indexed and working (${await js(`(() => { const r = ${row}; return r ? 'indexed: ' + r.dataset.indexed + ', ' + r.getAttribute('aria-label') : 'no row'; })()`)})`;
 
     // 1. The +: the repository, not the worktree.
     const tip = (await js(`${plus}?.dataset.tooltip ?? null`)) as string | null;
