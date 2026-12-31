@@ -133,7 +133,17 @@ it('keeps a key the window gets while the keyboard goes back to another page, be
   // As they are for someone who goes there after a press.
   has.keyboard = true;
   held.hold(1, 7);
-  vi.advanceTimersByTime(100);
+  vi.advanceTimersByTime(2);
+  has.keyboard = false;
+  vi.advanceTimersByTime(2);
+  has.keyboard = true;
   between('f');
   expect(sent.slice(5)).toEqual(['e', 'f']);
+  // A slow computer gives it back late: the key is still that page's.
+  held.hold(1, 7);
+  vi.advanceTimersByTime(300);
+  between('g');
+  has.keyboard = false;
+  vi.advanceTimersByTime(2);
+  expect(sent.slice(7)).toEqual(['g>7']);
 });
