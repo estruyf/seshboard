@@ -228,6 +228,7 @@ import { LinkStore } from './links/linkStore.ts';
 import { Orchestrator, type OrchestratorAgent } from './orchestrator/orchestrator.ts';
 import { OrchestratorBridge } from './orchestrator/orchestratorBridge.ts';
 import { OrchestratorStore } from './orchestrator/orchestratorStore.ts';
+import { VISUAL_TOOL, visualOf } from '@seshboard/protocol/client';
 import { companionNewsOf, CompanionStore, companionStarterOf } from './companions/companionStore.ts';
 import { Companions } from './companions/companions.ts';
 import { relayThere } from './companions/relayThere.ts';
@@ -2373,6 +2374,15 @@ function startEngine(options: EngineOptions, cache: CacheDatabase): Engine {
       return summary || host ? { projectRoot, title: summary?.title ?? '', profileId: summary?.profileId ?? host?.profileId ?? null } : null;
     },
     archivedAt: (id) => sessions.get(id)?.archivedAt ?? null,
+    visualOf: async (id) => {
+      const calls = (await transcripts.readWithHeld(id)).flatMap((m) => m.blocks);
+      const failed = new Set(calls.flatMap((b) => (b.type === 'tool_result' && b.isError ? [b.toolUseId] : [])));
+      const call = calls.findLast((b) => b.type === 'tool_use' && b.name === VISUAL_TOOL && !b.truncated && !failed.has(b.id));
+      const visual = call?.type === 'tool_use' ? visualOf(call.input) : null;
+      return visual && { code: visual.code, title: visual.title };
+    },
+    scheduleOf: (id) => schedules.sessions().find((s) => s.sessionId === id)?.scheduleId ?? null,
+    latestOfSchedule: (id) => schedules.get(id)?.lastRun?.sessionId ?? null,
     status: (id) => orchestratorStatus(id),
     plan: (profileId, root, args) => orchestrator.plan(profileId, root, args),
     severalAgents: (root) => orchestratorAgents(root).length > 1,
@@ -2574,7 +2584,11 @@ function startEngine(options: EngineOptions, cache: CacheDatabase): Engine {
           return { tokens: 1_234, error: null, answer: 'Morning. One thing needs you.' };
         }
         if (prompt.startsWith('Duty run (') || prompt.startsWith('Try run (')) {
-          await call('duty_result', { found: true, summary: '1 overdue', title: 'One task is overdue', line: 'Write the release notes, due yesterday.' });
+          const found = { found: true, summary: '1 overdue', title: 'One task is overdue', line: 'Write the release notes, due yesterday.' };
+          await call('duty_result', found);
+          // A run (not a try) also shows the demo's visual, when that session is in its projects.
+          const drawn = prompt.startsWith('Duty run (') ? sessions.snapshot().sessions.find((s) => s.title === 'Show the checkout flow') : undefined;
+          if (drawn) await call('duty_result', { ...found, visual_from: drawn.id });
           return { tokens: 900, error: null };
         }
         if (allowed.includes('report_action')) await call('report_action', { title: 'I asked the job to push its work to dev', why: 'It waited in To follow up.', undo: 'Ask the job to revert the push', undo_label: 'Undo push' });
@@ -5352,7 +5366,7 @@ function startEngine(options: EngineOptions, cache: CacheDatabase): Engine {
         // A person's prompt from a phone or another computer counts as yours (`Orchestrator.prompted`).
         orchestrator.prompted(sessionId);
         companions.prompted(sessionId);
-        const sent = await hosts.send({ sessionId, text, attachments: images, fork: false, mode, person: true });
+        const sent = await hosts.send({ sessionId, text: companions.withRelayNote(sessionId, text), attachments: images, fork: false, mode, person: true });
         if (sent.sessionId === sessionId) sessions.wake(sessionId);
         companions.noteTurnStart(sessionId, sent.messageUuid, text);
         return { messageUuid: sent.messageUuid, queued: sent.queued };
@@ -7387,6 +7401,7 @@ function startEngine(options: EngineOptions, cache: CacheDatabase): Engine {
       }
       return {};
     },
+    'companions.cardVisual': ({ id, cardId }) => ({ visual: companions.cardVisual(id, cardId) }),
     'companions.cards': ({ id }) => {
       try {
         return { cards: companions.cards(id) };

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { draftToInput, dutyToDraft, missingSkillWhy, skillChoices, skillCloseness, swapSkill, type DutyDraft } from './dutyEdit.ts';
+import { dutySchedules, draftToInput, dutyToDraft, missingSkillWhy, skillChoices, skillCloseness, swapSkill, type DutyDraft } from './dutyEdit.ts';
 
 const DUTY = { id: 'd1', name: 'Timesheet check', sentence: 'Every Tuesday at 4pm, check my timesheet with /productive-api-personal.', when: { kind: 'every', hours: 4 } as const, sources: ['s1', 's2'], outcome: 'draft' as const, on: true, runs: [], paused: { sourceId: 's1', reason: 'x', at: 1 } };
 
@@ -60,5 +60,14 @@ describe('the skills to offer', () => {
     expect(missingSkillWhy('/productive-api', options, null)).toBe('It is installed as /anthropic-skills:productive-api.');
     expect(missingSkillWhy('/docs', [...options, { kind: 'skill', name: '/x:docs' }], null)).toBe('More than one skill is called that in its profile: /docs, /x:docs. Pick one.');
     expect(missingSkillWhy('/zzz', options, 'Work')).toBe('It is not installed in the Work profile or in its projects.');
+  });
+});
+
+describe('dutySchedules', () => {
+  const all = [{ id: 'b', name: 'Weekly', draft: { cwd: '/p/shop' } }, { id: 'a', name: 'Daily', draft: { cwd: '/p/shop/sub' } }, { id: 'x', name: 'Other', draft: { cwd: '/p/other' } }];
+  it('offers the schedules in its projects by name, all of them without projects, and keeps one that is gone', () => {
+    expect(dutySchedules(all, ['/p/shop'], null).map((s) => s.id)).toEqual(['a', 'b']);
+    expect(dutySchedules(all, null, null)).toHaveLength(3);
+    expect(dutySchedules(all, ['/p/shop'], { id: 'gone', name: 'Gone' }).map((s) => s.name)).toEqual(['Daily', 'Gone', 'Weekly']);
   });
 });

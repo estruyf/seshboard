@@ -1,9 +1,10 @@
-import { createContext, useContext, useState, type ReactNode } from 'react';
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import { AlertTriangle, BellRing, CheckCircle2, ChevronDown, ChevronRight, CircleHelp, Clock, FileText, GitPullRequest, Hammer, Info, ListChecks, Moon, Rocket } from 'lucide-react';
-import type { CardAction, CardActionKind, CardIcon, CompanionCard, DutyProposal, NamedCompanion } from '@seshboard/protocol/client';
+import { visualOf, type CardAction, type CardActionKind, type CardIcon, type CompanionCard, type DutyProposal, type NamedCompanion, type Visual } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { openRow } from '../../state/useRemoteRows.ts';
 import { toast } from '../../state/toastStore.ts';
+import { VisualBlock } from '../transcript/VisualBlock.tsx';
 import { Button } from '../ui/Button.tsx';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
 import type { AvatarCompanion } from './CompanionAvatarView.tsx';
@@ -117,6 +118,27 @@ function Folded({ companion, card, word, children }: { companion: CardCompanion;
   );
 }
 
+/** The visual on a card (a duty's chart), as the session drew it: its code is loaded when the card shows. */
+function CardVisual({ companion, card }: { companion: NamedCompanion | CardCompanion; card: CompanionCard }) {
+  const connection = useEngineConnection();
+  const client = connection.status === 'connected' ? connection.client : null;
+  const [visual, setVisual] = useState<Visual | null>(null);
+  useEffect(() => {
+    if (!client) return;
+    let live = true;
+    void client.call('companions.cardVisual', { id: companion.id, cardId: card.id }).then(({ visual: v }) => live && setVisual(v && visualOf({ widget_code: v.code, title: v.title })), () => {});
+    return () => {
+      live = false;
+    };
+  }, [client, companion.id, card.id]);
+  if (!visual) return null;
+  return (
+    <div className="mt-2" data-companion-card-visual>
+      <VisualBlock id={`card:${card.id}`} visual={visual} sessionId={('sessionId' in companion && companion.sessionId) || ''} />
+    </div>
+  );
+}
+
 /**
  * One of a companion's cards in its chat (#424, boards 17, 18, 22): a proposed duty (Save as duty?), a change to one, an
  * event, what it did on its own, a draft, a notice, or the brief. Answered cards fold to a line.
@@ -153,6 +175,7 @@ export function CompanionCardView({ companion, card }: { companion: NamedCompani
           ))}
         </ul>
       )}
+      {card.visual && !handlers && <CardVisual companion={companion} card={card} />}
       {card.footer && <p className="mt-1 text-meta text-muted" data-companion-card-footer>{card.footer}</p>}
     </>
   );
@@ -171,6 +194,7 @@ export function CompanionCardView({ companion, card }: { companion: NamedCompani
     return (
       <Folded companion={companion} card={card} word={word}>
         <p className="text-ui text-muted">{card.line}</p>
+        {card.visual && !handlers && <CardVisual companion={companion} card={card} />}
       </Folded>
     );
   }

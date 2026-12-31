@@ -15,7 +15,13 @@ export const DUTY_EVENTS = ['session-finished', 'job-finished', 'pr-changed'] as
 export type DutyEvent = (typeof DUTY_EVENTS)[number];
 
 /** When a duty runs: in the brief, at a time on some days, every few hours (at least one), or when something happens. */
-export type DutyWhen = { kind: 'brief'; days?: number[] } | { kind: 'at'; rule: BriefRule } | { kind: 'every'; hours: number } | { kind: 'event'; event: DutyEvent };
+export type DutyWhen = { kind: 'brief'; days?: number[] } | { kind: 'at'; rule: BriefRule } | { kind: 'every'; hours: number } | { kind: 'event'; event: DutyEvent; schedule?: DutySchedule };
+
+/** With `session-finished`: only the sessions this schedule starts. Its name goes along, for the words and after it is deleted. */
+export interface DutySchedule {
+  id: string;
+  name: string;
+}
 
 export const DUTY_OUTCOMES = ['tell', 'draft', 'act'] as const;
 export type DutyOutcome = (typeof DUTY_OUTCOMES)[number];
@@ -31,7 +37,11 @@ export interface DutyRun {
   /** How long it took, in milliseconds (a try's header says it). */
   ms?: number;
   /** What it would show you: the card's title and line (a try's dashed box), when it found something. */
-  card?: { title: string; line: string } | null;
+  card?: { title: string; line: string; visual?: string } | null;
+  /** The session it was about: once it found something there, that session's later turns don't run it again. */
+  session?: string;
+  /** That session stopped before it had its result (its card says why): its next turn runs the duty again. */
+  waits?: boolean;
 }
 
 export interface CompanionDuty {
@@ -83,7 +93,11 @@ export function readDutyWhen(value: unknown): DutyWhen | null {
     return rule ? { kind: 'at', rule } : null;
   }
   if (v.kind === 'every' && typeof v.hours === 'number' && Number.isFinite(v.hours)) return { kind: 'every', hours: Math.min(MAX_DUTY_HOURS, Math.max(MIN_DUTY_HOURS, Math.round(v.hours))) };
-  if (v.kind === 'event' && (DUTY_EVENTS as readonly unknown[]).includes(v.event)) return { kind: 'event', event: v.event as DutyEvent };
+  if (v.kind === 'event' && (DUTY_EVENTS as readonly unknown[]).includes(v.event)) {
+    const schedule = (v as { schedule?: { id?: unknown; name?: unknown } | null }).schedule;
+    const named = v.event === 'session-finished' && typeof schedule?.id === 'string' && schedule.id ? { id: schedule.id.slice(0, 100), name: String(schedule.name ?? '').slice(0, 200) } : null;
+    return { kind: 'event', event: v.event as DutyEvent, ...(named ? { schedule: named } : {}) };
+  }
   return null;
 }
 
@@ -109,6 +123,7 @@ export function whenLine(when: DutyWhen, briefRule?: BriefRule): string {
     return `${days[0]!.toUpperCase()}${days.slice(1)} at ${when.rule.time}`;
   }
   if (when.kind === 'every') return when.hours === 1 ? 'Every hour' : `Every ${when.hours} hours`;
+  if (when.schedule) return `When ${when.schedule.name || 'a schedule'} finishes`;
   return EVENT_WORDS[when.event];
 }
 
@@ -159,7 +174,7 @@ export const dutyTokensSince = (runs: readonly DutyRun[], since: number): number
  * What a duty run is asked: the duty in your words, its sources with your notes on them, what to do with what it finds
  * (by its outcome), and to end with duty_result. Nothing new means no message. Anything to other people is a draft.
  */
-export function dutyPrompt(input: { companion: string; duty: Pick<CompanionDuty, 'name' | 'sentence' | 'outcome'>; sources: ReadonlyArray<{ name: string; level: string; notes: string }>; trying: boolean; github?: RunRepos }): string {
+export function dutyPrompt(input: { companion: string; duty: Pick<CompanionDuty, 'name' | 'sentence' | 'outcome'>; sources: ReadonlyArray<{ name: string; level: string; notes: string }>; trying: boolean; github?: RunRepos; session?: { id: string; title: string } | null }): string {
   const outcome: Record<DutyOutcome, string> = {
     tell: 'Do not change anything. If you find something worth the user’s time, describe it in duty_result’s card.',
     draft: 'You may prepare drafts (draft_card for each), never send or change anything for real.',
@@ -169,7 +184,10 @@ export function dutyPrompt(input: { companion: string; duty: Pick<CompanionDuty,
     `${input.trying ? 'Try run' : 'Duty run'} (from Seshboard, not from the user): ${input.companion}, do your duty “${input.duty.name}”: ${input.duty.sentence}`,
     `Use only these sources (everything else is refused):\n${input.sources.map((s) => `- ${s.name} (${s.level})${s.notes.trim() ? `: ${s.notes.trim()}` : ''}`).join('\n') || '- none: your notes and its projects only'}`,
     input.sources.some((s) => s.name === GITHUB_NAME) ? githubHint(input.github ?? { repos: [], readAll: false }) : '',
+    input.session ? `It is about this session, which finished: ${input.session.id} “${input.session.title}”. Read it with read_session.` : '',
     outcome[input.duty.outcome],
+    'When a session you report on drew a chart or another visual with the user’s numbers, give its id as visual_from in duty_result: the card then shows that visual under your line, so don’t repeat all its numbers.',
+    'When a session you should report on stopped before it had its result (it waits for the user, or it failed), that is news, never “nothing new”: report found true, say in the card what it waits for or what went wrong and what the user does first, and give its id as waiting_session. With retry, the short message that makes it try again (such as “Try again”, or the word it asked for), the card gets a button that sends it. You run again after its next turn.',
     'If a source fails (signed out, a key missing, an error), say so once in duty_result and stop.',
     'Finish with duty_result: found true and a card (title and one line) when there is something new for the user, or found false when there is nothing new. Nothing new sends the user nothing.',
     DEFERRED_HINT,
@@ -230,6 +248,9 @@ export const DUTY_TOOL_SPECS: readonly OrchestratorToolSpec[] = [
         summary: { type: 'string', maxLength: 120, description: 'A few words for the duty’s status line, such as “2 overdue” or “nothing new”' },
         title: { type: 'string', maxLength: 200, description: 'With found: the card’s title' },
         line: { type: 'string', maxLength: 500, description: 'With found: the card’s line, what needs the user' },
+        visual_from: { type: 'string', maxLength: 200, description: 'With found: the id of a session in your projects whose latest visual (a chart it drew) the card shows' },
+        waiting_session: { type: 'string', maxLength: 200, description: 'With found: the id of a session in your projects that stopped before it had its result' },
+        retry: { type: 'string', maxLength: 60, description: 'With waiting_session: the message that makes it try again, in its language. The user sends it with a button that shows it.' },
         failed: { type: 'string', maxLength: 300, description: 'When a source failed: what failed, once, such as “Gmail is signed out”' },
         duty: { type: 'string', maxLength: 100, description: 'In the brief: which duty, by its id or name. Leave out in a duty’s own run.' },
       },

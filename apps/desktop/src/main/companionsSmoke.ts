@@ -1736,6 +1736,13 @@ async function companionWorkChecks(win: BrowserWindow, deps: CompanionsSmoke, ct
     // Today's own brief can have run already, so the button's end of work says this one is done.
     if (!(await waitInPage(win, `${card}.querySelector('[data-companion-brief-status]')?.innerText.startsWith('Last brief today') && ${card}.querySelector('[data-companion-brief-run]')?.getAttribute('aria-busy') !== 'true'`, 8_000))) return `Run it now left no Last brief line (${String(await js(win, `${card}.querySelector('[data-companion-brief-status]')?.innerText`))})`;
 
+    // Run now on the duty: its card in the chat (checked below) shows the visual a session drew.
+    await into('[data-companion-duty-menu]');
+    await js(win, `${card}.querySelector('[data-companion-duty-menu]').click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('[data-companion-duty-menu-run]')`, 3_000))) return 'the duty has no Run now in its menu';
+    await js(win, `document.querySelector('[data-companion-duty-menu-run]').click()`);
+    if (!(await waitInPage(win, `${card}.querySelector('[data-companion-duty-status]')?.innerText.includes('1 overdue')`, 8_000))) return 'Run now on the duty left no result on its card';
+
     const duty = `${card}.querySelector('[data-companion-duty]')`;
     // The three modes, each with its limits and duties to use. On demand greys out the brief and events alone.
     for (const mode of ['proactive', 'check-in'] as const) {
@@ -1777,6 +1784,10 @@ async function companionWorkChecks(win: BrowserWindow, deps: CompanionsSmoke, ct
     if (!briefFound) return `the brief is not in its chat with its card, header and duty line (${String(await js(win, `[...(${chat}?.querySelectorAll('[data-companion-brief]') ?? [])].map((b) => b.innerText.slice(0, 200)).join(' | ') || 'none'`))})`;
     await js(win, `${brief}?.scrollIntoView({ block: 'center' })`);
     await deps.shotBoth('companion-brief');
+    const drawn = `${chat}?.querySelector('[data-companion-card="event"] [data-companion-card-visual] [data-visual-state="drawn"]')`;
+    if (!(await waitInPage(win, `(${scrollExpr(chat, 'end')}, !!${drawn})`, 10_000))) return `the duty's card does not show its visual (${String(await js(win, `[...(${chat}?.querySelectorAll('[data-companion-card="event"]') ?? [])].map((c) => c.innerText.slice(0, 120)).join(' | ') || 'no event card'`))})`;
+    await js(win, `${drawn}?.scrollIntoView({ block: 'center' })`);
+    await deps.shotBoth('companion-duty-visual');
     const did = `${chat}?.querySelector('[data-companion-card="did"]')`;
     if (!(await waitInPage(win, `(${scrollExpr(chat, 'end')}, !!${did} && !!${did}.querySelector('[data-companion-card-action="undo"]') && !!${did}.querySelector('[data-companion-card-action="stop"]'))`, 5_000))) return 'the did-on-its-own card with Undo and Stop doing this is not in its chat';
     return `ok: Settings read Who it is, Where it works, What it may do, How it works for you and Duties with a sticky index; Proactive took and the header said it; its Limits were all off with used today, and Wake-ups went on and off; Add a source offered Reload skills and Add anyway for a skill it could not find, listed the skills for / all on screen as a combobox, ↓ and ↑ moved and wrapped, Escape closed only the list, Enter picked the made-up /smoke-notes for /smoke and its line said Works; one sentence proposed a duty In the brief with /smoke-notes and Tell me, each with why, Try it now showed its card while the duty was not live, and Save made it live; its card's Edit opened the form at What to do and its When chip at When, and with its skill gone, Pick another skill opened the picker with /smoke-notes and why; Do it on an event showed → push to dev and a hint whose Allow set the rule, and the event left a did-on-its-own card with Undo and an entry in the log; Run it now wrote the brief with its card and "Duties: ${dutyName}, nothing new"; On demand greyed out the brief and events only, its limits and duties still worked, and the duty in the brief said it waits and took a time of its own`;

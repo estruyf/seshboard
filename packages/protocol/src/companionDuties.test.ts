@@ -10,6 +10,10 @@ describe('when a duty runs', () => {
     expect(readDutyWhen({ kind: 'every', hours: 0.2 })).toEqual({ kind: 'every', hours: 1 });
     expect(readDutyWhen({ kind: 'at', rule: { kind: 'weekly', days: [1], time: '09:00' } })).toEqual({ kind: 'at', rule: { kind: 'weekly', days: [1], time: '09:00' } });
     expect(readDutyWhen({ kind: 'event', event: 'pr-changed' })).toEqual({ kind: 'event', event: 'pr-changed' });
+    const schedule = { id: 's1', name: 'Daily report' };
+    expect(readDutyWhen({ kind: 'event', event: 'session-finished', schedule })).toEqual({ kind: 'event', event: 'session-finished', schedule });
+    expect(whenLine({ kind: 'event', event: 'session-finished', schedule })).toBe('When Daily report finishes');
+    expect(readDutyWhen({ kind: 'event', event: 'pr-changed', schedule })).toEqual({ kind: 'event', event: 'pr-changed' });
     expect(readDutyWhen({ kind: 'cron', expr: '* * * * *' })).toBeNull();
   });
   it('says it in words', () => {

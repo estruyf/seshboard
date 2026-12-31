@@ -52,6 +52,12 @@ export interface StoredCompanion {
   dutiesUntold: boolean;
 }
 
+/** A visual a session drew, on a card: its code and title (`show_widget`'s input). */
+export interface CardVisual {
+  code: string;
+  title: string;
+}
+
 /** What a companion's fields are when stored: how it looks may be left to the store (the first body and colour free). */
 export type CompanionFields = Omit<StoredCompanion, 'id' | 'instructionsAt' | 'sessionId' | 'createdAt' | 'paused' | 'railPin' | 'work' | 'oldLook' | 'workStored' | 'look' | 'lookSince' | 'lastLookAt' | 'lookSkipAt' | 'lookSkipReason' | 'appearance' | 'body' | 'color' | 'voice' | 'persona' | 'personaId' | 'reach' | 'folders' | 'chat' | 'dutiesUntold'> & {
   persona?: string;
@@ -241,7 +247,8 @@ export class CompanionStore {
       removeLooks: db.prepare('DELETE FROM companion_looks WHERE companion_id = ?'),
       cards: db.prepare('SELECT id, at, kind, card_json AS cardJson, state, ref FROM companion_cards WHERE companion_id = ? ORDER BY at DESC, rowid DESC LIMIT ?'),
       card: db.prepare('SELECT id, companion_id AS companionId, at, kind, card_json AS cardJson, state, ref FROM companion_cards WHERE id = ?'),
-      addCard: db.prepare('INSERT INTO companion_cards (id, companion_id, at, kind, card_json, state, ref) VALUES (?, ?, ?, ?, ?, ?, ?)'),
+      addCard: db.prepare('INSERT INTO companion_cards (id, companion_id, at, kind, card_json, state, ref, visual_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'),
+      cardVisual: db.prepare('SELECT visual_json AS visualJson FROM companion_cards WHERE id = ? AND companion_id = ?'),
       setCard: db.prepare('UPDATE companion_cards SET card_json = ?, state = ? WHERE id = ?'),
       trimCards: db.prepare('DELETE FROM companion_cards WHERE companion_id = ? AND id NOT IN (SELECT id FROM companion_cards WHERE companion_id = ? ORDER BY at DESC, rowid DESC LIMIT ?)'),
       removeCards: db.prepare('DELETE FROM companion_cards WHERE companion_id = ?'),
@@ -555,10 +562,16 @@ export class CompanionStore {
   }
 
   /** Adds a card; the oldest go past `MAX_CARDS`. */
-  addCard(card: CompanionCard): void {
+  addCard(card: CompanionCard, visual: CardVisual | null = null): void {
     const { id, companionId, at, kind, state, ref, ...rest } = card;
-    this.statements.addCard.run(id, companionId, at, kind, JSON.stringify(rest), state, ref);
+    this.statements.addCard.run(id, companionId, at, kind, JSON.stringify(rest), state, ref, visual ? JSON.stringify(visual) : null);
     this.statements.trimCards.run(companionId, companionId, MAX_CARDS);
+  }
+
+  /** The visual on one of its cards, with its code, or null. */
+  cardVisual(companionId: string, id: string): CardVisual | null {
+    const row = this.statements.cardVisual.get(id, companionId) as { visualJson: string | null } | undefined;
+    return row?.visualJson ? (JSON.parse(row.visualJson) as CardVisual) : null;
   }
 
   /** Changes a card's state, and its words or actions with `patch`. */
