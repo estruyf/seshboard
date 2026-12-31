@@ -69,7 +69,7 @@ export function CompanionWorkSettings({ companion }: { companion: NamedCompanion
     if (!client || running) return;
     setRunning(true);
     try {
-      const { held } = await client.call('companions.lookNow', { id: companion.id });
+      const { held } = await client.call('companions.lookNow', { id: companion.id }, { timeoutMs: Infinity });
       if (held) toast(`The brief did not run: ${held}`);
     } catch (e) {
       toast(`The brief did not run: ${(e as Error).message}`);

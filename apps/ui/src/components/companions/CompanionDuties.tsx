@@ -144,7 +144,7 @@ function DutyCard({ companion, duty, onOpen }: { companion: NamedCompanion; duty
     if (!client || running) return;
     setRunning(true);
     try {
-      const { run } = await client.call('companions.runDuty', { id: companion.id, duty: draftToInput(dutyToDraft(duty)), kind: 'run' });
+      const { run } = await client.call('companions.runDuty', { id: companion.id, duty: draftToInput(dutyToDraft(duty)), kind: 'run' }, { timeoutMs: Infinity });
       toast(run.result === 'failed' ? `${duty.name} failed: ${run.error ?? run.summary}` : run.result === 'nothing' ? `${duty.name}: nothing new` : `${duty.name} ran`);
     } catch (e) {
       toast(`Could not run it: ${(e as Error).message}`);
@@ -386,7 +386,7 @@ export function DutyForm({ companion, mode, initial, reasons, addRepos = [], run
     setTrying(true);
     setError(null);
     try {
-      const { run } = await client.call('companions.runDuty', { id: companion.id, duty: input(), kind: 'try' });
+      const { run } = await client.call('companions.runDuty', { id: companion.id, duty: input(), kind: 'try' }, { timeoutMs: Infinity });
       setTries((t) => [run, ...t]);
     } catch (e) {
       setError((e as Error).message);

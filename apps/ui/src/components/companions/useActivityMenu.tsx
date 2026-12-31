@@ -30,7 +30,7 @@ export function useActivityMenu(companion: NamedCompanion, open: boolean): MenuE
   const lookNow = async () => {
     if (!client || busy || companion.looking) return;
     setBusy(true);
-    const { held } = await client.call('companions.lookNow', { id: companion.id }).catch((e: Error) => ({ held: e.message }));
+    const { held } = await client.call('companions.lookNow', { id: companion.id }, { timeoutMs: Infinity }).catch((e: Error) => ({ held: e.message }));
     if (held) toast(`${companion.name} can’t write its brief now. ${held}`);
     setBusy(false);
   };
