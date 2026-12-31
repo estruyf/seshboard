@@ -7,7 +7,7 @@ import { minimalAlert } from '../composer/minimalComposer.ts';
 import { useVirtualizer } from '@tanstack/react-virtual';
 import { ArrowDown, ChevronDown, CircleAlert, Coffee, GitBranch, ListTodo, LoaderCircle, NotebookPen, PictureInPicture2, X } from 'lucide-react';
 import { lazy, memo, Suspense, useCallback, useContext, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type ReactNode, type RefObject } from 'react';
-import { apiRetryLine, canvasSessionKey, isAbsolutePath, joinPath, otherProviderOf, pathInside, projectPrBase, PROVIDER_NAMES, bubbleQuote, replyPrompt, replyWords, simpleQuestions, type CanvasChangeCall, type CanvasChangeStep, type ChangesBase, type GitChanges, type ImageAttachment, type PermissionRequest, type ProviderFeature, type ReplyTarget, type RewindResult, type SendMode, type SlashCommand, type WorkflowRun } from '@seshboard/protocol/client';
+import { apiRetryLine, canvasSessionKey, isAbsolutePath, joinPath, otherProviderOf, pathInside, projectPrBase, PROVIDER_NAMES, bubbleQuote, replyPrompt, replyWords, simpleQuestions, type CanvasChangeCall, type CanvasMessageView, type CanvasChangeStep, type ChangesBase, type GitChanges, type ImageAttachment, type PermissionRequest, type ProviderFeature, type ReplyTarget, type RewindResult, type SendMode, type SlashCommand, type WorkflowRun } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { countRender, RENDER_COUNTS } from '../../lib/renderCounts.ts';
 import { clearFindHighlights, rangesIn, setFindHighlights } from '../../lib/findHighlights.ts';
@@ -65,6 +65,8 @@ import { StartsAfterBand } from '../queue/StartsAfterBand.tsx';
 import { ModPanePanel } from '../mods/ModPanePanel.tsx';
 import { CanvasPanel, promoteCanvas } from '../canvas/CanvasPanel.tsx';
 import { CanvasIcon } from '../canvas/CanvasIcon.tsx';
+import { CanvasOriginContext, type CanvasOrigin } from '../canvas/CanvasFrom.tsx';
+import { openCanvasView } from '../../state/canvasViewStore.ts';
 import { CanvasChangeCard, CanvasChangeContext } from '../canvas/CanvasChangeCard.tsx';
 import { canvasChangeOfItem, canvasChangesOf, canvasNamed } from '../canvas/canvasChanges.ts';
 import { ItsCanvasButton, ItsCanvasMark } from '../canvas/ItsCanvas.tsx';
@@ -2261,6 +2263,18 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     },
     [canvases, companionColor, showChange, undoChange],
   );
+  /** The canvas a message came from: beside the chat where this session has it, else one of yours across the main area. */
+  const openOrigin = useStableCallback((canvasId: string, here: boolean) => (here ? showCanvasHere(canvasId, canvasProjectOf(canvasId)) : openCanvasView(canvasId)));
+  const canvasOrigin = useCallback(
+    (message: CanvasMessageView): CanvasOrigin | null => {
+      const place = (id: string) => terminalPlace?.places.find((p) => p.root === reachRoot.get(id))?.name;
+      // Two projects can have a canvas with the same folder name.
+      const canvas = canvases.find((c) => c.id === message.canvas && (!message.project || !place(c.id) || place(c.id) === message.project));
+      if (canvas) return { icon: canvas.icon, open: () => openOrigin(canvas.id, true) };
+      return message.project === null ? { icon: null, open: () => openOrigin(message.canvas, false) } : null;
+    },
+    [canvases, terminalPlace?.places, reachRoot, openOrigin],
+  );
   const railTool = (id: RailToolId): RailButton => {
     const name = railName(id);
     const shortcut = id === 'files' ? 'files.toggle' : id === 'changes' ? 'changes.toggle' : id === 'terminal' ? 'terminal.toggle' : id === 'web' ? 'web.toggle' : id === 'agents' ? 'agents.toggle' : id === 'commands' ? 'commands.toggle' : null;
@@ -3227,6 +3241,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
           <ReplyImagesContext.Provider value={replyImages}>
         {/* An expanded Changes panel takes the whole view; the conversation stays mounted (scroll position, drafts) but hidden. */}
         {/* So does the browser in Full: its page is drawn over the panel's slot, which then takes the conversation's room. */}
+        <CanvasOriginContext.Provider value={canvasOrigin}>
         <CanvasChangeContext.Provider value={changeCard}>
         <SimpleChatContext.Provider value={simpleValue}>
         <div data-chat-column className={`relative min-w-0 flex-1 flex-col ${chatHidden ? 'hidden' : 'flex'}`}>
@@ -3440,6 +3455,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
         )}
         </SimpleChatContext.Provider>
         </CanvasChangeContext.Provider>
+        </CanvasOriginContext.Provider>
           </ReplyImagesContext.Provider>
           </SkimContext.Provider>
           </LatestReplyContext.Provider>

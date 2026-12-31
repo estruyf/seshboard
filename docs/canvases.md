@@ -55,13 +55,14 @@ What the canvas can call back (`ctx.host` in a handler, `host` from `serve`). Th
 | Call | What it does |
 |---|---|
 | `host.log(message, level)` | A line in the canvas's log. Built |
-| `host.compose({ text, chips })` | Fills the message box of the session that shows the canvas. A chip is a file and lines, or a title with data. It never sends. `target: { companion }` sends it to a companion's chat instead (see A message for a companion) |
-| `host.companions()` | The companions its settings.json attaches that are on this computer (`companions.infos()`): id, name, paused, and their projects' folders (null for all) |
+| `host.compose({ text, chips })` | Fills the message box of the session that shows the canvas. A chip is a file and lines, or a title with data. It never sends. `target: { companion }` fills the box of a companion's chat instead (see A message for a companion) |
+| `host.send({ text, target })` | Sends what you entered in the canvas to a companion or a session, after your yes. See [Sending a message](#sending-a-message) |
+| `host.companions()` | The canvas's companions that are on this computer: the ones its settings.json attaches, or for a project's canvas the ones that work in its project (or the ones you picked in Configure) (`companions.infos()`): id, name, paused, and their projects' folders (null for all) |
 | `host.openUrl(url)` | Opens a web page in Seshboard's browser: the Browser panel of the session that shows the canvas, or the Browser view across the main area. Only http and https, five in ten seconds, and only from the panel that would take a compose (`composeHere`), so a canvas nobody looks at opens nothing. The browser off, the system browser |
 | `host.sessions(filter)` | The sessions the sidebar shows outside Done, as the VS Code companion lists them (`companionSessions`), with each project's GitHub repository, narrowed by repository, folder, branch or status (`canvasCalls.ts`) |
 | `host.onSessions(fn)` | Called when sessions change, at most once a second (`sessionsChanged`, from the engine's session events), once the canvas asked (`watchSessions`) |
 | `host.usage()`, `host.tokens(query)`, `host.activity(query)` | The Usage and Activity views' numbers: each profile's plan usage, `usage.breakdown` and `activity.range`, in this computer's time zone |
-| `host.showSession(id)` | Brings a listed session to the front, in the window whose panel would take a compose |
+| `host.showSession(id)` | Brings a listed session to the front, in the window whose panel would take a compose, or on the phone you tapped the canvas on in the last 30 seconds, when that phone lists the session |
 | `host.openFile(path, line)` | Opens a file in the default editor (`openPathInEditor`), five in ten seconds |
 | `host.badge(value)` | A count (99+ above 99) or a word of at most 12 characters on the canvas's icon: the rail, the activity bar's button and the Canvases list (`CanvasListed.badge`, `MyCanvas.badge`). It goes when the canvas stops |
 | `host.startSessions(starts)` | At most 10, each as a queued item starts (`startScheduled`), with the canvas's session settings over the project's, a pull request in a worktree on its branch (`draftWorkspace`). Only while a window has the canvas open; the engine checks every start first (the project, the pull request through gh), then asks (`canvases.startAsk`): the panel that would take a compose shows `CanvasStartDialog`, and `canvases.startAnswer` says yes or no. No answer in five minutes is a no. `canvases.startDone` closes the dialog in every window |
@@ -187,11 +188,60 @@ A project's canvas follows the branch: on a branch without it, it is gone. Your 
 - `companions`: the companions it works with, by name (ids work too), so the file means the same on every computer. The message box beside it (across the main area) offers their chats in its picker, after its projects (`attachedCompanions`, `paneCompanion` in `canvasCompanions.ts`), and `host.compose` hands work only to them; `host.companions()` lists the ones on this computer.
 - `values`: the canvas's own settings, as the JSON Schema in its definition (`settings`) describes them. Seshboard keeps that schema from its last run (`info.json`) and draws it as a form (`canvasSettingsForm.ts`: strings, numbers, booleans, string enums). The canvas gets them in `ctx.settings`, and a running one hears a change through `host.onContext` at once.
 
+A project's canvas has no settings.json. Its companions are the ones that work in its project, or the ones you pick with **Configure** in its header (`ProjectCanvasSettings.tsx`), kept on this computer in `canvas_companions`.
+
 Settings › Canvases › **Settings…**, and **Configure** in the canvas's header (`CanvasConfigure.tsx`, a dialog), edit it as a form (`CanvasSettingsEditor.tsx`, `canvases.saveSettings`), Companions included. The agent saves it with **`save_canvas`** (in the `seshboard` server): the projects (`"this"`, `"none"` or names), the agent (`"this"` or a profile's name) and the rest, on an approval card that shows the projects, agent, options and instructions before anything is written. `canvas_guide` tells it to ask you which projects first.
 
 **A message for another project** (`host.compose` with `target`, and GitHub chips). A canvas with no project, such as one that lists the pull requests waiting for you, composes for the project the message is about: `target: { repo: 'owner/name' }` (or `{ folder }`), and `{ github: { repo, number, type? } }` chips, which the engine looks up with `gh` (`githubItem`: title, link, kind; a guess when gh can't say) and turns into the same chip `#` makes. The engine finds the repository among your projects by their origin (`projectByRepo`) and sends `target` with the event. `composeRoute` then decides: the box beside it for its own project; across the main area, the pane switches to the other project on a new session (a pull request chip makes that a new worktree on its branch, `prBranch`); in a session's panel, New session opens on that project with the chips, as the VS Code companion's do (`composeElsewhere`); a repository that is none of your projects gets a toast with **Clone…** (`cloneInNewSession`). Nothing is sent. A canvas with no project picks the project its sessions start in from a picker in the pane's header (`paneProjects`).
 
 **A message for a companion** (`host.compose` with `target: { companion }`, #424). A canvas that hands out work names one of the companions its `settings.json` attaches, by name (any case) or id; `host.companions()` lists the ones here. The engine finds it (`companionNamed`, `canvasHost.composed`), checks it is attached (`attachedTo`), and sends its id and name with the event; an unknown or unattached name fails the compose with the reason in the canvas's log. Across the main area, the pane beside it switches to that companion's chat with the message in its box. `composeRoute` sends it to the companion (`composeElsewhere`): its view opens (`openCompanionTarget`, which starts its session if it has none), the chips go into its chat's tray and the text into its box. A compose from a canvas open in that companion's own chat stays there. Nothing is sent. Another computer's companions are not offered.
+
+### Sending a message
+
+`host.send({ text, target: { companion: 'Coach' } })` or `target: { sessionId }` sends a message, where `host.compose` only prepares one. It answers `{ sessionId, queued, repeated }`, and the canvas links to the reply with `host.showSession(sessionId)`. An agent wrote the canvas, so the canvas is not you. `CanvasSender` (`canvasSend.ts`) checks each send:
+
+1. **A tap of yours.** Only within 30 seconds of a click, tap or key in the canvas's page, so a timer, a page nobody looks at and an agent's `canvas_action` send nothing. Here main reports the input the browser process gave the page (`reportTouches` in `webPreview.ts`), which a page's script can't make up. On a phone the app says `tapped` with the page's request while the browser counts a tap in it (`navigator.userActivation`). 30 seconds is time for the canvas's own save. The gap of a minute between messages is longer, so one tap is never two messages.
+2. **A target within reach.** A companion of the canvas (`host.companions()`), or a session of its projects that the sidebar lists. A companion's chat counts as the companion. Companions and sessions on another computer are refused.
+3. **Your permission**, for this canvas and this target. The question names the canvas, the target and the text: **Allow once**, **Always allow** or **Don't allow** (`canvases.sendAsk`, `canvases.sendAnswer`). It shows in the window or on the phone you tapped, nowhere else. No answer in five minutes is a no. If the phone's connection goes, or it closes the canvas, nothing is sent.
+4. **The limits.** At most 4,000 characters, one message a minute and ten an hour for each canvas and target. After a no, the same target can't be asked about for a minute.
+
+**Always allow** (`canvas_send_allows`) is kept for the canvas, the target's real id and the hash of the canvas's scripts. Another companion with the same name has none, and changed code asks again, as trust does. Its page (`web/`) doesn't count, as with trust. A companion that is paused is asked about every time, and the question says that it is paused. Deleting the companion, removing the project and revoking the phone that gave it take it away. **Configure** in the canvas's header lists them with **Take back** (`canvases.sending`, `canvases.forgetAllow`). It is yours to give on the question only: never from a file, a tool or device sync.
+
+**From a phone** a canvas never reaches further than that phone does: the target must be in its own list, checked at each send, also with Always allow. In a companion's own app only that companion can be a target (`appAccess.ts`). An older app doesn't say that it can ask (`REMOTE_FEATURE_CANVAS_SEND`), so a send there is refused with `no-tap`. A canvas shown on another computer can't send either: its window doesn't report taps.
+
+**The message** goes as any other: into the companion's chat (its session starts when it has none), behind what works there. `writeCanvasMessage` (`canvasMessage.ts`) puts a line before it that says which canvas it is from, that the text is data you entered there, and that it never approves anything. Every line of the text is quoted and characters that hide or turn text are taken out, so the text can't pass for anything else. The chats show it as yours with the canvas's icon and name over it (`CanvasFrom`), and a click opens the canvas.
+
+**Never twice.** The same text to the same target within 5 minutes answers with the first result and `repeated: true`. So a page that lost its connection can ask again.
+
+**Errors** have a `code`: `not-allowed`, `no-tap`, `unknown-target`, `too-long`, `too-many`, `offline` or `failed`, with a message for the canvas's author. In an older Seshboard `host.send` is missing: check for it.
+
+```js
+// The page posts what you saved. Answer it first: a request from a phone ends after 25 seconds, and the question may wait longer.
+let sent = { status: 'idle' };
+
+async function save(training) {
+  await writeTraining(training);
+  void tellCoach(`Ran ${training.km} km in ${training.minutes} minutes. ${training.note}`);
+}
+
+async function tellCoach(text) {
+  if (!host.send) return;
+  sent = { status: 'sending' };
+  try {
+    const { sessionId } = await host.send({ text, target: { companion: 'Coach' } });
+    sent = { status: 'sent', sessionId };
+  } catch (error) {
+    sent = { status: 'failed', code: error.code, message: error.message };
+  }
+}
+
+// The page asks for `sent` until it is no longer 'sending', then shows "Open the reply", which posts here.
+const openReply = () => host.showSession(sent.sessionId);
+```
+
+`tests/fixtures/send-canvas/` is the whole canvas.
+
+**The reply in the canvas** is not built, since it would let a canvas read a chat. It would be a second call, `host.reply(id)`, that waits for the end of the turn that this one message started and gives only the text of its last reply. It would need its own line in the question ("and read the answer"), kept apart in the permission.
 
 ## The Front Matter canvas (the first test)
 
@@ -226,5 +276,7 @@ The Front Matter canvas is next: it needs nothing more from Seshboard.
 - `packages/engine/src/sessionTools/sessionTools.test.ts`: the four tools against fakes.
 - `apps/ui/src/components/canvas/canvasPanel.test.ts`: the panel's states and which panel takes a compose.
 - `apps/desktop/src/main/webPreviewRules.test.ts`: a canvas's `<webview>` attaches only in a canvas partition, on this computer.
+- `packages/engine/src/canvas/canvasSend.test.ts`: `host.send` against fakes and a real database: the tap, the question and its answers, Always allow (another target, changed code, taken back), the limits, targets out of reach, a phone, and no message twice. `packages/protocol/src/canvasMessage.test.ts` has the marking.
+- Smoke: `npm run smoke:demo -- --only "canvas sends a message"` sends one from `tests/fixtures/send-canvas/` to a test companion, in the window and on the phone.
 - Smoke: `npm run smoke:demo -- --only "canvas"` copies `tests/fixtures/smoke-canvas/` into the demo session's folder: the rail button, the trust question, the page in its own partition, an outside link, the page kept behind Changes, the log, Stop and Start, then the tools as the agent calls them, the context and the message box.
 - Live (opt-in, uses your Claude Code login): `SESHBOARD_SMOKE_LIVE_CANVAS_CWD=<throwaway repo> SESHBOARD_SMOKE_LIVE_CANVASES=<throwaway folder> npm run smoke -- --only "live canvas"`. A Sonnet session in the sandbox builds one of your canvases from a plain request (checks: the folder in the throwaway canvases folder, `canvas_guide` and `save_canvas` in the transcript, this project only, an icon that passes the check, trusted and shown with no errors in its log). Then the message box beside it starts a Haiku session in the sandbox (checks: the canvas line in its first message, the sidebar, the pane's picker). It refuses to send unless the folder field shows the sandbox, and points your canvases folder at the throwaway one for the run.

@@ -97,14 +97,16 @@ export class CanvasPages {
     return id;
   }
 
-  async request(owner: unknown, asked: Asked): Promise<Answered> {
+  /** `page`: the canvas's address, before the request goes there. */
+  async request(owner: unknown, asked: Asked, page?: (url: string) => void): Promise<Answered> {
     const handle = this.of(owner, asked.handle);
     const body = Buffer.from(asked.body ?? '', 'base64');
     if (body.length > REMOTE_CANVAS_UPLOAD) throw new RpcError('INVALID_PARAMS', 'That is too much to send to a canvas on another computer');
     if (handle.answers.size >= MAX_ANSWERS) throw new RpcError('UNAVAILABLE', 'This canvas asks for too much at once');
-    const page = await this.pageOf(handle);
-    let url = canvasTarget(page, asked.path);
+    const address = await this.pageOf(handle);
+    let url = canvasTarget(address, asked.path);
     if (!url) throw badPath();
+    page?.(address);
     let method = asked.method.toUpperCase();
     // Never a tunnel through the canvas, or a request that echoes its headers.
     if (method === 'CONNECT' || method === 'TRACE') throw new RpcError('INVALID_PARAMS', `A canvas can’t be asked with ${method}`);

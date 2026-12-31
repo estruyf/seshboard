@@ -11,6 +11,7 @@ import type { resultsByCall, Streaming } from '../lib/transcript.ts';
 import { answer } from './answer.ts';
 import { BlockedCard } from './BlockedCard.tsx';
 import { PhoneCompanionCard } from './CompanionCards.tsx';
+import { CanvasFrom } from './CanvasFrom.tsx';
 import { BoxFace, useDark } from './CompanionParts.tsx';
 import { PhoneQuote, SwipeToReply, textSelected } from './CompanionReplyParts.tsx';
 import type { Client } from './Connected.tsx';
@@ -163,6 +164,7 @@ function BubbleRow({ chat, row, jumpTo, held, onHold, opened, onToggle }: { chat
               {more}
               <div {...press} className="max-w-[82vw] min-w-0 rounded-2xl rounded-br-md bg-accent px-3.5 py-2 text-body text-on-accent [overflow-wrap:anywhere] sm:max-w-xl" data-simple-bubble="you" data-quote-source>
                 {mine.quote && <div className="-mx-1.5 mb-1.5"><PhoneQuote to={mine.quote} companion={chat.companion} onJump={jumpTo(mine.quote.key!)} onAccent /></div>}
+                {mine.canvas && <CanvasFrom message={mine.canvas} className="mb-0.5" />}
                 {mine.text && <p className="whitespace-pre-wrap"><LinkedText text={mine.text} /></p>}
                 {mine.pictures > 0 && <p className="flex items-center gap-1.5 text-ui"><ImageIcon className="size-3.5 shrink-0" aria-hidden />{mine.pictures === 1 ? 'A picture' : `${mine.pictures} pictures`}</p>}
                 {mine.attached.map((title) => <p key={title} className="flex min-w-0 items-center gap-1.5 text-ui"><Paperclip className="size-3.5 shrink-0" aria-hidden /><span className="truncate">{title}</span></p>)}

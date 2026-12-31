@@ -8,7 +8,8 @@ import { useMods } from '../../state/modsStore.ts';
 import { ModReplaced, useExpectedHooked } from '../mods/ModReplaced.tsx';
 import { replaceableOf } from '../mods/modReplace.ts';
 import { memo, useContext, useId, useMemo, useState, type ReactNode } from 'react';
-import { isAbsolutePath, parseAgentMessage, parseSessionUpdate, peerName, VISUAL_TOOL } from '@seshboard/protocol/client';
+import { CanvasFrom } from '../canvas/CanvasFrom.tsx';
+import { isAbsolutePath, parseAgentMessage, parseCanvasMessage, parseSessionUpdate, peerName, VISUAL_TOOL } from '@seshboard/protocol/client';
 import { CanvasChangeContext } from '../canvas/CanvasChangeCard.tsx';
 import { canvasChangeOfItem } from '../canvas/canvasChanges.ts';
 import { BlockedCard } from './BlockedCard.tsx';
@@ -346,8 +347,25 @@ function PromptItem({ item, sessionId }: { item: Extract<DisplayItem, { kind: 'u
   const update = useMemo(() => (item.subagent ? null : parseSessionUpdate(item.text)), [item.text, item.subagent]);
   // So is what another session's agent sent it (message_session).
   const message = useMemo(() => (item.subagent ? null : parseAgentMessage(item.text)), [item.text, item.subagent]);
+  // What you sent from a canvas (`host.send`) is yours, with the canvas named over it.
+  const canvas = useMemo(() => (item.subagent ? null : parseCanvasMessage(item.text)), [item.text, item.subagent]);
   if (update) return <SessionUpdateNote update={update} />;
   if (message) return <AgentMessageNote message={message} at={item.at} />;
+  if (canvas) {
+    return (
+      <div className={flat ? '' : 'flex flex-col items-end'}>
+        <div className={`group/message relative min-w-0 ${flat ? '' : YOUR_BUBBLE}`} data-remember-from="user" data-message-key={item.key} data-prompt-bubble data-tooltip={sent}>
+          <Speaker name="You" />
+          <MessageToolbar itemKey={item.key} kind="user" text={canvas.text} copyOnly />
+          <CanvasFrom message={canvas} className="mb-1" />
+          <ClampedPrompt itemKey={item.key} className="text-body whitespace-pre-wrap select-text [overflow-wrap:anywhere]">
+            {canvas.text}
+          </ClampedPrompt>
+        </div>
+        <MidTurnReplyNote messageUuid={messageUuid(item.key)} />
+      </div>
+    );
+  }
   return (
     // Your prompt sits on the right as a card, so the conversation reads like a chat; in Detailed it is a row like the others.
     <div className={flat ? '' : 'flex flex-col items-end'}>

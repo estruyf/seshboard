@@ -1,6 +1,6 @@
 import { AppWindow, ArrowUpFromLine, Ellipsis, FolderOpen, RefreshCw, RotateCw, ScrollText, Sparkles, Square, X } from 'lucide-react';
 import { useCallback, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
-import type { CanvasListed, CanvasLogLine, ContextItem } from '@seshboard/protocol/client';
+import type { CanvasListed, CanvasLogLine, CanvasSendChoice, CanvasSendQuestion, ContextItem } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { engineConnection } from '../../engine/connection.ts';
 import { useCompanions } from '../../state/companionsStore.ts';
@@ -20,6 +20,7 @@ import { canvasPageElement, canvasPageKey, dropCanvasPage, reloadCanvasPage, sho
 import { atLogEnd, canvasStartsItself, canvasView, changeContext, composeHere, logTime, logTone } from './canvasPanel.ts';
 import { composeRoute } from './canvasView.ts';
 import { composeElsewhere } from './composeElsewhere.ts';
+import { CanvasSendDialog } from './CanvasSendDialog.tsx';
 import { CanvasStartDialog, type CanvasStartAsk } from './CanvasStartDialog.tsx';
 import { CanvasConfigure } from './CanvasConfigure.tsx';
 
@@ -268,6 +269,42 @@ export function CanvasPanel({ sessionId, sessionTitle, active, cwd, projectRoot,
     }
   };
 
+  // `host.send`: the same panel asks you before a message goes.
+  const [sendAsk, setSendAsk] = useState<(CanvasSendQuestion & { askId: string }) | null>(null);
+  const openSend = useRef<string | null>(null);
+  openSend.current = sendAsk?.askId ?? null;
+  useEffect(() => {
+    if (!client) return;
+    const asked = client.on('canvases.sendAsk', (event) => {
+      if (event.canvas.id !== canvas.id || event.folder !== runsIn) return;
+      if (!composeHere(document.activeElement, canvasPageElement(pageKey), active)) return;
+      setSendAsk(event);
+    });
+    const done = client.on('canvases.sendDone', ({ askId }) => setSendAsk((shown) => (shown?.askId === askId ? null : shown)));
+    return () => {
+      asked();
+      done();
+    };
+  }, [client, canvas.id, runsIn, active, pageKey]);
+  // The panel went with the question open: nobody can answer it any more.
+  useEffect(
+    () => () => {
+      if (openSend.current) void client?.call('canvases.sendAnswer', { askId: openSend.current, answer: 'no' }).catch(() => {});
+    },
+    [client],
+  );
+  const answerSend = async (answer: CanvasSendChoice) => {
+    const ask = sendAsk;
+    if (!ask || !client) return;
+    try {
+      await client.call('canvases.sendAnswer', { askId: ask.askId, answer });
+    } catch (e) {
+      toast(`Couldn't answer ${ask.canvas.name}: ${e instanceof Error ? e.message : String(e)}`);
+    } finally {
+      setSendAsk((shown) => (shown?.askId === ask.askId ? null : shown));
+    }
+  };
+
   // Change this canvas: the folder, and after a failure the reason and the log, in a message box. Nothing is sent.
   const failure = view === 'failed' ? (error ?? canvas.error ?? 'it stopped.') : null;
   const changeWith = (items: ContextItem[], text: string) => {
@@ -325,7 +362,7 @@ export function CanvasPanel({ sessionId, sessionTitle, active, cwd, projectRoot,
         <AppWindow size={14} aria-hidden className="mr-1 shrink-0 text-muted" />
         <h2 className={`min-w-0 grow truncate font-semibold text-text ${asView ? 'text-title' : 'text-ui'}`}>{title}</h2>
         {headerExtra}
-        {canvas.source === 'user' && <CanvasConfigure canvasId={canvas.id} name={canvas.name} />}
+        <CanvasConfigure canvas={canvas} cwd={cwd} />
         {restarting && (
           <span role="status" aria-label={`Restarting ${canvas.name}…`} data-tooltip="Restarting…" className="flex size-7 shrink-0 items-center justify-center text-muted" data-canvas-restarting>
             <RefreshCw size={14} aria-hidden className="animate-spin" />
@@ -426,6 +463,7 @@ export function CanvasPanel({ sessionId, sessionTitle, active, cwd, projectRoot,
         </div>
       )}
       {logShows && <CanvasLog lines={log} tall={view === 'failed'} />}
+      {sendAsk && <CanvasSendDialog key={sendAsk.askId} ask={sendAsk} onAnswer={answerSend} />}
       {startAsk && <CanvasStartDialog key={startAsk.askId} ask={startAsk} onAnswer={answerStart} />}
     </aside>
   );

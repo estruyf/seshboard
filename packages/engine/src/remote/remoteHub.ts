@@ -1,4 +1,4 @@
-import { createHash } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import {
   toBase64Url,
@@ -31,6 +31,7 @@ import {
   REMOTE_APP_URL,
   REMOTE_APPS_PATH,
   REMOTE_DEFAULT_PORT,
+  REMOTE_FEATURE_CANVAS_SEND,
   REMOTE_PREVIEW_APP_URL,
   remoteLinkFragment,
   RemoteSettings,
@@ -128,6 +129,7 @@ import type { AppStateStore } from '../db/appState.ts';
 import type { SessionSources } from '../companion/companionSessions.ts';
 import { parseRemoteKey } from '../orchestrator/remoteStart.ts';
 import { appCanvases, appEvents, appHandlers, appScope, notInApp, type AppScope } from './appAccess.ts';
+import { CANVAS_SEND_ASK_MS, type CanvasActor, type CanvasSendAnswer } from '../canvas/canvasSend.ts';
 import { CanvasPages } from './canvasPages.ts';
 import { DeviceStore, type RemoteDevice } from './devices.ts';
 import { checkAttachments, promptWithFiles, pruneRemoteFiles, saveRemoteFiles } from './remoteFiles.ts';
@@ -492,6 +494,8 @@ export interface RemoteHubOptions {
     grep(folder: string, query: GrepQuery, searchId: string, skip: (path: string) => boolean): Promise<GrepResult>;
   };
   git: SharedGit;
+  /** A device lost its access, whoever took it: what was allowed on it goes too. */
+  onRevoked?(deviceId: string): void;
   /** The canvases other devices may open here (docs/canvases.md, On another device). Without it they see none. */
   canvases?: SharedCanvases;
   /** A picture of the page a session's agent opened, as it is now; null when it has none open. Throws with the reason there is no picture. */
@@ -541,6 +545,8 @@ export function remoteAppOrigins(appUrl: string, previewApp: boolean): string[] 
 }
 
 export interface SharedCanvases {
+  /** Someone tapped in the canvas at this address on another device (`CanvasHost.touched`). */
+  touched?(origin: string, actor: CanvasActor): void;
   /** What the session reaches, as in its panel here; for a companion's chat, what that companion reaches. */
   list(sessionId: string): SharedCanvas[];
   /** Starts it when it doesn't run, and gives its page's address. Rejects with an `RpcError`. */
@@ -624,6 +630,8 @@ export class RemoteHub {
   private readonly canvasPages = new CanvasPages();
   private readonly canvasLists = new Map<HandlerContext<RemoteContract>, { device: RemoteDevice; sent: Map<string, string> }>();
   private readonly canvasOwners = new WeakSet<HandlerContext<RemoteContract>>();
+  /** Questions of canvases waiting for an answer on the phone they were sent to (`host.send`), by their id. */
+  private readonly canvasAsks = new Map<string, { phone: HandlerContext<RemoteContract>; handle: string; done(answer: CanvasSendAnswer): void }>();
   private canvasesSoon: ReturnType<typeof setTimeout> | null = null;
   /** The streams computers have open, with the session (and terminal) each is for: one ends when its session leaves the list, or its terminal. */
   private readonly open = new Map<Duplex, { sessionId: string; terminalId?: string }>();
@@ -950,6 +958,7 @@ export class RemoteHub {
 
   revoke(deviceId: string): void {
     this.devices.revoke(deviceId);
+    this.options.onRevoked?.(deviceId);
     this.agentAccess.remove('in', deviceId);
     this.setPush(deviceId, null);
     this.server.disconnect(deviceId);
@@ -1856,7 +1865,11 @@ export class RemoteHub {
     this.options.canvases!.view(canvas.cwd, canvas.id, viewer, true);
     if (!this.canvasOwners.has(phone)) {
       this.canvasOwners.add(phone);
-      phone.onDispose(() => this.canvasPages.closeOwner(phone));
+      phone.onDispose(() => {
+        this.canvasOwners.delete(phone);
+        this.canvasPages.closeOwner(phone);
+        for (const ask of [...this.canvasAsks.values()]) if (ask.phone === phone) ask.done('gone');
+      });
     }
     const handle = this.canvasPages.open(phone, device.id, sessionId, {
       current: async (session) => {
@@ -1870,6 +1883,38 @@ export class RemoteHub {
     const url = new URL(page.url);
     const shown = await find(sessionId).catch(() => canvas);
     return { handle, canvas: remoteCanvas(shown, !!device.app), origin: url.origin, path: `${url.pathname}${url.search}${url.hash}`, title: page.title };
+  }
+
+  /** A tap in a canvas on this phone (`host.send`): its question comes here, and it reaches what this phone itself can message. */
+  private canvasActor(device: RemoteDevice, handle: string, phone: HandlerContext<RemoteContract>): CanvasActor {
+    return {
+      device: { id: device.id, name: device.name },
+      reaches: ({ kind, id }) => {
+        if (!this.devices.list().some((d) => d.id === device.id)) return false;
+        if (device.app) {
+          const scope = this.scopeOf(device);
+          return scope !== null && id === (kind === 'companion' ? scope.companionId : scope.sessionId);
+        }
+        return kind === 'companion' ? (this.options.companions?.list().some((c) => c.id === id) ?? false) : this.list().sessions.some((s) => s.id === id);
+      },
+      showSession: (_folder, _canvas, sessionId) => phone.emit('canvases.showSession', { handle, sessionId }),
+      ask: (question) =>
+        new Promise<CanvasSendAnswer>((resolve) => {
+          // The connection went between the tap and the question.
+          if (!this.canvasOwners.has(phone)) return resolve('gone');
+          const askId = randomUUID();
+          const done = (answer: CanvasSendAnswer) => {
+            clearTimeout(timer);
+            if (!this.canvasAsks.delete(askId)) return;
+            if (answer !== 'gone') phone.emit('canvases.sendDone', { askId });
+            resolve(answer);
+          };
+          const timer = setTimeout(() => done('late'), CANVAS_SEND_ASK_MS);
+          timer.unref?.();
+          this.canvasAsks.set(askId, { phone, handle, done });
+          phone.emit('canvases.sendAsk', { ...question, askId, handle });
+        }),
+    };
   }
 
   /** A phone may only touch the sessions it can see in its list. */
@@ -2200,10 +2245,24 @@ export class RemoteHub {
       },
       'canvases.list': async ({ sessionId }, phone) => ({ canvases: await this.listCanvases(device, sessionId, phone) }),
       'canvases.open': ({ sessionId, canvas }, phone) => this.openCanvas(device, sessionId, canvas, phone),
-      'canvases.request': (asked, phone) => this.canvasPages.request(phone, asked),
+      'canvases.request': (asked, phone) => {
+        const tapped = asked.tapped === true && device.kind !== 'computer' && features().has(REMOTE_FEATURE_CANVAS_SEND);
+        return this.canvasPages.request(phone, asked, tapped ? (url) => this.options.canvases?.touched?.(new URL(url).origin, this.canvasActor(device, asked.handle, phone)) : undefined);
+      },
       'canvases.read': ({ handle, request }, phone) => this.canvasPages.read(phone, handle, request),
       'canvases.cancel': ({ handle, request }, phone) => (this.canvasPages.cancel(phone, handle, request), {}),
-      'canvases.close': ({ handle }, phone) => (this.canvasPages.close(phone, handle), {}),
+      'canvases.close': ({ handle }, phone) => {
+        this.canvasPages.close(phone, handle);
+        for (const ask of [...this.canvasAsks.values()]) if (ask.phone === phone && ask.handle === handle) ask.done('gone');
+        return {};
+      },
+      'canvases.sendAnswer': ({ askId, answer }, phone) => {
+        const ask = this.canvasAsks.get(askId);
+        if (!ask || ask.phone !== phone) throw new RpcError('NOT_FOUND', 'That was already answered');
+        this.log('info', `Remote: ${device.name} ${answer === 'no' ? "didn't let" : 'let'} a canvas send a message${answer === 'always' ? ', and every one after it' : ''}`);
+        ask.done(answer);
+        return {};
+      },
       'session.send': async ({ sessionId, text, mode, images, files }) => {
         checkAttachments(images, files);
         // A session in Done takes a message too, as on the computer: the send wakes it, so one that fails leaves it in

@@ -1,6 +1,7 @@
 import { CHAT_STYLES, MAX_CANVAS_NAME } from './companionChat.ts';
 import { COMPANION_BODIES, COMPANION_COLOR_NAMES, type CompanionColor } from './companionFaces.ts';
 import { z } from 'zod';
+import { CanvasSendChoice, CanvasSendQuestion } from './canvases.ts';
 import { isProviderFeature, OPTIONAL_PROVIDERS } from './providerConstants.ts';
 import type { ContractShape } from './rpc.ts';
 import { CompanionStatus } from './companion.ts';
@@ -1589,6 +1590,11 @@ export const remoteContract = {
         path: z.string().min(1).max(8_192),
         headers: z.array(z.tuple([z.string().max(200), z.string().max(8_192)])).max(100).default([]),
         body: z.string().max(REMOTE_CANVAS_UPLOAD_CHARS).default(''),
+        /**
+         * You tapped or typed in the page just before: `host.send` works for a moment, and asks on this device. Only from
+         * an app that says it shows the question (`REMOTE_FEATURE_CANVAS_SEND`).
+         */
+        tapped: z.boolean().optional(),
       }),
       result: z.object({ request: z.string().max(100), status: z.number().int(), statusText: z.string().max(500), headers: z.array(z.tuple([z.string(), z.string()])), path: z.string(), elsewhere: z.string().max(8_192).nullable(), ...CanvasPiece }),
     },
@@ -1598,6 +1604,8 @@ export const remoteContract = {
     'canvases.cancel': { params: z.object({ handle: CanvasHandle, request: z.string().min(1).max(100) }), result: z.object({}) },
     /** The page is closed: the canvas stops by itself after a while, as when a window closes it. */
     'canvases.close': { params: z.object({ handle: CanvasHandle }), result: z.object({}) },
+    /** The answer to a `canvases.sendAsk` this connection was sent; NOT_FOUND once it was answered, or for another's. */
+    'canvases.sendAnswer': { params: z.object({ askId: z.string().min(1).max(100), answer: CanvasSendChoice }), result: z.object({}) },
     /** The theme in use on the computer (null until the app showed one); `theme.changed` follows each change. With `REMOTE_FEATURE_THEME`. */
     'theme.get': { params: z.object({}), result: z.object({ theme: RemoteTheme.nullable() }) },
   },
@@ -1640,6 +1648,12 @@ export const remoteContract = {
     'automation.changed': RemoteAutomation,
     /** The canvases of a session this connection listed changed (`canvases.list`): all of them again. */
     'canvases.changed': z.object({ sessionId: z.string(), canvases: z.array(RemoteCanvas).max(200) }),
+    /** The canvas you just tapped here wants to send a message (`host.send`): this device asks you, and answers with `canvases.sendAnswer`. */
+    'canvases.sendAsk': CanvasSendQuestion.extend({ askId: z.string(), handle: CanvasHandle }),
+    /** That question is over: answered, or too late. */
+    'canvases.sendDone': z.object({ askId: z.string() }),
+    /** The canvas you just tapped here opens a conversation (`host.showSession`). */
+    'canvases.showSession': z.object({ handle: CanvasHandle, sessionId: z.string() }),
     /** Someone picked another theme on the computer, or edited the one in use. */
     'theme.changed': RemoteTheme,
     /** Seshboard's updater there moved on (`app.update.get`); to paired computers only. */

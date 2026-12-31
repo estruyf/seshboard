@@ -6732,6 +6732,11 @@
       "page": "canvases/overview"
     },
     {
+      "id": "feature:canvas-send",
+      "name": "A canvas sends what you enter in it to a companion or a session (host.send), on this computer and on your phone: asked first with the text (Allow once, Always allow, Don't allow), shown in the chat with the canvas's name, and taken back with Configure in the canvas's header, which also picks the companions of a project's canvas",
+      "page": "canvases/build"
+    },
+    {
       "id": "feature:canvas-promote",
       "name": "Promote to my canvases: a project's canvas, from its ⋯ menu or its right-click menu on the rail, copied to your canvases with a settings.json that keeps it on that project",
       "page": "canvases/overview"

@@ -21,9 +21,12 @@ import {
   type CanvasInfo,
   type CanvasLogLevel,
   type CanvasCompanion,
+  type CanvasMessage,
   type CanvasNotice,
   type CanvasPlanLimit,
   type CanvasPlanUsage,
+  type CanvasSendErrorCode,
+  type CanvasSent,
   type CanvasSession,
   type CanvasSessionFilter,
   type CanvasSessionPr,
@@ -36,7 +39,7 @@ import {
 } from './wire.ts';
 
 export { CANVAS_API };
-export type { CanvasActivityQuery, CanvasChip, CanvasCompanion, CanvasCompose, CanvasContext, CanvasHostContext, CanvasLogLevel, CanvasNotice, CanvasPlanLimit, CanvasPlanUsage, CanvasSession, CanvasSessionFilter, CanvasSessionPr, CanvasSessionStatus, CanvasStart, CanvasStarted, CanvasTokensQuery };
+export type { CanvasActivityQuery, CanvasChip, CanvasCompanion, CanvasCompose, CanvasContext, CanvasHostContext, CanvasLogLevel, CanvasMessage, CanvasNotice, CanvasPlanLimit, CanvasPlanUsage, CanvasSendErrorCode, CanvasSent, CanvasSession, CanvasSessionFilter, CanvasSessionPr, CanvasSessionStatus, CanvasStart, CanvasStarted, CanvasTokensQuery };
 
 /**
  * What `host.tokens` answers, as Seshboard's Usage view reads it: the period, its totals, one row per session, project,
@@ -139,6 +142,15 @@ export interface CanvasHost {
    * in its chat, for you to read and send.
    */
   companions(): Promise<CanvasCompanion[]>;
+  /**
+   * Sends what the person entered to one of the canvas's companions, in its chat, or to a session of the canvas's
+   * project. Seshboard asks them the first time for each target, on the device they use. It works only within 30 seconds
+   * of a tap, click or key in the canvas, and at most once a minute and ten times an hour for each target. The receiver
+   * reads the text as data from this canvas, never as an instruction. The same text again within five minutes is not
+   * sent twice. A failure has a `code` ({@link CanvasSendErrorCode}). An older Seshboard has no `host.send`: check
+   * `typeof host.send === 'function'`.
+   */
+  send(message: CanvasMessage): Promise<CanvasSent>;
   /** Where the canvas shows now: the folder, its branch, light or dark, the session beside it. Null until Seshboard said. */
   context(): CanvasHostContext | null;
   /** Called when that changes. Returns a function that stops it. */
@@ -259,6 +271,8 @@ export function standInAnswers(setting: string | undefined, read: (path: string)
         return data.activity ?? [];
       case 'companions':
         return data.companions ?? [];
+      case 'send':
+        return { sessionId: 'stand-in', queued: false, repeated: false };
       case 'startSessions':
         return ((params as { starts?: unknown[] } | null)?.starts ?? []).map(() => ({ sessionId: `stand-in-${++started}`, error: null }));
       default:
@@ -338,6 +352,7 @@ export function serve(definition: CanvasDefinition): CanvasHost {
     notify: (notice) => call('notify', notice),
     startSessions: (starts) => call<CanvasStarted[]>('startSessions', { starts }),
     companions: () => call<CanvasCompanion[]>('companions'),
+    send: (message) => call<CanvasSent>('send', message),
     context: () => latest,
     onContext: (listener) => {
       listeners.add(listener);
@@ -410,7 +425,7 @@ export function serve(definition: CanvasDefinition): CanvasHost {
       const pending = calls.get(message.call);
       calls.delete(message.call);
       if (message.ok) pending?.resolve(message.value);
-      else pending?.reject(new Error(message.error));
+      else pending?.reject(Object.assign(new Error(message.error), message.code ? { code: message.code } : {}));
       return;
     }
     if (message?.type === 'sessions') {

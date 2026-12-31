@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { BookOpen, Check, ChevronRight, CircleDot, Copy, GitPullRequest, Image as ImageIcon, Link2, TextQuote } from 'lucide-react';
-import { agentMessageSender, approvalNote, parseAgentMessage, parseBriefs, parseCompanionReply, parseGithubBlocks, parseSessionUpdate, withoutContext, withoutMarker, type RemoteMessage } from '@seshboard/protocol/remote-client';
+import { agentMessageSender, approvalNote, parseCanvasMessage, parseAgentMessage, parseBriefs, parseCompanionReply, parseGithubBlocks, parseSessionUpdate, withoutContext, withoutMarker, type RemoteMessage } from '@seshboard/protocol/remote-client';
 import type { ListedCompanion } from '../lib/companions.ts';
 import { PhoneQuote, ReplyButton } from './CompanionReplyParts.tsx';
 import { runLabel, stepText, type ToolUse, type TranscriptItem } from '../lib/steps.ts';
@@ -8,6 +8,7 @@ import { editLines, type resultsByCall } from '../lib/transcript.ts';
 import { DecisionScope } from './DecisionScope.tsx';
 import { Markdown } from './Markdown.tsx';
 import { LinkedText } from './LinkedText.tsx';
+import { CanvasFrom } from './CanvasFrom.tsx';
 import { CompanionBox, type BoxCompanion } from './CompanionParts.tsx';
 import { ReadAloudButton } from './ReadAloud.tsx';
 import { PhoneVisual } from './PhoneVisual.tsx';
@@ -148,7 +149,9 @@ function UserMessage({ message, companionOf, onOpenSession, reply }: { message: 
   }
   if (fromAgent) return <NoteMessage who={`Message from ${agentMessageSender(fromAgent)}`} lines={[fromAgent.text]} data={{ 'data-agent-message': fromAgent.sessionId, ...approved }} />;
   // A linked session's brief and an attached issue are one line each here; what you typed shows as it is.
-  const text = withoutContext(sent);
+  // What you sent from a canvas (`host.send`): your words, with the canvas named over them.
+  const canvas = parseCanvasMessage(sent);
+  const text = canvas ? canvas.text : withoutContext(sent);
   const attached = parseGithubBlocks(sent);
   const linked = parseBriefs(attached.text).briefs;
   const images = message.blocks.filter((b) => b.type === 'image').length;
@@ -157,6 +160,7 @@ function UserMessage({ message, companionOf, onOpenSession, reply }: { message: 
     return (
       <div className="flex min-w-0 flex-col gap-1.5" data-quote-source data-companion-reply-to={replied?.to.key}>
         {replied && <PhoneQuote to={replied.to} companion={reply.companion} onJump={reply.onJump} />}
+        {canvas && <CanvasFrom message={canvas} />}
         {text && (
           <p className="text-body break-words whitespace-pre-wrap">
             <LinkedText text={text} />
@@ -184,6 +188,7 @@ function UserMessage({ message, companionOf, onOpenSession, reply }: { message: 
     <div className="flex flex-col gap-1">
       <div className="ml-8 rounded-xl border border-border bg-card px-3 py-2 sm:ml-16" data-quote-source data-companion-reply-to={replied?.to.key}>
         {replied && <PhoneQuote to={replied.to} companion={null} onJump={null} className="mb-2" />}
+        {canvas && <CanvasFrom message={canvas} className="mb-1" />}
         {text && (
           <p className="text-body break-words whitespace-pre-wrap">
             <LinkedText text={text} />

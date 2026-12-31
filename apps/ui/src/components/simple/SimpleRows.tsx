@@ -1,6 +1,7 @@
 import { useContext, useMemo, useState, type ReactNode } from 'react';
 import { Check, CircleAlert, Copy, CornerUpLeft, LoaderCircle, MessageCircleQuestion, X } from 'lucide-react';
-import { bubbleQuote, plainJobLine, replyToBubble, TRY_AGAIN, type SimpleQuestion, type SimpleRow } from '@seshboard/protocol/client';
+import { CanvasFrom } from '../canvas/CanvasFrom.tsx';
+import { bubbleQuote, parseCanvasMessage, plainJobLine, replyToBubble, TRY_AGAIN, type SimpleQuestion, type SimpleRow } from '@seshboard/protocol/client';
 import { agoText } from '../../lib/format.ts';
 import { toast } from '../../state/toastStore.ts';
 import { companionColorVars } from '../companions/companionAsk.ts';
@@ -92,6 +93,12 @@ function BubbleQuote({ sent }: { sent: string }) {
   );
 }
 
+/** The canvas you sent it from (`host.send`), over your words. */
+function BubbleCanvas({ sent }: { sent: string }) {
+  const message = useMemo(() => parseCanvasMessage(sent), [sent]);
+  return message && <CanvasFrom message={message} className="mb-0.5" />;
+}
+
 /** A message in its bubble: yours on the right in the accent colour, the companion's on the left in a tint of its own. */
 export function SimpleBubble({ row, text, sent = text, pictures = 0, children }: { row: Extract<SimpleRow<unknown>, { kind: 'bubble' }>; /** For Copy. */ text: string; /** Your message as it went out, with what it answers. */ sent?: string; /** How many pictures it has. */ pictures?: number; children: ReactNode }) {
   const chat = useContext(SimpleChatContext);
@@ -107,6 +114,7 @@ export function SimpleBubble({ row, text, sent = text, pictures = 0, children }:
           <div className="min-w-0 max-w-[80%] rounded-2xl rounded-br-md bg-accent px-3.5 py-2 text-body text-on-accent [overflow-wrap:anywhere]" data-simple-bubble="you" data-message-key={row.key} data-remember-from="user" data-prompt-bubble data-tooltip={time}>
             <h2 className="sr-only">You</h2>
             <BubbleQuote sent={sent} />
+            <BubbleCanvas sent={sent} />
             {children}
           </div>
         </div>

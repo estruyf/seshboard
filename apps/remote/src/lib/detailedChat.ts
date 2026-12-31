@@ -1,4 +1,4 @@
-import { answeredQuestion, askedWith, chatDays, mainStream, parseAgentMessage, parseCompanionReply, parsePeerMessage, parseSessionUpdate, readThreads, replyPreviews, requestLines, stepsUnderWords, threadOfRequest, withoutContext, writeCompanionReply, type AskedHere, type ChatItem, type ChatThread, type ChatThreads, type RemoteCompanion, type RemoteCompanionAsk, type RemoteCompanionCard, type RemoteCompanionRelay, type RemoteMessage, type RemotePrompt, type ReplyPreview, type ThreadLink } from '@seshboard/protocol/remote-client';
+import { answeredQuestion, askedWith, chatDays, mainStream, parseAgentMessage, parseCompanionReply, parsePeerMessage, parseSessionUpdate, readThreads, replyPreviews, replyWords, requestLines, stepsUnderWords, threadOfRequest, withoutContext, writeCompanionReply, type AskedHere, type ChatItem, type ChatThread, type ChatThreads, type RemoteCompanion, type RemoteCompanionAsk, type RemoteCompanionCard, type RemoteCompanionRelay, type RemoteMessage, type RemotePrompt, type ReplyPreview, type ThreadLink } from '@seshboard/protocol/remote-client';
 import { chatItems, stepKey, threadJobs, threadKey, type Results } from './chatItems.ts';
 import type { TranscriptItem } from './steps.ts';
 
@@ -205,7 +205,7 @@ export const messageText = (row: PhoneRow): string | null => (row.kind === 'item
 export function copyText(row: PhoneRow): string {
   if (row.kind === 'item' && row.item.kind === 'text') return row.item.text;
   const said = rowSide(row) === 'you' ? messageText(row) : null;
-  return said === null ? '' : withoutContext(parseCompanionReply(said)?.text ?? said);
+  return said === null ? '' : withoutContext(replyWords(said));
 }
 
 /** Whose message a row is, or null for one that is neither: a run, a card, a session's update. */
@@ -240,7 +240,7 @@ export function reportsOn(row: PhoneRow): string | null {
 /** The first line of what a row says, for a link to it ("Also in …") and for a reply's quote. */
 export function firstLineOf(row: PhoneRow | null, max = 80): string {
   const said = row && messageText(row);
-  const text = row?.kind === 'item' && row.item.kind === 'text' ? row.item.text : row?.kind === 'card' ? row.card.title : said ? (parseSessionUpdate(said)?.title ?? parseAgentMessage(said)?.text ?? parseCompanionReply(said)?.text ?? said) : '';
+  const text = row?.kind === 'item' && row.item.kind === 'text' ? row.item.text : row?.kind === 'card' ? row.card.title : said ? (parseSessionUpdate(said)?.title ?? parseAgentMessage(said)?.text ?? replyWords(said)) : '';
   const line = (text.split('\n').map((l) => l.trim()).find(Boolean) ?? '').replace(/^(#+|[-*]|\d+\.)\s+/, '').replace(/\*\*/g, '');
   return line.length > max ? `${line.slice(0, max - 1).trimEnd()}…` : line;
 }

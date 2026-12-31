@@ -36,11 +36,14 @@ export { checkRemoteSessions, unreadableLine, type CheckedSessions } from './rem
 export { remoteOrchestratorOf, remoteOrchestratorOfWorker, remoteOverview, type RemoteOverviewGroup, type RemoteOverviewRow, type RemoteWorker } from './remoteOrchestrator.ts';
 export { workersLine, WORKER_GROUPS, type WorkerState } from './orchestrator.ts';
 export { parseBriefs, withoutBriefs, type Brief } from './sessionLinks.ts';
+export type { CanvasSendChoice } from './canvases.ts';
+export { canvasIconUrl, type CanvasIconName } from './canvasIcon.ts';
 export { agentMessageSender, approvalNote, parseAgentMessage, type AgentMessageApproval, type AgentMessageView } from './agentMessage.ts';
 export { parseCompanionReply, writeCompanionReply, type ReplyTarget } from './companionReply.ts';
 export { companionNameError, MAX_COMPANION_NAME } from './companions.ts';
 export { choicesInOrder, MAX_OWN_ANSWER, type CompanionQuestion, type QuestionAction, type QuestionReply } from './companionQuestion.ts';
 export { parsePeerMessage } from './peerMessage.ts';
+export { parseCanvasMessage, type CanvasMessageView } from './canvasMessage.ts';
 export { AVATAR_STATE_WORDS, avatarState, facePaint, faceSvg, faceSvgContent, isCompanionBody, isCompanionColor, COMPANION_COLORS, JOB_LANES, laneColor, type AvatarState, type AvatarSize, type CompanionAppearance, type CompanionBody, type CompanionColor } from './companionFaces.ts';
 export { appIconBackground, appIconSvg, type AppIconLook } from './companionAppIcon.ts';
 export { arrangeCompanionOrder, cleanCompanionOrder, inCompanionOrder, moveCompanion, withNewCompanions, withoutComputer, type CompanionOrder } from './companionOrder.ts';

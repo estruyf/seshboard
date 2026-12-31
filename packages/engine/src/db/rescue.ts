@@ -26,7 +26,7 @@ export const RESCUED: Record<string, readonly string[]> = {
   pipelines: ['pipelines', 'pipeline_runs', 'pipeline_run_steps'],
   companions: [
     'companions', 'companion_projects', 'companion_sessions', 'companion_rules', 'companion_sources', 'companion_duties', 'companion_questions', 'companion_suggestions', 'companion_cards',
-    'companion_event_fires', 'companion_looks', 'companion_asks', 'companion_relays', 'companion_seen', 'companion_later', 'companion_follows', 'personas',
+    'companion_event_fires', 'companion_looks', 'companion_asks', 'companion_relays', 'companion_seen', 'companion_later', 'companion_follows', 'personas', 'canvas_send_allows', 'canvas_companions',
   ],
   'paired devices and computers': [
     'remote_devices', 'remote_computers', 'agent_access', 'start_allows', 'remote_start_allows', 'remote_relay_allows', 'remote_started_sessions', 'remote_session_origins', 'remote_session_assignees', 'agent_outbox',

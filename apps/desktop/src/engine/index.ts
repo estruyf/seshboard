@@ -418,6 +418,12 @@ process.parentPort.on('message', (event) => {
     engine.setCanvasRunner(valid ? { command: runner.command as string, args: runner.args as string[], env: runner.env as Record<string, string> } : null);
     return;
   }
+  // You clicked or typed in a canvas's page (`host.send`).
+  if (data?.type === 'canvasTouched') {
+    const { origin } = data as { origin?: unknown };
+    if (typeof origin === 'string') engine.canvasTouched(origin);
+    return;
+  }
   // Settings › Canvases (docs/canvases.md): checked again here, as everything from main is.
   if (data?.type === 'canvasPrefs') {
     const message = data as { folder?: unknown; idleMinutes?: unknown; prefs?: unknown };

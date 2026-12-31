@@ -3,7 +3,8 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isCanvasPartition } from '@seshboard/protocol';
-import { CanvasCalls } from './canvasCalls.ts';
+import { CanvasCalls, type CanvasCaller } from './canvasCalls.ts';
+import type { CanvasActor } from './canvasSend.ts';
 import { CanvasHost, canvasExitText, canvasFolder, canvasNameFromId, canvasTrustKey, composeItems, findCanvases, type CanvasRunner } from './canvasHost.ts';
 
 const sdk = resolve(import.meta.dirname, '../../../canvas/src');
@@ -320,6 +321,48 @@ serve(canvas({
     const said = host.log(project, 'links').filter((l) => l.from === 'seshboard').map((l) => l.text);
     expect(said).toContain('Opened https://github.com/me/blog/pull/1 in the browser');
     expect(said.filter((text) => text.includes('did not open'))).toHaveLength(2);
+  });
+
+  it('sends with what you did in its page, its companions and the code it runs', async () => {
+    const callers: CanvasCaller[] = [];
+    const calls = new CanvasCalls({ send: async (caller: CanvasCaller) => (callers.push(caller), Promise.reject(Object.assign(new Error('x')))) } as never);
+    const attached = ['c1'];
+    const sender = new CanvasHost({ runner: () => runner, projectRoot: () => project, isTrusted: () => true, trust: () => {}, changed: () => {}, calls, projectCompanions: (root, id) => (root === project && id === 'sends' ? attached : []), timeouts: { ready: 5_000, call: 5_000 }, home });
+    try {
+      write('sends', `
+import { canvas, serve } from '@seshboard/canvas';
+const host = serve(canvas({
+  api: 1,
+  name: 'Sends',
+  description: 'Sends a message',
+  open: () => ({ url: 'http://127.0.0.1:9/page' }),
+  actions: { send: { description: 'Sends', run: () => host.send({ text: 'Hi', target: { companion: 'MsHealth' } }).catch((e) => e.message) } },
+}));
+`);
+      writeFileSync(join(project, '.seshboard', 'canvases', 'sends', 'lib.mjs'), 'export const a = 1;');
+      await sender.open(project, 'sends');
+      expect(await sender.action(project, 'sends', 'send', null)).toBe('x');
+      expect(callers[0]).toMatchObject({ id: 'sends', trustRoot: project, projects: [project], companions: ['c1'], touched: null });
+      const code = callers[0]!.code!();
+      expect(code).toBe(sender.sendScope(project, 'sends').code);
+      const actor = {} as CanvasActor;
+      expect(sender.touched('http://127.0.0.1:10', actor)).toBe(false);
+      expect(sender.touched('http://127.0.0.1:9', actor)).toBe(true);
+      attached.push('c2');
+      await sender.action(project, 'sends', 'send', null);
+      expect(callers[1]!.touched!.actor).toBe(actor);
+      expect(callers[1]!.companions).toEqual(['c1', 'c2']);
+      // A script beside canvas.mjs changed, which a project's trust doesn't see: what you allowed no longer counts.
+      writeFileSync(join(project, '.seshboard', 'canvases', 'sends', 'lib.mjs'), 'export const a = 2;');
+      expect(callers[1]!.code!()).toBeNull();
+      await sender.stop(project, 'sends');
+      await sender.open(project, 'sends');
+      await sender.action(project, 'sends', 'send', null);
+      expect(callers[2]!.touched).toBeNull();
+      expect(callers[2]!.code!()).not.toBe(code);
+    } finally {
+      await sender.dispose();
+    }
   });
 
   it('keeps running after a request fails without a handler, and logs why', async () => {

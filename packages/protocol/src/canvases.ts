@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { Effort, PermissionMode } from './host.ts';
 import { CANVAS_ICONS } from './canvasIcon.ts';
+import { CANVAS_MESSAGE_MAX } from './canvasMessage.ts';
 
 /** How a canvas's icon is drawn (`canvasIcon.ts`): a named lucide icon, its checked `icon.svg`, or null for its letter. */
 export const CanvasIcon = z.union([z.object({ kind: z.literal('lucide'), name: z.enum(CANVAS_ICONS) }), z.object({ kind: z.literal('svg'), svg: z.string().max(16_384) })]).nullable();
@@ -106,6 +107,30 @@ export const CanvasSettings = z.object({
 });
 export type CanvasSettings = z.infer<typeof CanvasSettings>;
 export type CanvasSettingsInput = z.input<typeof CanvasSettings>;
+
+/** The question before a canvas sends a message (`host.send`): which canvas, to whom, and the text as it goes out. */
+export const CanvasSendQuestion = z.object({
+  canvas: z.object({ id: z.string().max(60), name: z.string().max(100), /** The project of a project's canvas. */ project: z.string().max(300).nullable() }),
+  target: z.object({ kind: z.enum(['companion', 'session']), id: z.string().max(200), name: z.string().max(2_000), /** The companion is paused. */ paused: z.boolean() }),
+  text: z.string().max(CANVAS_MESSAGE_MAX * 2),
+  /** Always allow is offered. */
+  always: z.boolean(),
+});
+export type CanvasSendQuestion = z.infer<typeof CanvasSendQuestion>;
+/** Send this one, send every one from this canvas to this target, or don't send. */
+export const CanvasSendChoice = z.enum(['once', 'always', 'no']);
+export type CanvasSendChoice = z.infer<typeof CanvasSendChoice>;
+
+/** Whom a canvas may message (`host.send`), for its settings. */
+export const CanvasSending = z.object({
+  /** A project's canvas: the companions it has, by id. Null for one of yours, whose settings.json names them. */
+  companions: z.array(z.string()).nullable(),
+  /** You picked them; else they are the ones that work in its project. */
+  picked: z.boolean(),
+  /** Always allow, given for these. */
+  allowed: z.array(z.object({ kind: z.enum(['companion', 'session']), targetId: z.string(), name: z.string(), /** Its code changed since: it asks again. */ changed: z.boolean() })),
+});
+export type CanvasSending = z.infer<typeof CanvasSending>;
 
 /** One of your canvases as Settings › Canvases and the activity bar list it. */
 export const MyCanvas = z.object({

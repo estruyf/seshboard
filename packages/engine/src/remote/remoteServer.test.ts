@@ -109,6 +109,7 @@ async function setup({ now, ...options }: { backoff?: Backoff; onBlocked?: () =>
       'canvases.read': () => refused(),
       'canvases.cancel': () => ({}),
       'canvases.close': () => ({}),
+      'canvases.sendAnswer': () => ({}),
       'changes.diff': () => ({ diff: '', truncated: false }),
       'changes.commit': () => ({ ok: false, output: '' }),
       'changes.stage': () => ({}),

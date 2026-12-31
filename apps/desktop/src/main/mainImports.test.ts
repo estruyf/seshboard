@@ -92,6 +92,7 @@ const PROTOCOL_FILES_MAIN_REACHES = [
   'cacheReset.ts',
   'canvasChange.ts',
   'canvasIcon.ts',
+  'canvasMessage.ts',
   'canvasOffer.ts',
   'canvasPrefs.ts',
   'canvasTheme.ts',

@@ -3338,6 +3338,32 @@ export class Companions {
     }
   }
 
+  /** Companions whose chat starts with a canvas's message now: a second one meanwhile goes to that chat. */
+  private readonly startingFromCanvas = new Map<string, Promise<string>>();
+
+  /**
+   * A canvas's message (`host.send`, as `writeCanvasMessage` marks it), in the companion's chat: behind its turn, as
+   * yours, but never as your words. It answers no brief, and a job it starts now didn't start from a message of yours.
+   */
+  async messageFromCanvas(id: string, message: string): Promise<{ sessionId: string; queued: boolean }> {
+    const companion = this.deps.store.get(id);
+    if (!companion) throw new Error('That companion was deleted.');
+    const target = companion.sessionId ?? (await this.startingFromCanvas.get(id));
+    if (!target) {
+      const starting = this.startOwn(companion, message);
+      this.startingFromCanvas.set(id, starting);
+      try {
+        return { sessionId: await starting, queued: false };
+      } finally {
+        this.startingFromCanvas.delete(id);
+      }
+    }
+    const inTurn = this.inTurn(target);
+    const receipt = await this.deps.send(target, this.withRelayNote(target, message), []);
+    if (!inTurn) this.noteTurnStart(target, null, '');
+    return { sessionId: target, queued: receipt?.queued ?? false };
+  }
+
   // --- Other sessions' agents -----------------------------------------------------------------------------------------
 
   /** The companion a `message_session` id names: `companion:Nova`, or its own session's id. */

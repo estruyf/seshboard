@@ -4,6 +4,7 @@ import { cpSync, existsSync, mkdirSync, readdirSync, readFileSync, statSync, wri
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve as resolvePath, sep } from 'node:path';
 import { CanvasCallError, type CanvasCalls } from './canvasCalls.ts';
+import type { CanvasActor } from './canvasSend.ts';
 import { readCanvasInfo, readFromCanvas, type CanvasActionInfo, type CanvasChip, type CanvasCompose, type CanvasContext, type CanvasHostContext, type CanvasInfo, type ToCanvas } from '@seshboard/canvas/wire';
 import { CANVAS_ICON_FILE, checkCanvasIcon, isCanvasIconName, type CanvasIconInfo, canvasFolderName, canvasPartition, CanvasSettings, type CanvasSettingsInput, type ContextItem, CompanionContextItem, isMyCanvas, localPreviewUrl, MY_CANVAS, type CanvasListed, type CanvasLogLine, type CanvasState, type CompanionContextItem as ContextChip, type MyCanvas } from '@seshboard/protocol';
 import { PROJECT_REF } from '../sync/canvasItems.ts';
@@ -45,6 +46,8 @@ export interface CanvasHostDeps {
   projectByRepo?(repo: string): string | null;
   /** Your companion on this computer with this id, or this name (any case), or null: where `host.compose` can go. */
   companionNamed?(nameOrId: string): { id: string; name: string } | null;
+  /** The companions a project's canvas has, by id: the ones you picked for it, else those that work in its project. */
+  projectCompanions?(projectRoot: string, id: string): string[];
   /** A pull request's or issue's title, link and kind, for its chip; null when gh can't say. */
   githubItem?(repo: string, number: number, type: 'pr' | 'issue' | null): Promise<{ type: 'pr' | 'issue'; title: string; url: string } | null>;
   /** The folder's git branch, for `host.context()`. */
@@ -148,6 +151,15 @@ export function myFolderProblem(folder: string, seshboardHome: string, home = ho
   const sync = syncFolder(seshboardHome);
   if (within(folder, sync) || within(sync, folder)) return 'Your canvases cannot live in the sync folder, nor hold it.';
   return null;
+}
+
+/** A canvas's code as it is on disk now, all its scripts (a project's canvas is trusted by its `canvas.mjs` alone), or null when it can't be read. */
+function codeNow(canvas: { dir: string; entry: string }): string | null {
+  try {
+    return canvasCodeHash(canvas.dir, readFileSync(canvas.entry));
+  } catch {
+    return null;
+  }
 }
 
 /** Files Node may run: what the trust hash of one of your canvases covers besides `canvas.mjs`. */
@@ -330,6 +342,10 @@ interface Running {
   child: ChildProcess;
   /** The file's hash it was started from: a changed file is another canvas, and asks again. */
   hash: string;
+  /** The hash of all its scripts when it started, for what `host.send` may do without asking. */
+  code: string | null;
+  /** Your last tap, click or key in its page, and where you were. */
+  touched: { at: number; actor: CanvasActor } | null;
   info: CanvasInfo | null;
   ready: Promise<CanvasInfo>;
   /** Fails `ready`: the canvas stopped before it called serve(), and an open waiting on it must not wait for ever. */
@@ -459,7 +475,7 @@ export class CanvasHost {
       if (!folder || !canvas) throw new CanvasError('NOT_FOUND', 'No such canvas in this folder.');
       const projectRoot = this.deps.projectRoot(folder);
       if (this.deps.projectOff?.(projectRoot).includes(id)) throw new CanvasError('NOT_FOUND', "This canvas is off in the project's settings.");
-      return { id, source: 'project', canvas, trustRoot: projectRoot, folder, projects: [], settings: CanvasSettings.parse({}) };
+      return { id, source: 'project', canvas, trustRoot: projectRoot, folder, projects: [], settings: { ...CanvasSettings.parse({}), companions: this.deps.projectCompanions?.(projectRoot, id) ?? [] } };
     }
     const root = this.myRoot();
     const canvas = root ? findCanvasesIn(root, true).find((c) => c.id === canvasFolderName(id)) : undefined;
@@ -905,7 +921,54 @@ export class CanvasHost {
     }
     if (!this.deps.calls) throw new Error(`host.${method} is not available here.`);
     const onScreen = this.viewers.has(this.key(run.folder, run.id));
-    return this.deps.calls.run({ id: run.id, folder: run.folder, name: run.info?.name ?? canvasNameFromId(run.id), onScreen, session: run.target.settings.session, companions: run.target.settings.companions }, method, params);
+    const { target } = run;
+    return this.deps.calls.run(
+      {
+        id: run.id,
+        folder: run.folder,
+        name: run.info?.name ?? canvasNameFromId(run.id),
+        onScreen,
+        session: target.settings.session,
+        companions: this.companionsOf(run),
+        trustRoot: target.trustRoot,
+        projects: target.source === 'project' ? [target.trustRoot] : target.settings.projects === 'none' ? [] : target.projects.length ? target.projects : [this.deps.projectRoot(run.folder)],
+        // Files changed while it runs may already be loaded, or not: nothing you allowed counts for either.
+        code: () => (run.code !== null && codeNow(target.canvas) === run.code ? run.code : null),
+        touched: run.touched,
+      },
+      method,
+      params,
+    );
+  }
+
+  /** The companions it has now: a project's can change while it runs. */
+  private companionsOf(run: Running): readonly string[] {
+    return run.target.source === 'project' ? (this.deps.projectCompanions?.(run.target.trustRoot, run.id) ?? []) : run.target.settings.companions;
+  }
+
+  /**
+   * You tapped, clicked or typed in the page at this address (its origin), in a window here or on a paired phone
+   * (`actor`): `host.send` works for a moment, and asks there. False when no canvas shows that page.
+   */
+  touched(origin: string, actor: CanvasActor): boolean {
+    for (const run of this.running.values()) {
+      if (!run.opened || new URL(run.opened.url).origin !== origin) continue;
+      run.touched = { at: Date.now(), actor };
+      return true;
+    }
+    return false;
+  }
+
+  /** What a canvas is trusted under and its code now, for its settings (`canvas_send_allows`). */
+  sendScope(cwd: string | null, id: string): { trustRoot: string; code: string | null } {
+    if (isMyCanvas(id)) {
+      // One that is off, or needs a project picked, has settings too.
+      const root = this.myRoot();
+      const mine = root ? findCanvasesIn(root, true).find((c) => c.id === canvasFolderName(id)) : undefined;
+      return { trustRoot: MY_TRUST, code: mine?.hash ?? null };
+    }
+    const { trustRoot, canvas } = this.target(cwd, id);
+    return { trustRoot, code: codeNow(canvas) };
   }
 
   private sessionsTold: ReturnType<typeof setTimeout> | null = null;
@@ -936,8 +999,9 @@ export class CanvasHost {
       // A companion by name: one of yours here, or the canvas hears why not (in its log), and nothing is composed.
       const companion = this.deps.companionNamed?.(compose.target.companion) ?? null;
       if (!companion) throw new Error(`no companion called "${compose.target.companion}" on this computer. host.companions() lists them.`);
-      // Only the companions its settings.json names: you chose who it hands work to.
-      const attached = this.running.get(this.key(folder, id))?.target.settings.companions ?? [];
+      // Only the companions it has: you chose who it hands work to.
+      const run = this.running.get(this.key(folder, id));
+      const attached = run ? this.companionsOf(run) : [];
       if (!attachedTo(attached, companion)) throw new Error(`${companion.name} is not one of this canvas's companions. Add it in the canvas's settings (Configure in its header).`);
       target = { folder: null, repo: null, companion };
     } else if (compose.target?.folder && isAbsolute(compose.target.folder)) target = { folder: this.deps.projectRoot(compose.target.folder), repo: compose.target.repo ?? null, companion: null };
@@ -982,7 +1046,7 @@ export class CanvasHost {
       }, LOG_TOLD_MS);
       told.unref?.();
     };
-    const run: Running = { id, folder, target, dataDir, child, hash: canvas.hash, info: null, ready, refuse: refused, opened: null, opening: null, pending: new Map(), nextId: 1, log: [], note, stopped: false, idle: null, context: null, openedUrls: [], badge: null, watchesSessions: false };
+    const run: Running = { id, folder, target, dataDir, child, hash: canvas.hash, code: codeNow(canvas), touched: null, info: null, ready, refuse: refused, opened: null, opening: null, pending: new Map(), nextId: 1, log: [], note, stopped: false, idle: null, context: null, openedUrls: [], badge: null, watchesSessions: false };
     this.running.set(key, run);
     note(`Started ${canvas.id}`, 'info', 'seshboard');
     const late = setTimeout(() => refused(new CanvasError('FAILED', 'The canvas did not call serve() in time.')), this.timeouts.ready);
@@ -1006,7 +1070,7 @@ export class CanvasHost {
           (error: Error) => {
             // A refusal the canvas can fix goes to its log too; an engine failure only to the canvas.
             if (error instanceof CanvasCallError) note(error.message, 'warn', 'seshboard');
-            if (child.connected) child.send({ type: 'answer', call: message.call, ok: false, error: error.message.slice(0, 2000) } satisfies ToCanvas);
+            if (child.connected) child.send({ type: 'answer', call: message.call, ok: false, error: error.message.slice(0, 2000), ...(error instanceof CanvasCallError && error.code ? { code: error.code } : {}) } satisfies ToCanvas);
           },
         );
         return;

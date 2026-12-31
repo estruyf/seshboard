@@ -148,7 +148,8 @@ import { PaneClose } from '../split/PaneClose.tsx';
 import { PopOutButton, TrafficLightRoom } from '../popout/WindowButtons.tsx';
 import { popoutSession } from '../../state/popoutsStore.ts';
 import { RemoteTriggerOriginBar } from '../triggers/TriggerOriginBar.tsx';
-import { bubbleQuote, parseCompanionReply, replyPrompt, replyWords, REMOTE_FEATURE_COMPANION_PANEL, REMOTE_FEATURE_COMPANION_RELAY_MODE, REMOTE_FEATURE_COMPANION_WORK, type ReplyTarget } from '@seshboard/protocol/client';
+import { CanvasFrom, CanvasOriginContext, type CanvasOrigin } from '../canvas/CanvasFrom.tsx';
+import { bubbleQuote, parseCanvasMessage, parseCompanionReply, type CanvasMessageView, replyPrompt, replyWords, REMOTE_FEATURE_COMPANION_PANEL, REMOTE_FEATURE_COMPANION_RELAY_MODE, REMOTE_FEATURE_COMPANION_WORK, type ReplyTarget } from '@seshboard/protocol/client';
 import { COMPANION_HEADER } from '../companions/CompanionHeader.tsx';
 import { JobCrumb } from '../companions/CompanionCrumb.tsx';
 import { useRemoteCompanionHeader } from './RemoteCompanionHeader.tsx';
@@ -919,8 +920,9 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
               </p>
   );
   /** A row of the conversation, as every session there shows it. */
-  const drawRow = (item: RemoteRow, flat = false) =>
-    item.kind === 'blocked' ? (
+  const drawRow = (item: RemoteRow, flat = false) => {
+    const canvasSaid = item.kind === 'user' ? parseCanvasMessage(item.text) : null;
+    return item.kind === 'blocked' ? (
       <BlockedCard key={item.key} notice={item.notice} sessionId={rowId} />
     ) : item.kind === 'card' ? (
       cardCompanion && (
@@ -931,6 +933,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     ) : item.kind === 'user' ? (
       <div key={item.key} className={flat ? '' : 'flex flex-col items-end'}>
         <div className={`group/message relative min-w-0 ${flat ? '' : YOUR_BUBBLE}`} data-prompt-bubble data-remember-from="user" data-message-key={item.key} data-tooltip={item.at !== null ? sentLine(item.at, item.device) : undefined}>
+          {canvasSaid && <CanvasFrom message={canvasSaid} className="mb-1" />}
           <RowQuote text={item.text} companion={cardCompanion} agent={agentName(session.provider)} />
           <ClampedPrompt itemKey={item.key} className="text-body whitespace-pre-wrap select-text [overflow-wrap:anywhere]">
             <LinkedText text={replyWords(item.text)} />
@@ -987,6 +990,12 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     ) : (
       <ToolRun key={item.key} openKey={item.key} tools={item.tools} />
     );
+  };
+  /** The canvas a message came from, as this computer shows it. */
+  const canvasOrigin = (message: CanvasMessageView): CanvasOrigin | null => {
+    const canvas = canvases.find(message.canvas, message.project);
+    return canvas && { icon: canvas.icon, open: () => canvases.show(canvas.key) };
+  };
   // Show and Undo run an action of the canvas, which is that computer's: here the card opens its page.
   const changeCard = (call: CanvasChangeCall, key?: string): ReactNode => {
     const canvas = canvases.find(call.canvas, call.project);
@@ -1111,6 +1120,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     : undefined;
 
   return (
+    <CanvasOriginContext.Provider value={canvasOrigin}>
     <LatestReplyContext.Provider value={latestReply}>
     <VisualHostContext.Provider value={visualHost}>
     <RemoteFileContext.Provider value={fileSession}>
@@ -1441,6 +1451,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     </RemoteFileContext.Provider>
     </VisualHostContext.Provider>
     </LatestReplyContext.Provider>
+    </CanvasOriginContext.Provider>
   );
 }
 

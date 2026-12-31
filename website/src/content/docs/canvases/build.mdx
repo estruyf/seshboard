@@ -45,6 +45,7 @@ Nothing is sent until you press Send. If the canvas failed, its error and log go
 | **Fill a message** | Puts text, files, lines of a file, a pull request or an issue in the message box. It never sends. |
 | **Work on another project** | Opens New session on the project of a pull request, or offers to clone it when you don't have it. |
 | **Hand work to a companion** | Puts the message in the chat of a [companion](/companions/overview/) you attached to it. |
+| **Send a message** | Sends what you entered to a companion or a session, after you allow it. See [Send a message](#send-a-message). |
 | **Start sessions** | Up to 10 at once, after you say yes in a dialog that lists them. |
 | **Read your sessions** | Lists them with their state, project and branch, and brings one to the front. |
 | **Read your numbers** | Your plan's [usage](/usage/), your tokens and your [activity](/sessions/activity/) per day. |
@@ -54,6 +55,24 @@ Nothing is sent until you press Send. If the canvas failed, its error and log go
 | **Have settings** | Seshboard shows them as a form in **Settings › Canvases**. |
 
 Because it runs on your computer, a canvas can also read files and call tools such as `gh`, as any script can.
+
+## Send a message
+
+A canvas can send what you enter in it to a companion or a session. For example, you save a training on your phone, and your coach gets it and answers in your chat. Ask the agent for it:
+
+> When I save a training, send it to my companion Coach, and show a link to the reply.
+
+The first time, Seshboard asks on the device you are using. You see the text and who gets it:
+
+- **Allow once** sends this message.
+- **Always allow** sends every message from this canvas to that companion or session. It asks again when the canvas's code changes, and each time when the companion is paused.
+- **Don't allow** sends nothing.
+
+A canvas sends only just after you tap, click or type in it, at most one message a minute and ten an hour to each companion or session. The message shows in the chat with the canvas's name over it. Click the name to open the canvas. The companion reads your text as data you entered, so it never counts as your approval for anything.
+
+A project's canvas can write to the companions that work in that project, and to that project's sessions. Pick other companions, or take back **Always allow**, with **Configure** in the canvas's header on your computer.
+
+Companions and sessions on another computer can't get these messages. A canvas that you view from another computer can't send any.
 
 ## On a phone
 

@@ -5,6 +5,7 @@
  */
 
 import { parseAgentMessage } from './agentMessage.ts';
+import { parseCanvasMessage } from './canvasMessage.ts';
 import { canvasChangeOf, type CanvasChange } from './canvasChange.ts';
 import { answeredQuestion, type ChatThreads } from './companionAsks.ts';
 import type { JobFilterState } from './companionJobFilter.ts';
@@ -225,10 +226,13 @@ export const TRY_AGAIN = 'Try again';
 
 /**
  * A message that went in as yours: what its bubble says, or null when Seshboard or another session sent it (a job's
- * report, a session's message, the hello a companion starts with). An answer to a question is only the answer.
+ * report, a session's message, the hello a companion starts with). An answer to a question is only the answer, and a
+ * message from a canvas only what you entered there.
  */
 export function simplePrompt(text: string): string | null {
   if (text.trim() === COMPANION_GREETING || parseSessionUpdate(text) || parseAgentMessage(text)) return null;
+  const canvas = parseCanvasMessage(text);
+  if (canvas) return canvas.text;
   const answered = answeredQuestion(text);
   if (answered) return answered.answer ?? 'Dismissed';
   return parseCompanionReply(text)?.text ?? text;
