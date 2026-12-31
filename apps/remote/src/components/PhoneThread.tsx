@@ -119,7 +119,7 @@ export function PhoneThread({ root, parts, tail, foot, box, onRefresh, computer 
     );
   };
   return (
-    <div ref={top} role="dialog" aria-label="Thread" tabIndex={-1} className="absolute inset-0 z-10 flex flex-col bg-bg outline-none" data-remote-thread={root}>
+    <div ref={top} role="dialog" aria-label="Thread" tabIndex={-1} className="absolute inset-0 z-20 flex flex-col bg-bg outline-none" data-remote-thread={root}>
       <header className="safe-top flex items-center gap-2 border-b border-border px-2 pb-2">
         <RoundButton onClick={chat.closeThread} aria-label="Back to the chat" data-remote-thread-back>
           <ChevronLeft aria-hidden />

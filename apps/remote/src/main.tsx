@@ -5,9 +5,11 @@ import { storedAppIcon } from './lib/appIcon.ts';
 import { showAppIcon } from './lib/favicon.ts';
 import './lib/noTopBlur.ts';
 import { registerWorker } from './lib/push.ts';
+import { keepPageStill } from './lib/stillPage.ts';
 import { showLastTheme, showTextSize } from './lib/themeApply.ts';
 import './styles.css';
 
+keepPageStill();
 // Only for notifications (public/sw.js): it caches nothing.
 registerWorker();
 // The computer's app icon from last time, so Add to Home Screen takes it even before the computer answers.

@@ -142,6 +142,12 @@ export function inner(boot: Boot): void {
   define(history, 'state', { get: () => entries[at]!.state });
   define(history, 'length', { get: () => entries.length });
 
+  // The app makes this page shorter for the keyboard: the field you type in stays in sight.
+  window.addEventListener('resize', () => {
+    const field = document.activeElement;
+    if (field instanceof HTMLElement && (field.isContentEditable || field.matches('input,textarea,select'))) field.scrollIntoView({ block: 'nearest' });
+  });
+
   // --- Storage, for as long as the page is open ------------------------------------------------------------------------------
 
   const storage = (): Storage => {

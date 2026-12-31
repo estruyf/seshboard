@@ -7,6 +7,7 @@ import { APPS_PATH, slotOf } from './lib/appSite.ts';
 import { listenForInstall } from './lib/installPrompt.ts';
 import './lib/noTopBlur.ts';
 import { registerWorker } from './lib/push.ts';
+import { keepPageStill } from './lib/stillPage.ts';
 import { takePlace } from './lib/appPlaces.ts';
 import { showTextSize } from './lib/themeApply.ts';
 import './styles.css';
@@ -15,6 +16,7 @@ import './styles.css';
  * A companion's own app (docs/remote-access.md, A companion as its own app). `/apps/` gives the app in the link a place
  * and goes there; `/apps/<n>/` is that app: its chat, and nothing else of Seshboard.
  */
+keepPageStill();
 const slot = slotOf(location.pathname);
 const root = createRoot(document.getElementById('root')!);
 

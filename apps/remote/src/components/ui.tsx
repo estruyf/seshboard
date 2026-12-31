@@ -75,15 +75,29 @@ export function SectionHeader({ id, label, count, tone = 'text-faint', className
   );
 }
 
+/** A screen without a header of its own: an empty top bar that stays (styles.css, `header.safe-top`), and what it says in the middle, which scrolls when it doesn't fit. */
+export function Screen({ children, className, hook }: { children: ReactNode; className: string; hook?: string }) {
+  return (
+    <div className="flex h-full flex-col">
+      <header aria-hidden className="safe-top" />
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <main className={`safe-bottom mx-auto flex min-h-full max-w-md flex-col justify-center px-6 ${className}`} data-app-screen={hook}>
+          {children}
+        </main>
+      </div>
+    </div>
+  );
+}
+
 /** A full-screen message: welcome, a broken link, a refused device. */
 export function Message({ title, children, actions }: { title: string; children: ReactNode; actions?: ReactNode }) {
   return (
-    <main className="safe-top safe-bottom mx-auto flex min-h-full max-w-md flex-col justify-center gap-4 px-6">
+    <Screen className="gap-4">
       <Logo />
       <h1 className="text-hero font-semibold">{title}</h1>
       <p className="text-body text-muted">{children}</p>
       {actions && <div className="flex flex-col gap-2 sm:flex-row">{actions}</div>}
-    </main>
+    </Screen>
   );
 }
 

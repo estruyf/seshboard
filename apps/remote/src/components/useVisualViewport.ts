@@ -15,7 +15,7 @@ export function useVisualViewport(focused: boolean): ViewportFrame | null {
       return;
     }
     const update = () => {
-      const next = keyboardFrame({ focused: true, layoutHeight: window.innerHeight, viewportHeight: viewport.height, offsetTop: viewport.offsetTop });
+      const next = keyboardFrame({ focused: true, layoutHeight: window.innerHeight, viewportHeight: viewport.height, offsetTop: viewport.offsetTop, scale: viewport.scale });
       setFrame((current) => (current?.height === next?.height && current?.top === next?.top ? current : next));
     };
     update();

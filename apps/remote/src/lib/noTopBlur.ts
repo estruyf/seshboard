@@ -2,7 +2,8 @@
  * `<no-ios-top-blur>`: removes the blur iOS 27 draws over the top of Home Screen web apps.
  *
  * iOS leaves that blur out while the page has a `::backdrop`, so the element opens itself as an invisible, inert,
- * manual popover as soon as it is on the page. The idea is from knowler/fuck-you-too-apple-element.
+ * manual popover as soon as it is on the page. It is the second line only: the first is each screen's solid top bar, which
+ * WebKit's own rules ask for (styles.css, `header.safe-top`). The idea is from knowler/fuck-you-too-apple-element.
  */
 export class NoIosTopBlurElement extends HTMLElement {
   connectedCallback(): void {

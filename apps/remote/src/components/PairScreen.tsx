@@ -6,7 +6,7 @@ import type { Paired } from '../lib/link.ts';
 import { STANDALONE } from '../lib/platform.ts';
 import { isIosAgent } from '../lib/pushSupport.ts';
 import { LinkEntry } from './LinkEntry.tsx';
-import { Button, Logo } from './ui.tsx';
+import { Button, Logo, Screen } from './ui.tsx';
 
 /**
  * Safari on an iPhone keeps the pairing for itself: the app added to the Home Screen starts unpaired and has no address
@@ -54,7 +54,7 @@ export function PairScreen({ link, again, onPaired, onLink, onCancel }: { link: 
   };
 
   return (
-    <main className="safe-top safe-bottom mx-auto flex min-h-full max-w-md flex-col justify-center gap-5 px-6">
+    <Screen className="gap-5">
       <Logo />
       <h1 className="text-hero font-semibold">Pair with your computer</h1>
       {step.kind === 'name' && (
@@ -113,6 +113,6 @@ export function PairScreen({ link, again, onPaired, onLink, onCancel }: { link: 
           )}
         </div>
       )}
-    </main>
+    </Screen>
   );
 }

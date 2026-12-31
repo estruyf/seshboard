@@ -79,6 +79,31 @@ function drawnForTouch(win: BrowserWindow): void {
   win.showInactive();
 }
 
+/**
+ * What is wrong with the top of the screen shown, or null: the page is taller than the screen, `header` moves when the page
+ * and `scroller` (a part under it) scroll, or it is no bar that keeps the blur of iOS 27 away (styles.css, `header.safe-top`).
+ */
+async function topMoves(js: (code: string) => Promise<unknown>, header: string, scroller?: string): Promise<string | null> {
+  const found = (await js(`(() => {
+    const page = document.scrollingElement, header = ${header}, scroller = ${scroller ?? 'null'};
+    if (!header) return { missing: true };
+    window.scrollTo(0, 99999);
+    document.getElementById('root').scrollTop = 99999;
+    if (scroller) scroller.scrollTop = 0;
+    const { top, height, width } = header.getBoundingClientRect();
+    const style = getComputedStyle(header);
+    const at = { over: page.scrollHeight - innerHeight, moved: Math.round(top), scrolls: scroller ? scroller.scrollHeight - scroller.clientHeight : 1, bar: style.position === 'sticky' && height > 10 && width >= innerWidth * 0.9 && /^rgb\\(/.test(style.backgroundColor) };
+    window.scrollTo(0, 0);
+    if (scroller) scroller.scrollTop = scroller.scrollHeight;
+    return at;
+  })()`)) as { missing?: true; over: number; moved: number; scrolls: number; bar: boolean };
+  if (found.missing) return 'there is no header';
+  if (found.scrolls <= 0) return 'what is under the header is too short to scroll, so this shows nothing';
+  if (found.over > 0) return `the page is ${found.over}px taller than the screen`;
+  if (found.moved !== 0) return `the header moved to ${found.moved}px`;
+  return found.bar ? null : 'the header is no solid sticky bar';
+}
+
 type Point = { x: number; y: number };
 
 /** A tap, as single touch events. */
@@ -777,6 +802,8 @@ export function runPhoneSimpleChatStep(shotBoth: (win: BrowserWindow, name: stri
       const view = "document.querySelector('[data-remote-session-view]')";
       const chat = `${view}?.querySelector('[data-chat-style="simple"]')`;
       if (!(await waitInPage(win, `!!${chat}?.querySelector('[data-simple-question]') && !!${chat}.querySelector('[data-simple-bubble="you"]')`, 8_000))) return `Coach’s chat is not Simple chat (${String(await js(`${view}?.innerText.slice(0, 200) ?? 'none'`))})`;
+      const top = await topMoves(js, `${view}.querySelector('header')`, `${chat}.closest('.overflow-y-auto') ?? ${chat}.querySelector('.overflow-y-auto')`);
+      if (top) return `Coach’s chat: ${top}`;
       const lines = (await js(`[...${chat}.querySelectorAll('[data-simple-line]')].map((l) => l.innerText.trim())`)) as string[];
       if (lines.join('|') !== 'Looked at your notes and Strava') return `what it did reads ${JSON.stringify(lines)}`;
       const chrome = (await js(`['[data-remote-run]', '[data-turn-meta]', '[data-remote-companion-tabs]', '[data-remote-thread-foot]', '[data-remote-working-line]', '[data-remote-companion-bar]', '[data-session-update]'].filter((s) => ${view}.querySelector(s))`)) as string[];
@@ -1626,6 +1653,11 @@ export function runPhoneCanvasStep(shotBoth: (win: BrowserWindow, name: string) 
     const before = Number(await there("document.getElementById('count').textContent"));
     await there("document.getElementById('add').click()");
     if (!(await waitThere(`Number(document.getElementById('count').textContent) === ${before + 1}`))) return 'its button changed nothing on the computer';
+    // A long canvas scrolls in its own frame, under the header.
+    const scrolled = Number(await there("(() => { const long = document.createElement('div'); long.style.height = '4000px'; document.body.append(long); window.scrollTo(0, 2000); const y = scrollY; long.remove(); window.scrollTo(0, 0); return y; })()"));
+    if (scrolled < 1000) return `a long canvas scrolls to ${scrolled}px only`;
+    const top = await topMoves(js, "document.querySelector('[data-remote-canvas] header')");
+    if (top) return `the canvas: ${top}`;
     await shotBoth(win, 'phone-canvas');
     const inside = (await there(`(() => {
       const refused = (f) => { try { f(); return false; } catch { return true; } };

@@ -9,6 +9,7 @@ import type { Client } from './Connected.tsx';
 import { useOverlayHistory } from './overlayHistory.ts';
 import { Sheet } from './Sheet.tsx';
 import { toast } from './Toasts.tsx';
+import { useVisualViewport } from './useVisualViewport.ts';
 import { Button, RoundButton } from './ui.tsx';
 
 /** The page canvases run in, next to the app (`canvasPage.ts`, `src/canvasFrame/`). */
@@ -247,6 +248,8 @@ function PhoneCanvas({ canvas, there, client, sessionId, computer, chat, onClose
   latest.current.page = page;
   latest.current.away = `${computer} isn’t connected`;
   useOverlayHistory(onClose);
+  // The canvas's page has the focus while you type in it, which doesn't show here: a keyboard over this one is enough.
+  const keyboard = useVisualViewport(true);
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null;
     panel.current?.focus({ preventScroll: true });
@@ -403,6 +406,7 @@ function PhoneCanvas({ canvas, there, client, sessionId, computer, chat, onClose
       aria-label={canvas.name}
       tabIndex={-1}
       className="fixed inset-0 z-40 flex flex-col bg-bg pr-[env(safe-area-inset-right)] pl-[env(safe-area-inset-left)] outline-none"
+      style={keyboard ? { top: keyboard.top, height: keyboard.height, bottom: 'auto' } : undefined}
       data-remote-canvas={canvas.id}
       data-remote-canvas-state={state}
     >
@@ -490,7 +494,7 @@ function PhoneCanvas({ canvas, there, client, sessionId, computer, chat, onClose
           </button>
         </div>
       )}
-      <div aria-hidden className="h-[env(safe-area-inset-bottom)] shrink-0" />
+      {!keyboard && <div aria-hidden className="h-[env(safe-area-inset-bottom)] shrink-0" />}
       {send && <CanvasSendSheet key={send.askId} ask={send} onAnswer={answerSend} />}
     </div>
   );

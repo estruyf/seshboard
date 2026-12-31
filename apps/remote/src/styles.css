@@ -265,6 +265,19 @@ body,
   height: 100dvh;
 }
 
+/*
+ * The page itself never scrolls or bounces, in the sessions app and in a companion's own: each screen has a header that
+ * stays and a part under it that scrolls. `clip`, not `hidden`: nothing can scroll #root from a script or for a focus either.
+ */
+html {
+  overflow: hidden;
+  overscroll-behavior: none;
+}
+#root {
+  position: relative;
+  overflow: clip;
+}
+
 body {
   margin: 0;
   background: var(--sb-bg);
@@ -279,6 +292,13 @@ body {
  * as a second ring inside it. Tailwind 4 gives buttons the arrow; clickable controls get the pointer back.
  */
 @layer base {
+  /*
+   * A part that scrolls holds what is placed in it. Without it, each `sr-only` label in a long chat kept its place on the
+   * page itself, which grew as tall as the whole chat and scrolled, header and all.
+   */
+  .overflow-y-auto {
+    position: relative;
+  }
   :focus-visible {
     outline: 2px solid var(--sb-focus-ring);
     outline-offset: 2px;
@@ -315,6 +335,22 @@ body {
 }
 .safe-bottom {
   padding-bottom: max(0.75rem, env(safe-area-inset-bottom));
+}
+
+/*
+ * Every screen's top bar, in a layer so a header's own utilities win. iOS 27 blurs the top of a Home Screen app unless a
+ * fixed or sticky box with a solid background is there, over 10px tall and about the screen's width (WebKit's
+ * LocalFrameView::fixedContainerEdges). Nothing scrolls under it, so sticky changes nothing else. Over the z-10 parts of
+ * a chat, for the menus that open from it. A screen without a header has an empty one (`Screen`).
+ */
+@layer components {
+  header.safe-top {
+    position: sticky;
+    top: 0;
+    z-index: 20;
+    flex-shrink: 0;
+    background-color: var(--sb-bg);
+  }
 }
 
 @keyframes pulse-dot {

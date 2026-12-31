@@ -17,10 +17,18 @@ export interface ViewportFrame {
 
 /**
  * Where the session view goes while you type: null (its normal place) unless the message box has focus and a
- * keyboard covers part of the page; then the visible part.
+ * keyboard covers part of the page; then the visible part. Zoomed in, a shorter visible part is not a keyboard.
  */
-export function keyboardFrame({ focused, layoutHeight, viewportHeight, offsetTop }: { focused: boolean; layoutHeight: number; viewportHeight: number; offsetTop: number }): ViewportFrame | null {
-  if (!focused || viewportHeight <= 0) return null;
+export function keyboardFrame({ focused, layoutHeight, viewportHeight, offsetTop, scale = 1 }: { focused: boolean; layoutHeight: number; viewportHeight: number; offsetTop: number; scale?: number }): ViewportFrame | null {
+  if (!focused || viewportHeight <= 0 || scale > 1.01) return null;
   if (layoutHeight - viewportHeight < KEYBOARD_MIN) return null;
   return { height: Math.round(viewportHeight), top: Math.max(0, Math.round(offsetTop)) };
+}
+
+/**
+ * Whether the page has to go back to its top: iOS moves it for the keyboard, and can leave it there after the keyboard
+ * closed, the phone turned or the app came back. Not while the keyboard is up (the view follows it) or zoomed in.
+ */
+export function leftScrolled({ scrollY, layoutHeight, viewportHeight, scale }: { scrollY: number; layoutHeight: number; viewportHeight: number; scale: number }): boolean {
+  return scrollY !== 0 && scale <= 1.01 && layoutHeight - viewportHeight < KEYBOARD_MIN;
 }
