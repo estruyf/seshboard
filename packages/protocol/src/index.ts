@@ -74,6 +74,7 @@ export * from './computerMine.ts';
 export * from './remoteConstants.ts';
 export * from './agentPolicy.ts';
 export * from './agentMessage.ts';
+export * from './canvasMessage.ts';
 export * from './companionReply.ts';
 export * from './companionQuestion.ts';
 export * from './companionSummary.ts';

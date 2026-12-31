@@ -40,6 +40,7 @@ import {
   contract,
   isSameOrInside,
   whenLine,
+  isMyCanvas,
   isWakeEvent,
   type DutyProposal,
   withSite,
@@ -173,6 +174,8 @@ import { installedPlugins } from './host/capabilities.ts';
 import { hookedCacheKey, listMods } from './host/modsCatalog.ts';
 import { ActionStore, expandCommand, suggestActions } from './actions/actionStore.ts';
 import { CanvasCalls } from './canvas/canvasCalls.ts';
+import { CANVAS_SEND_ASK_MS, CanvasSender, type CanvasActor, type CanvasSendAnswer } from './canvas/canvasSend.ts';
+import { CanvasSendAllows } from './canvas/canvasSendAllows.ts';
 import { CanvasError, CanvasHost, canvasNameFromId, defaultMyFolder, findCanvases, myFolderProblem, type CanvasRunner } from './canvas/canvasHost.ts';
 import { githubRemotes, originRemote } from './canvas/originRemote.ts';
 import { blockedDetails, CACHE_RESET_KEY, holdsDeletion, type CacheReset, canvasIdleMs, isPaused, type BlockedReason, REMOTE_FEATURE_PAIR_BACK, type CanvasIdleMinutes, type CanvasPref } from '@seshboard/protocol';
@@ -670,6 +673,8 @@ export interface Engine {
   setOrchestratorServer(server: McpStdioServer | null): void;
   /** How a canvas's process starts (Seshboard's binary as Node, its runner and SDK, from main): docs/canvases.md. */
   setCanvasRunner(runner: CanvasRunner | null): void;
+  /** You clicked or typed in the canvas page at this address, in a window here (main sees it, the page can't say so). */
+  canvasTouched(origin: string): void;
   /** Settings › Canvases (from main's preferences): your canvases folder, the idle time, each canvas's choices. */
   setCanvasPrefs(prefs: CanvasPrefsMessage): void;
   /**
@@ -815,6 +820,8 @@ function startEngine(options: EngineOptions, cache: CacheDatabase): Engine {
   const CANVAS_START_ASK_MS = 5 * 60_000;
   /** A canvas's `host.startSessions` waiting for your answer (`canvases.startAnswer`), by its id. */
   const canvasStartAsks = new Map<string, (allow: boolean) => void>();
+  /** A canvas's `host.send` waiting for your answer in a window here (`canvases.sendAnswer`), by its id. */
+  const canvasSendAsks = new Map<string, (answer: CanvasSendAnswer) => void>();
   /** Set once the canvases exist: the ones that watch sessions (`host.onSessions`) hear a change. */
   let canvasSessionsHook: () => void = () => {};
   /** Set once the sessions and hosts exist: records how long each session waits on you (Activity › Waiting). */
@@ -1008,6 +1015,7 @@ function startEngine(options: EngineOptions, cache: CacheDatabase): Engine {
   const addedFolders = new AddedFolders(cache.db);
   /** Where agents here start sessions on this computer without a card (Always allow, `start_allows`). */
   const localStartAllows = new LocalStartAllows(cache.db);
+  const canvasSendAllows = new CanvasSendAllows(cache.db);
   /** What `providers.detect` found, kept (asking starts each provider's CLI for a moment) until Check again, or the login shell answers late. */
   let detected: Promise<ProviderDetection[]> | null = null;
   const detectProviders = async (refresh: boolean): Promise<ProviderDetection[]> => {
@@ -1966,6 +1974,7 @@ function startEngine(options: EngineOptions, cache: CacheDatabase): Engine {
     if (!added) {
       addedFolders.forget('project', root);
       localStartAllows.forgetProject(root);
+      canvasSendAllows.forgetProject(root);
     }
     // Once a settings import is done or rolled back, which are both synchronous.
     queueMicrotask(() => {
@@ -3345,6 +3354,50 @@ function startEngine(options: EngineOptions, cache: CacheDatabase): Engine {
     broadcast('canvases.changed', { folder });
     remote?.canvasesChanged();
   };
+  /** The companions that work in a project, or in all of them. */
+  const companionsIn = (root: string) => companions.infos().filter((c) => c.reach === 'anywhere' || c.projects === null || c.projects.includes(root));
+  const showCanvasSession = (folder: string, id: string, sessionId: string) => broadcast('canvases.showSession', { folder, id, sessionId });
+  /** You, in a window here: what a tap in a canvas on this computer counts as (`host.send`). */
+  const canvasActorHere: CanvasActor = {
+    device: null,
+    reaches: () => true,
+    showSession: showCanvasSession,
+    ask: (question, folder) =>
+      new Promise<CanvasSendAnswer>((resolve) => {
+        const askId = randomUUID();
+        const done = (answer: CanvasSendAnswer) => {
+          clearTimeout(timer);
+          canvasSendAsks.delete(askId);
+          broadcast('canvases.sendDone', { askId });
+          resolve(answer);
+        };
+        const timer = setTimeout(() => done('late'), CANVAS_SEND_ASK_MS);
+        timer.unref?.();
+        canvasSendAsks.set(askId, done);
+        broadcast('canvases.sendAsk', { ...question, askId, folder });
+      }),
+  };
+  const canvasSender = new CanvasSender({
+    companions: () => companions.infos().map((c) => ({ id: c.id, name: c.name, paused: c.paused, projects: c.reach === 'anywhere' ? null : c.projects, sessionId: c.sessionId })),
+    sessions: () => canvasSessionList(),
+    projectName: (root) => listProjects().find((p) => p.root === root)?.name ?? basename(root),
+    allows: canvasSendAllows,
+    allowed: () => canvasesChanged(''),
+    log: (level, message) => log(level, message),
+    now: () => Date.now(),
+    deliver: async (target, message) => {
+      if (target.kind === 'companion') return companions.messageFromCanvas(target.id, message);
+      if (options.stubQueueStarts) {
+        appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'send', sessionId: target.id, text: message })}\n`);
+        return { sessionId: target.id, queued: false };
+      }
+      // Not `person`: you typed it in the canvas, but the session reads it as data, and it never counts as your prompt.
+      const sent = await hosts.send({ sessionId: target.id, text: message, attachments: [], fork: false, mode: 'queue' });
+      sessions.wake(sent.sessionId);
+      return { sessionId: sent.sessionId, queued: sent.queued };
+    },
+  });
+  const canvasSessionList = () => companionSessions({ summaries: sessions.snapshot().sessions, live: liveList(), ...hosts.list(), kept: keptSessions() }, { scope: 'all', archiveAfterDays: retention.archiveAfterDays });
   const canvases = new CanvasHost({
     runner: () => canvasRunner,
     projectRoot: (folder) => resolver.resolve(folder).root,
@@ -3370,10 +3423,12 @@ function startEngine(options: EngineOptions, cache: CacheDatabase): Engine {
     openUrl: (folder, id, url) => broadcast('canvases.openUrl', { folder, id, url }),
     // What a canvas reads and asks for (`host.sessions`, `host.usage`, …): what Seshboard's own views show.
     calls: new CanvasCalls({
-      sessions: () => companionSessions({ summaries: sessions.snapshot().sessions, live: liveList(), ...hosts.list(), kept: keptSessions() }, { scope: 'all', archiveAfterDays: retention.archiveAfterDays }),
+      sessions: () => canvasSessionList(),
+      companionOf: (id) => companions.ofSession(id)?.id ?? null,
+      send: (caller, params) => canvasSender.send(caller, params),
       repoOf: (root) => /^github\.com\/(.+\/.+)$/i.exec(remoteOf(root) ?? '')?.[1] ?? null,
       prsOf: (id) => linkStore.prsOf(id).map(({ repo, number, url, state }) => ({ repo, number, url, state })),
-      showSession: (folder, id, sessionId) => broadcast('canvases.showSession', { folder, id, sessionId }),
+      showSession: showCanvasSession,
       openFile: async (path, line) => void (await openPathInEditor(path, line ?? undefined)),
       // Every profile with plan usage: Claude Code's, and a provider's whose driver reports it (Codex). Copilot's answers null.
       profiles: () => profiles.exportEntries().map((p) => ({ id: p.id, name: p.name })),
@@ -3422,6 +3477,7 @@ function startEngine(options: EngineOptions, cache: CacheDatabase): Engine {
       const wanted = `github.com/${repo}`.toLowerCase();
       return listProjects().find((p) => p.added && remoteOf(p.root)?.toLowerCase() === wanted)?.root ?? null;
     },
+    projectCompanions: (root, id) => canvasSendAllows.picked(root, id) ?? companionsIn(root).map((c) => c.id),
     companionNamed: (wanted) => {
       const all = companions.infos();
       const found = all.find((c) => c.id === wanted) ?? all.find((c) => c.name.localeCompare(wanted, undefined, { sensitivity: 'accent' }) === 0);
@@ -5282,6 +5338,11 @@ function startEngine(options: EngineOptions, cache: CacheDatabase): Engine {
         },
         open: (cwd, id) => canvasCall(() => canvases.open(cwd, id)),
         view: (cwd, id, viewer, viewing) => canvases.view(cwd, id, viewer, viewing),
+        touched: (origin, actor) => void canvases.touched(origin, actor),
+      },
+      onRevoked: (deviceId) => {
+        canvasSendAllows.forgetDevice(deviceId);
+        canvasesChanged('');
       },
       companions: {
         list: () => companions.infos(),
@@ -7137,6 +7198,35 @@ function startEngine(options: EngineOptions, cache: CacheDatabase): Engine {
       canvasStartAsks.get(askId)?.(allow);
       return {};
     },
+    'canvases.sendAnswer': ({ askId, answer }) => {
+      canvasSendAsks.get(askId)?.(answer);
+      return {};
+    },
+    'canvases.sending': ({ cwd, id }) =>
+      canvasCall(() => {
+        const { trustRoot, code } = canvases.sendScope(cwd, id);
+        const own = isMyCanvas(id);
+        const picked = own ? null : canvasSendAllows.picked(trustRoot, id);
+        const names = new Map(companions.infos().map((c) => [c.id, c.name]));
+        return {
+          companions: own ? null : (picked ?? companionsIn(trustRoot).map((c) => c.id)).filter((c) => names.has(c)),
+          picked: picked !== null,
+          allowed: canvasSendAllows.list(trustRoot, id).map((a) => ({ kind: a.kind, targetId: a.targetId, name: (a.kind === 'companion' ? names.get(a.targetId) : sessions.get(a.targetId)?.customTitle ?? sessions.get(a.targetId)?.title) || a.name, changed: a.code !== code })),
+        };
+      }),
+    'canvases.setCompanions': ({ cwd, id, companions: picked }) =>
+      canvasCall(() => {
+        if (isMyCanvas(id)) throw new RpcError('INVALID_PARAMS', 'One of your canvases keeps its companions in its settings');
+        canvasSendAllows.pick(canvases.sendScope(cwd, id).trustRoot, id, picked);
+        canvasesChanged('');
+        return {};
+      }),
+    'canvases.forgetAllow': ({ cwd, id, kind, targetId }) =>
+      canvasCall(() => {
+        canvasSendAllows.remove(canvases.sendScope(cwd, id).trustRoot, id, kind, targetId);
+        canvasesChanged('');
+        return {};
+      }),
     'canvases.shown': ({ cwd, id, sessionId, title, theme }) => (canvases.shown(cwd, id, sessionId ? { id: sessionId, title } : null, theme), {}),
     'canvases.mine': ({ create }) => {
       if (create) canvases.ensureMyFolder();
@@ -7455,6 +7545,7 @@ function startEngine(options: EngineOptions, cache: CacheDatabase): Engine {
     },
     'companions.remove': ({ id }) => {
       companions.remove(id);
+      canvasSendAllows.forgetTarget('companion', id);
       remote?.companionRemoved(id);
       return {};
     },
@@ -8820,6 +8911,7 @@ function startEngine(options: EngineOptions, cache: CacheDatabase): Engine {
     setOrchestratorServer: (server) => {
       orchestratorBase = server;
     },
+    canvasTouched: (origin) => void canvases.touched(origin, canvasActorHere),
     setCanvasRunner: (runner) => {
       canvasRunner = runner;
       void canvases.startKept();

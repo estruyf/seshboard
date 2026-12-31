@@ -28,6 +28,8 @@ const SESSION_COLUMNS: ReadonlyArray<readonly [table: string, column: string]> =
   ['browser_tabs', 'owner'],
   // A folder added in the Access panel belongs to a session id, or to a project's root (which no session has as its id).
   ['access_folders', 'owner'],
+  // A canvas may message the session without asking; a companion's id, in the same column, is no session's.
+  ['canvas_send_allows', 'target_id'],
 ];
 
 /**

@@ -5,7 +5,8 @@
  */
 import { isAbsolutePath, isSameOrInside, joinPath, type CanvasSettings, type CompanionSession, type LaterDraft } from '@seshboard/protocol';
 import { z } from 'zod';
-import type { CanvasCompanion, CanvasPlanUsage, CanvasSession, CanvasSessionPr, CanvasSessionStatus, CanvasStarted } from '@seshboard/canvas/wire';
+import type { CanvasCompanion, CanvasPlanUsage, CanvasSent, CanvasSession, CanvasSessionPr, CanvasSessionStatus, CanvasStarted } from '@seshboard/canvas/wire';
+import type { CanvasActor } from './canvasSend.ts';
 
 /** At most one notification a minute and ten an hour per canvas, as `notify_me` allows a session. */
 export const CANVAS_NOTIFY_GAP_MS = 60_000;
@@ -13,12 +14,22 @@ export const CANVAS_NOTIFY_PER_HOUR = 10;
 /** At most this many files opened in the editor in `OPEN_FILE_WINDOW_MS`. */
 const OPEN_FILE_BURST = 5;
 const OPEN_FILE_WINDOW_MS = 10_000;
+/** `host.showSession` goes to the phone you use when you tapped the canvas there this short a time ago. */
+const CANVAS_SHOW_TOUCH_MS = 30_000;
 /** The most sessions `host.sessions` answers with. */
 export const CANVAS_SESSIONS_MAX = 500;
 /** The most sessions one `host.startSessions` asks for. */
 export const CANVAS_STARTS_MAX = 10;
 
-export class CanvasCallError extends Error {}
+export class CanvasCallError extends Error {
+  constructor(
+    message: string,
+    /** What went wrong in one word, for the canvas (`CanvasSendErrorCode`). */
+    readonly code?: string,
+  ) {
+    super(message);
+  }
+}
 
 export interface CanvasCallsDeps {
   /** The sessions the sidebar shows outside Done, as the VS Code companion lists them. */
@@ -53,6 +64,10 @@ export interface CanvasCallsDeps {
   start(draft: LaterDraft, title: string | null): Promise<string>;
   /** Your companions on this computer, for `host.companions` (none without it). */
   companions?(): CanvasCompanion[];
+  /** The companion whose chat a session is, by id, or null. */
+  companionOf?(sessionId: string): string | null;
+  /** `host.send` (`canvasSend.ts`); without it, the call isn't there. */
+  send?(caller: CanvasCaller, params: unknown): Promise<CanvasSent>;
   /** This computer's time zone, for local days. */
   timeZone(): string;
   now(): number;
@@ -67,8 +82,19 @@ export interface CanvasCaller {
   onScreen?: boolean;
   /** Its session settings (Settings › Canvases): what the sessions it starts run with. */
   session?: CanvasSettings['session'];
-  /** The companions its settings.json attaches, by name (or id): the only ones it lists and hands work to. */
+  /**
+   * The companions it has, by name or id: the only ones it lists and hands work to. For one of yours, the ones its
+   * settings.json attaches; for a project's, the ones you picked, else those that work in its project.
+   */
   companions?: readonly string[];
+  /** What it is trusted under: its project's folder, or `~mine`. */
+  trustRoot?: string;
+  /** The projects whose sessions `host.send` may go to. */
+  projects?: readonly string[];
+  /** The hash of the code it runs (`canvasCodeHash`), or null when its files changed since it started. */
+  code?(): string | null;
+  /** Your last tap, click or key in it, and where that was. */
+  touched?: { at: number; actor: CanvasActor } | null;
 }
 
 /** A start as the dialog shows it and the engine runs it. */
@@ -155,7 +181,12 @@ export class CanvasCalls {
       case 'showSession': {
         const { sessionId } = read(ShowSession, params, method);
         if (!this.deps.sessions().some((s) => s.id === sessionId)) throw new CanvasCallError(`host.showSession: no session ${sessionId} in the sidebar. host.sessions() lists them.`);
-        this.deps.showSession(caller.folder, caller.id, sessionId);
+        // From a phone that touched it just now, it opens there, not on the computer you aren't at.
+        const touch = caller.touched;
+        if (touch?.actor.device && this.deps.now() - touch.at <= CANVAS_SHOW_TOUCH_MS) {
+          if (!this.reaches(touch.actor, sessionId)) throw new CanvasCallError(`host.showSession: ${touch.actor.device.name} can't open that session.`);
+          touch.actor.showSession(caller.folder, caller.id, sessionId);
+        } else this.deps.showSession(caller.folder, caller.id, sessionId);
         return null;
       }
       case 'openFile': {
@@ -194,10 +225,13 @@ export class CanvasCalls {
         this.deps.notify(caller.folder, caller.id, caller.name, notice.title, notice.body);
         return null;
       }
+      case 'send':
+        if (!this.deps.send) throw new CanvasCallError('host.send is not available here.', 'failed');
+        return this.deps.send(caller, params);
       case 'startSessions':
         return this.startSessions(caller, read(Starts, params, method).starts);
       case 'companions': {
-        // Only the ones its settings.json attaches, that are on this computer.
+        // Only the ones it has, that are on this computer.
         const attached = caller.companions ?? [];
         return (this.deps.companions?.() ?? []).filter((c) => attached.some((a) => a === c.id || a.localeCompare(c.name, undefined, { sensitivity: 'accent' }) === 0));
       }
@@ -261,6 +295,12 @@ export class CanvasCalls {
       }
     }
     return results;
+  }
+
+  /** A companion's chat counts as the companion, as `host.send` takes it. */
+  private reaches(actor: CanvasActor, sessionId: string): boolean {
+    const companion = this.deps.companionOf?.(sessionId) ?? null;
+    return actor.reaches(companion ? { kind: 'companion', id: companion } : { kind: 'session', id: sessionId });
   }
 
   private limit(times: Map<string, number[]>, id: string, most: number, windowMs: number, message: string): void {

@@ -41,6 +41,7 @@ export { parseCompanionReply, writeCompanionReply, type ReplyTarget } from './co
 export { companionNameError, MAX_COMPANION_NAME } from './companions.ts';
 export { choicesInOrder, MAX_OWN_ANSWER, type CompanionQuestion, type QuestionAction, type QuestionReply } from './companionQuestion.ts';
 export { parsePeerMessage } from './peerMessage.ts';
+export { parseCanvasMessage, type CanvasMessageView } from './canvasMessage.ts';
 export { AVATAR_STATE_WORDS, avatarState, facePaint, faceSvg, faceSvgContent, isCompanionBody, isCompanionColor, COMPANION_COLORS, JOB_LANES, laneColor, type AvatarState, type AvatarSize, type CompanionAppearance, type CompanionBody, type CompanionColor } from './companionFaces.ts';
 export { appIconBackground, appIconSvg, type AppIconLook } from './companionAppIcon.ts';
 export { arrangeCompanionOrder, cleanCompanionOrder, inCompanionOrder, moveCompanion, withNewCompanions, withoutComputer, type CompanionOrder } from './companionOrder.ts';

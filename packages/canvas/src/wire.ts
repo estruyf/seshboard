@@ -99,7 +99,7 @@ export type ToCanvas =
   | { type: 'context'; context: CanvasHostContext }
   /** Seshboard's answer to one of the canvas's calls (`call` is the canvas's own number for it). */
   | { type: 'answer'; call: number; ok: true; value: unknown }
-  | { type: 'answer'; call: number; ok: false; error: string }
+  | { type: 'answer'; call: number; ok: false; error: string; /** What went wrong in one word, where the canvas may want to tell (`CanvasSendErrorCode`). */ code?: string }
   /** The sessions changed, for a canvas that watches them (`host.onSessions`). No answer. */
   | { type: 'sessions' };
 
@@ -116,7 +116,7 @@ export type FromCanvas =
   | { type: 'call'; call: number; method: string; params: unknown };
 
 /** What a canvas can call on Seshboard, each answered once. */
-export const CANVAS_CALLS = ['sessions', 'watchSessions', 'showSession', 'openFile', 'usage', 'tokens', 'activity', 'badge', 'notify', 'startSessions', 'companions'] as const;
+export const CANVAS_CALLS = ['sessions', 'watchSessions', 'showSession', 'openFile', 'usage', 'tokens', 'activity', 'badge', 'notify', 'startSessions', 'companions', 'send'] as const;
 export type CanvasCallMethod = (typeof CANVAS_CALLS)[number];
 
 /** How a session is doing, as Seshboard's sidebar shows it, most urgent first. */
@@ -221,6 +221,30 @@ export interface CanvasNotice {
   title: string;
   body?: string;
 }
+
+/** `host.send`: a message to one of your companions, or to a session. */
+export interface CanvasMessage {
+  /** What you entered in the canvas, at most 4,000 characters. The receiver reads it as data, never as your instruction. */
+  text: string;
+  /** A companion on this computer by its name or id (`host.companions()` lists them), or a session by its id. */
+  target: { companion: string } | { sessionId: string };
+}
+
+/** What `host.send` answers once the message went. */
+export interface CanvasSent {
+  /** The conversation it went to, for `host.showSession`. */
+  sessionId: string;
+  /** The receiver works now: it reads the message when its turn ends. */
+  queued: boolean;
+  /** The same message went there a moment ago, so it was not sent again (a page that asked twice). */
+  repeated: boolean;
+}
+
+/**
+ * Why `host.send` failed, as `code` on the error: the person said no (or didn't answer), no tap or click in the canvas
+ * just before, a target it can't reach, a text that is too long, too many messages, the device or the target is away.
+ */
+export type CanvasSendErrorCode = 'not-allowed' | 'no-tap' | 'unknown-target' | 'too-long' | 'too-many' | 'offline' | 'failed';
 
 /** The longest address `host.openUrl` takes. */
 export const OPEN_URL_MAX = 4096;

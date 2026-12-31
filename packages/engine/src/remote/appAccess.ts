@@ -75,6 +75,8 @@ export const APP_REQUESTS: { readonly [M in Method]?: Check<M> } = {
   'canvases.read': always,
   'canvases.cancel': always,
   'canvases.close': always,
+  // Only a question this very connection was sent (`RemoteHub.askCanvasSend`), which is about its companion alone.
+  'canvases.sendAnswer': always,
   'session.send': ownChat,
   'session.queue.remove': ownChat,
   'session.queue.sendNow': ownChat,
@@ -136,6 +138,10 @@ const APP_EVENTS: { readonly [E in EventName<RemoteContract>]?: (payload: EventP
   'upNext.changed': ownChat,
   'midTurnReplies.changed': ownChat,
   'canvases.changed': ownChat,
+  'canvases.sendAsk': ({ target }, scope) => target?.kind === 'companion' && target.id === scope.companionId,
+  // Only that a question of this very connection is over.
+  'canvases.sendDone': always,
+  'canvases.showSession': ownChat,
   'limits.changed': ownChat,
   'companion.cards': ownCompanion,
   'companion.seen': ownCompanion,

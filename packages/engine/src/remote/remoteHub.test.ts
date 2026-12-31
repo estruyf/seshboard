@@ -56,6 +56,7 @@ import { peerLine } from './peerLine.ts';
 import { DeviceStore } from './devices.ts';
 import { TerminalManager } from '../terminals/terminalManager.ts';
 import type { SharedTerminals } from './terminalStream.ts';
+import type { CanvasActor } from '../canvas/canvasSend.ts';
 import { RemoteHub, remoteAppOrigins, type RemoteFromDevice, type RemotePipelines, type SharedCanvases, type SharedGit } from './remoteHub.ts';
 import type { SharedCanvas } from './remoteView.ts';
 import { autoOf, capDiff, projectIdOf, remoteCatchUp, remoteDefaults, remoteSessions, sessionChoice, transcriptPage, type GlobalModel, type LinkWithComputer, type SessionChoice } from './remoteView.ts';
@@ -3834,7 +3835,9 @@ async function fakeCanvases(of: Record<string, Array<Partial<SharedCanvas> & { i
     },
     view: (_cwd, id, _viewer, on) => void viewing.set(id, (viewing.get(id) ?? 0) + (on ? 1 : -1)),
   };
-  return { canvases, opened, viewing, change: (id: string, change: Partial<SharedCanvas>) => void Object.assign(all.get(id)!, change) };
+  const taps: Array<{ origin: string; actor: CanvasActor }> = [];
+  canvases.touched = (origin, actor) => void taps.push({ origin, actor });
+  return { canvases, opened, viewing, taps, change: (id: string, change: Partial<SharedCanvas>) => void Object.assign(all.get(id)!, change) };
 }
 
 describe('the canvases of a session on another device', () => {
@@ -3873,6 +3876,57 @@ describe('the canvases of a session on another device', () => {
     // The phone goes: nobody has it open any more.
     connected.ws.close();
     await until(() => fake.viewing.get('week') === 0);
+  });
+
+  it('ask on the phone you tapped it on before they send a message, and nowhere else', async () => {
+    const fake = await fakeCanvases({ [SESSION]: [{ id: 'week' }] });
+    const { hub, port, on } = await setup({ canvases: fake.canvases });
+    await on();
+    const phone = await pair(hub, port);
+    const other = await pair(hub, port, APP_ORIGIN, generateKeyPair(), 'Tablet');
+    const { canvases } = await phone.remote.call('canvases.list', { sessionId: SESSION });
+    const { handle } = await phone.remote.call('canvases.open', { sessionId: SESSION, canvas: canvases[0]!.key });
+    // An app from before the question existed: its taps don't count, so nothing waits for an answer it can't give.
+    await phone.remote.call('canvases.request', { handle, method: 'POST', path: '/save', tapped: true });
+    expect(fake.taps).toEqual([]);
+    for (const each of [phone, other]) await each.remote.call('hello', { client: { version: '1', features: ['canvases.send'] } });
+    await phone.remote.call('canvases.request', { handle, method: 'GET', path: '/poll' });
+    expect(fake.taps).toEqual([]);
+    await phone.remote.call('canvases.request', { handle, method: 'POST', path: '/save', tapped: true });
+    const { origin, actor } = fake.taps[0]!;
+    expect(origin).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+    expect(actor.device).toMatchObject({ name: 'Phone' });
+    expect([SESSION, HIDDEN].map((id) => actor.reaches({ kind: 'session', id }))).toEqual([true, false]);
+
+    const question = { canvas: { id: 'week', name: 'Week', project: 'Training' }, target: { kind: 'session' as const, id: SESSION, name: 'Chat', paused: false }, text: 'Ran 10 km', always: true };
+    const seen: string[] = [];
+    const heard: Array<{ askId: string; handle: string }> = [];
+    phone.remote.on('canvases.sendAsk', (event) => void heard.push(event));
+    other.remote.on('canvases.sendAsk', () => void seen.push('other'));
+    phone.remote.on('canvases.sendDone', () => void seen.push('done'));
+    phone.remote.on('canvases.showSession', (event) => void seen.push(event.sessionId));
+    const answer = actor.ask(question, '/secret/web');
+    await until(() => heard.length === 1);
+    expect(heard[0]).toEqual({ ...question, askId: heard[0]!.askId, handle });
+    await expect(other.remote.call('canvases.sendAnswer', { askId: heard[0]!.askId, answer: 'always' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await phone.remote.call('canvases.sendAnswer', { askId: heard[0]!.askId, answer: 'always' });
+    expect(await answer).toBe('always');
+    await expect(phone.remote.call('canvases.sendAnswer', { askId: heard[0]!.askId, answer: 'once' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    actor.showSession('/secret/web', 'week', SESSION);
+    await until(() => seen.length === 2);
+    expect(seen).toEqual(['done', SESSION]);
+
+    // It closes the canvas, or its connection goes, with the question open: nothing goes out.
+    const closed = actor.ask(question, '/secret/web');
+    await phone.remote.call('canvases.close', { handle });
+    expect(await closed).toBe('gone');
+    const dropped = actor.ask(question, '/secret/web');
+    phone.connected.ws.close();
+    expect(await dropped).toBe('gone');
+    expect(await actor.ask(question, '/secret/web')).toBe('gone');
+    // A revoked phone reaches nothing, whatever it tapped before.
+    hub.revoke(actor.device!.id);
+    expect(actor.reaches({ kind: 'session', id: SESSION })).toBe(false);
   });
 
   it('tell the phone that listed them when they change, and nobody else', async () => {
@@ -3987,6 +4041,20 @@ describe('a companion as its own app on a phone', () => {
     expect(fake.opened).toEqual(['theirs']);
     const own = await remote.call('canvases.open', { sessionId: SESSION, canvas: canvases[0]!.key });
     expect(Buffer.from((await remote.call('canvases.request', { handle: own.handle, method: 'GET', path: '/x' })).body, 'base64').toString()).toBe('week GET /x ');
+    // A canvas messages its companion from there, and nobody else: any other question never reaches it.
+    await remote.call('hello', { client: { version: '1', features: ['canvases.send'] } });
+    await remote.call('canvases.request', { handle: own.handle, method: 'POST', path: '/save', tapped: true });
+    const { actor } = fake.taps[0]!;
+    expect([{ kind: 'companion', id: 'c1' }, { kind: 'companion', id: 'c2' }, { kind: 'session', id: SESSION }, { kind: 'session', id: OTHER }].map((target) => actor.reaches(target as never))).toEqual([true, false, true, false]);
+    const heard: Array<{ askId: string; target: { id: string } }> = [];
+    remote.on('canvases.sendAsk', (event) => void heard.push(event));
+    const question = (id: string) => ({ canvas: { id: 'week', name: 'Week', project: null }, target: { kind: 'companion' as const, id, name: id, paused: false }, text: 'Ran', always: true });
+    void actor.ask(question('c2'), '');
+    const answer = actor.ask(question('c1'), '');
+    await until(() => heard.length > 0);
+    expect(heard.map((q) => q.target.id)).toEqual(['c1']);
+    await remote.call('canvases.sendAnswer', { askId: heard[0]!.askId, answer: 'once' });
+    expect(await answer).toBe('once');
   });
 
   it('gets its chat over its connection, and no other session, project or event', async () => {

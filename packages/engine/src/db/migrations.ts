@@ -1837,4 +1837,25 @@ export const migrations: readonly string[] = [
   `
   ALTER TABLE companion_cards ADD COLUMN parts_json TEXT;
   `,
+  // v136: `host.send` of canvases (`CanvasSendAllows`): Always allow for one canvas's code and one target, with the paired
+  // device it was given on, and the companions you picked for a project's canvas. Your choices: keep them.
+  `
+  CREATE TABLE canvas_send_allows (
+    trust_root  TEXT NOT NULL,
+    canvas_id   TEXT NOT NULL,
+    target_kind TEXT NOT NULL CHECK (target_kind IN ('companion', 'session')),
+    target_id   TEXT NOT NULL,
+    target_name TEXT NOT NULL,
+    code_hash   TEXT NOT NULL,
+    device_id   TEXT,
+    allowed_at  INTEGER NOT NULL,
+    PRIMARY KEY (trust_root, canvas_id, target_kind, target_id)
+  );
+  CREATE TABLE canvas_companions (
+    project_root    TEXT NOT NULL,
+    canvas_id       TEXT NOT NULL,
+    companions_json TEXT NOT NULL,
+    PRIMARY KEY (project_root, canvas_id)
+  );
+  `,
 ];

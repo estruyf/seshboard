@@ -51,7 +51,7 @@ import { LimitsState } from './usageLimit.ts';
 import { SignInState } from './signIn.ts';
 import { PlanHistory, UsageBreakdown, UsageGroup, UsagePeriod, UsageScan, UsageSnapshot, WindowCost } from './usage.ts';
 import { ActionRunResult, ActionSuggestion, ListedAction, ProjectAction } from './actions.ts';
-import { CanvasListed, CanvasLogLine, CanvasSettings, MyCanvas } from './canvases.ts';
+import { CanvasListed, CanvasLogLine, CanvasSending, CanvasSendChoice, CanvasSendQuestion, CanvasSettings, MyCanvas } from './canvases.ts';
 import { CANVAS_ID } from './canvasPrefs.ts';
 import { ChangesBase, CheckLog, ChecksFinished, DiffImage, GithubStarStatus, GitChanges, GitSyncAction, PrChecks, PrDraft, PrProgress, SeenCheckout, WorktreeStatus } from './git.ts';
 import { AccessSite, SessionAccess } from './access.ts';
@@ -1404,6 +1404,14 @@ export const contract = {
     'canvases.useProject': { params: z.object({ sessionId: SessionId, id: CanvasId, project: AbsolutePath.nullable() }), result: z.object({}) },
     /** Your answer to a canvas's `host.startSessions` (`canvases.startAsk`): start them, or not. The first answer counts. */
     'canvases.startAnswer': { params: z.object({ askId: z.string().max(100), allow: z.boolean() }), result: z.object({}) },
+    /** Your answer to a canvas's `host.send` (`canvases.sendAsk`). The first answer counts. */
+    'canvases.sendAnswer': { params: z.object({ askId: z.string().max(100), answer: CanvasSendChoice }), result: z.object({}) },
+    /** Whom a canvas may message, for its settings. */
+    'canvases.sending': { params: z.object({ cwd: AbsolutePath.nullable(), id: CanvasId }), result: CanvasSending },
+    /** The companions of a project's canvas, picked in its settings (null: the ones that work in its project). Kept on this computer. */
+    'canvases.setCompanions': { params: z.object({ cwd: AbsolutePath, id: CanvasId, companions: z.array(z.string().max(200)).max(50).nullable() }), result: z.object({}) },
+    /** Takes an Always allow back: the next message asks again. */
+    'canvases.forgetAllow': { params: z.object({ cwd: AbsolutePath.nullable(), id: CanvasId, kind: z.enum(['companion', 'session']), targetId: z.string().max(200) }), result: z.object({}) },
 
     // --- Saved prompts ---------------------------------------------------------------------------
     /**
@@ -2891,6 +2899,10 @@ export const contract = {
     }),
     /** A `canvases.startAsk` was answered (or timed out): every window closes its dialog. */
     'canvases.startDone': z.object({ askId: z.string() }),
+    /** A canvas you just used wants to send a message (`host.send`): the window that shows it asks you, and answers with `canvases.sendAnswer`. */
+    'canvases.sendAsk': CanvasSendQuestion.extend({ askId: z.string(), folder: z.string() }),
+    /** A `canvases.sendAsk` was answered (or timed out): every window closes its dialog. */
+    'canvases.sendDone': z.object({ askId: z.string() }),
     /** A block with Notifies me ended a turn (Highlights in replies), for main to show with Seshboard's notification settings. */
     'highlights.notice': z.object({ sessionId: z.string(), title: z.string(), body: z.string() }),
     /** The collected list changed. */

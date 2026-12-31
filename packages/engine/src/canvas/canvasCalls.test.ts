@@ -105,6 +105,21 @@ describe('the calls that act', () => {
     await expect(calls.run(caller, 'showSession', { sessionId: 'zz' })).rejects.toThrow(/no session zz/);
   });
 
+  it('shows a session on the phone you just tapped the canvas on, when that phone has it', async () => {
+    const { calls, caller, shown, tick } = setup({ companionOf: (id) => (id === 'c' ? 'coach' : null) });
+    const onPhone: string[] = [];
+    const actor = { device: { id: 'd1', name: 'iPhone' }, ask: async () => 'no' as const, reaches: ({ id }: { id: string }) => id === 'coach' || id === 'a', showSession: (_folder: string, _id: string, sessionId: string) => void onPhone.push(sessionId) };
+    const touched = { at: 1_000_000, actor };
+    await calls.run({ ...caller, touched }, 'showSession', { sessionId: 'a' });
+    // A companion's chat, by the companion.
+    await calls.run({ ...caller, touched }, 'showSession', { sessionId: 'c' });
+    await expect(calls.run({ ...caller, touched }, 'showSession', { sessionId: 'b' })).rejects.toThrow(/iPhone can't open/);
+    expect([onPhone, shown]).toEqual([['a', 'c'], []]);
+    tick(30_001);
+    await calls.run({ ...caller, touched }, 'showSession', { sessionId: 'a' });
+    expect(shown).toEqual(['a']);
+  });
+
   it('opens a file from the canvas folder, at most five in ten seconds', async () => {
     const { calls, caller, files, tick } = setup();
     await calls.run(caller, 'openFile', { path: 'notes/a.md', line: 3 });

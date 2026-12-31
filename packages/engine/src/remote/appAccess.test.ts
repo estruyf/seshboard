@@ -41,7 +41,7 @@ describe('what a companion’s app may ask', () => {
     const elsewhere = { sessionId: 'other', id: 'tax', requestId: 'r-other', projectId: 'p1', runId: 'other', path: '/scratch/week one.png', proposal: JSON.stringify(DUTY), chat: 'other', cardId: 'c' };
     const open = new Set(['sessions.list', 'transcript.unwatch', 'push.key', 'push.subscribe', 'push.unsubscribe', 'device.visibility',
       // They take a handle only `canvases.open` gives, which the hub checks (remoteHub.test.ts).
-      'canvases.request', 'canvases.read', 'canvases.cancel', 'canvases.close']);
+      'canvases.request', 'canvases.read', 'canvases.cancel', 'canvases.close', 'canvases.sendAnswer']);
     for (const method of Object.keys(remoteContract.requests)) {
       if (method === 'hello' || open.has(method)) continue;
       await expect(call(method, elsewhere), method).rejects.toMatchObject(forbidden);
@@ -151,7 +151,8 @@ describe('the events a companion’s app gets', () => {
   it('drops every event of the contract about anything else', () => {
     const filter = appEvents(() => SCOPE);
     for (const name of Object.keys(remoteContract.events)) {
-      if (name === 'sessions.changed') continue;
+      // `canvases.sendDone` only closes a question this connection was asked: an id, nothing else.
+      if (name === 'sessions.changed' || name === 'canvases.sendDone') continue;
       expect(filter(name, { sessionId: 'other', id: 'tax', from: 'other', to: 'x' }), name).toBeUndefined();
     }
     for (const name of ['session.ask', 'theme.changed', 'app.icon', 'usage.changed', 'automation.changed', 'terminals.changed', 'companion.asks', 'companion.relays', 'catchup.changed', 'projects.cloneProgress', 'not.known.yet']) expect(filter(name, { sessionId: 'chat', id: 'coach' }), name).toBeUndefined();

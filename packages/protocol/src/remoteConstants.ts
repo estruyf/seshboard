@@ -328,6 +328,8 @@ export const REMOTE_FEATURE_AGENT_BROWSER = 'agent.browser';
 
 /** In `hello`'s `features`: the `canvases.*` methods, and for a paired computer the `canvas` stream (docs/canvases.md, On another device). */
 export const REMOTE_FEATURE_CANVASES = 'canvases';
+/** In a phone's `hello` (`client.features`): it shows a canvas's question before `host.send` (`canvases.sendAsk`), and says when you tapped (`tapped`). */
+export const REMOTE_FEATURE_CANVAS_SEND = 'canvases.send';
 /** The most of a canvas's answer in one message, in bytes: small enough that a chat on the same connection doesn't wait for it. */
 export const REMOTE_CANVAS_PIECE = 192 * 1024;
 /** The same in base64. */
