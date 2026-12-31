@@ -1440,9 +1440,9 @@ async function runVibeCompanion(win: BrowserWindow, deps: CompanionsSmoke, befor
 }
 
 /**
- * Editing a duty from its card (after the duty is saved): the card at rest and under the pointer, Edit opens the form
- * at What to do, the When chip opens it at When, and a skill that went (its folder renamed, then Test again) shows Not
- * found with Pick another skill, which opens the form with the skill picker: /smoke-notes is not in it, and it says why.
+ * Editing a duty from its card (after the duty is saved): the card at rest and under the pointer, Edit opens the dialog
+ * at What to do, Escape closes it or asks first when something changed, Save changes the card, the When chip opens it at When, and a skill that went (its folder renamed, then Test again) shows Not
+ * found with Pick another skill, which opens the dialog with the skill picker over it: /smoke-notes is not in it, and it says why.
  * The skill comes back at the end, so the duty runs again for the brief.
  */
 async function dutyEditChecks(win: BrowserWindow, deps: CompanionsSmoke, card: string, skillDir: string, into: (selector: string) => Promise<unknown>): Promise<string | null> {
@@ -1456,14 +1456,44 @@ async function dutyEditChecks(win: BrowserWindow, deps: CompanionsSmoke, card: s
   if (!(await waitInPage(win, `${duty}.matches(':hover')`, 2_000))) return 'the pointer over the duty card did not hover it';
   await deps.shotBoth('companion-duty-card-hover');
   win.webContents.sendInputEvent({ type: 'mouseMove', x: 1, y: 1 });
-  const form = `${card}.querySelector('[data-companion-duty-form="edit"]')`;
+  const dialog = `document.querySelector('[data-companion-duty-dialog]')`;
+  const form = `${dialog}?.querySelector('[data-companion-duty-form="edit"]')`;
   const closeForm = async () => {
-    await js(win, `${form}?.querySelector('[data-companion-duty-cancel]')?.click()`);
-    return waitInPage(win, `!${form} && !!${duty}`, 3_000);
+    await js(win, `${dialog}?.querySelector('[data-companion-duty-cancel]')?.click()`);
+    return waitInPage(win, `!${dialog} && !!${duty}`, 3_000);
   };
-  await js(win, `${duty}.querySelector('[data-companion-duty-edit]').click()`);
+  await js(win, `(() => { const edit = ${duty}.querySelector('[data-companion-duty-edit]'); edit.focus(); edit.click(); })()`);
   if (!(await waitInPage(win, `!!${form} && ${form}.querySelector('[data-companion-duty-field-lit]')?.dataset.companionDutyField === 'sentence' && document.activeElement === ${form}.querySelector('textarea[data-companion-duty-sentence]') && !!${form}.querySelector('[data-companion-duty-name]')?.value`, 3_000))) return 'Edit did not open the filled-in form at What to do';
   await deps.shotBoth('companion-duty-edit');
+  // Escape with nothing changed closes it, and the focus is back on Edit. With a change it asks first: Cancel there
+  // goes on, Discard drops it, and the duty is as it was.
+  const esc = () => js(win, `(document.activeElement ?? document.body).dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
+  await esc();
+  if (!(await waitInPage(win, `!${dialog} && document.activeElement === ${duty}?.querySelector('[data-companion-duty-edit]') && !!${card}`, 3_000))) return 'Escape did not close the untouched duty dialog alone, with the focus back on Edit';
+  await js(win, `${duty}.querySelector('[data-companion-duty-edit]').click()`);
+  const nameInput = '[data-companion-duty-dialog] [data-companion-duty-name]';
+  if (!(await waitInPage(win, `!!document.querySelector('${nameInput}')`, 3_000))) return 'Edit did not open the duty dialog again';
+  const oldName = String(await js(win, `${duty}.dataset.companionDuty`));
+  await setFieldValue(win, nameInput, 'Another name');
+  await esc();
+  const discard = `document.querySelector('[data-companion-duty-discard]')`;
+  if (!(await waitInPage(win, `!!${discard} && !!${dialog}`, 3_000))) return 'Escape on a changed duty did not ask first';
+  await esc();
+  if (!(await waitInPage(win, `!${discard} && document.querySelector('${nameInput}')?.value === 'Another name'`, 3_000))) return 'Escape on the question did not go back to the changed duty';
+  await esc();
+  await waitInPage(win, `!!${discard}`, 3_000);
+  await js(win, `${discard}?.querySelector('[data-confirm]').click()`);
+  if (!(await waitInPage(win, `!${dialog} && ${duty}?.dataset.companionDuty === ${JSON.stringify(oldName)}`, 3_000))) return 'Discard did not close the dialog with the duty as it was';
+  // Saved from the dialog: the card has the new name. Then the old one again.
+  for (const name of ['Another name', oldName]) {
+    await js(win, `${duty}.querySelector('[data-companion-duty-edit]').click()`);
+    if (!(await waitInPage(win, `!!document.querySelector('${nameInput}')`, 3_000))) return 'Edit did not open the duty dialog to save';
+    await setFieldValue(win, nameInput, name);
+    await js(win, `${dialog}.querySelector('[data-companion-duty-save]').click()`);
+    if (!(await waitInPage(win, `!${dialog} && ${duty}?.dataset.companionDuty === ${JSON.stringify(name)}`, 5_000))) return `Save in the duty dialog did not name it ${name}`;
+  }
+  await js(win, `${duty}.querySelector('[data-companion-duty-edit]').click()`);
+  if (!(await waitInPage(win, `!!${form}`, 3_000))) return 'Edit did not open the duty dialog after a save';
   if (!(await closeForm())) return 'Cancel did not close the duty form';
   await js(win, `${duty}.querySelector('[data-companion-duty-chip="when"]').click()`);
   if (!(await waitInPage(win, `!!${form} && ${form}.querySelector('[data-companion-duty-field-lit]')?.dataset.companionDutyField === 'when' && ${form}.querySelector('[data-companion-duty-field="when"]').contains(document.activeElement)`, 3_000))) return 'the When chip did not open the form at When';
@@ -1541,17 +1571,22 @@ async function sourceReposChecks(win: BrowserWindow, deps: CompanionsSmoke, card
   // A sentence with one more: the proposal offers to add it, and the offer goes once it is there.
   await into('[data-companion-duty-add]');
   await js(win, `${card}.querySelector('[data-companion-duty-add]').click()`);
-  if (!(await waitInPage(win, `!!${card}.querySelector('[data-companion-duty-sentence-input]')`, 3_000))) return '+ Add duty did not open its box for the GitHub duty';
-  await setFieldValue(win, `[data-companion-settings="${companionId}"] [data-companion-duty-sentence-input]`, 'every morning check GitHub for open PRs in octo/teleport and octo/second, and tell me');
-  await js(win, `${card}.querySelector('[data-companion-duty-next]').click()`);
-  const form = `${card}.querySelector('[data-companion-duty-form="new"]')`;
+  const dutyDialog = `document.querySelector('[data-companion-duty-dialog]')`;
+  if (!(await waitInPage(win, `!!${dutyDialog}?.querySelector('[data-companion-duty-sentence]')`, 3_000))) return '+ Add duty did not open its dialog for the GitHub duty';
+  await setFieldValue(win, '[data-companion-duty-dialog] [data-companion-duty-sentence]', 'every morning check GitHub for open PRs in octo/teleport and octo/second, and tell me');
+  await js(win, `${dutyDialog}.querySelector('[data-companion-duty-next]').click()`);
+  const form = `${dutyDialog}?.querySelector('[data-companion-duty-form="new"]')`;
   const offer = `${form}?.querySelector('[data-companion-duty-add-repos]')`;
   if (!(await waitInPage(win, `${offer}?.dataset.companionDutyAddRepos === 'octo/second'`, 8_000))) return `the proposal does not offer to add octo/second alone (${String(await js(win, `${form}?.innerText.slice(0, 500) ?? 'no form'`))})`;
-  await into('[data-companion-duty-add-repos]');
+  await js(win, `${offer}.scrollIntoView({ block: 'center' })`);
   await deps.shotBoth('companion-duty-add-repository');
   await js(win, `${offer}.querySelector('[data-companion-duty-add-repos-confirm]').click()`);
   if (!(await waitInPage(win, `!${offer} && ${short} === 'Its projects + octo/teleport, octo/second'`, 5_000))) return 'Add it did not add the repository to the GitHub source';
-  await js(win, `${form}.querySelector('[data-companion-duty-cancel]').click()`);
+  // A proposal you asked for is not thrown away without asking.
+  await js(win, `${dutyDialog}.querySelector('[data-companion-duty-cancel]').click()`);
+  if (!(await waitInPage(win, `!!document.querySelector('[data-companion-duty-discard]')`, 3_000))) return 'Cancel on a new duty did not ask first';
+  await js(win, `document.querySelector('[data-companion-duty-discard] [data-confirm]').click()`);
+  if (!(await waitInPage(win, `!${dutyDialog}`, 3_000))) return 'Discard did not close the new duty';
 
   await js(win, `${line}.querySelector('[data-companion-source-repos-choice="all"]').click()`);
   if (!(await waitInPage(win, `${short} === 'Reads all' && !!${line}.querySelector('[data-companion-source-repo="octo/second"]')`, 5_000))) return 'All I can access did not take, or lost the repositories that may be changed';
@@ -1740,33 +1775,59 @@ async function companionWorkChecks(win: BrowserWindow, deps: CompanionsSmoke, ct
     // A duty from one sentence: the proposal's fields with why each, Try it now's card, not live until Save.
     await into('[data-companion-duty-add]');
     await js(win, `${card}.querySelector('[data-companion-duty-add], [data-companion-duty-example-add]').click()`);
-    if (!(await waitInPage(win, `!!${card}.querySelector('[data-companion-duty-sentence-input]')`, 3_000))) return '+ Add duty did not open its box';
-    await setFieldValue(win, `[data-companion-settings="${companionId}"] [data-companion-duty-sentence-input]`, 'check /smoke-notes every morning and tell me what is overdue');
-    await js(win, `${card}.querySelector('[data-companion-duty-next]').click()`);
-    const form = `${card}.querySelector('[data-companion-duty-form="new"]')`;
-    const proposed = `!!${form} && ${form}.querySelector('[data-companion-duty-when]')?.dataset.companionDutyWhen === 'brief' && ${form}.querySelector('[data-companion-duty-sources]')?.dataset.companionDutySources === '1' && ${form}.querySelector('[data-companion-duty-outcome-choice="tell"]')?.getAttribute('aria-checked') === 'true' && !!${form}.querySelector('[data-companion-duty-name]')?.value`;
-    if (!(await waitInPage(win, proposed, 8_000))) return `the proposal is not In the brief with /smoke-notes and Tell me (${String(await js(win, `${form}?.innerText.slice(0, 400) ?? 'no form'`))})`;
-    const reasons = (await js(win, `[...${form}.querySelectorAll('[data-companion-duty-reason]')].map((r) => r.innerText)`)) as string[];
-    if (!reasons.includes('from “every morning”') || !reasons.includes('“tell me” in your sentence') || !reasons.includes('only what it needs')) return `the proposal's reasons are ${JSON.stringify(reasons)}`;
-    // The sentence's / list: the same combobox, in its own layer; ↓ moves and Escape closes the list, not Settings.
-    await js(win, `${form}.querySelector('[data-companion-duty-edit-sentence]').click()`);
-    const sentenceSel = `[data-companion-settings="${companionId}"] textarea[data-companion-duty-sentence]`;
-    if (!(await waitInPage(win, `!!document.querySelector('${sentenceSel}')`, 3_000))) return 'Edit did not turn the sentence into its field';
+    const dutyDialog = `document.querySelector('[data-companion-duty-dialog]')`;
+    const sentenceSel = '[data-companion-duty-dialog] textarea[data-companion-duty-sentence]';
     const sentence = `document.querySelector('${sentenceSel}')`;
+    if (!(await waitInPage(win, `!!${sentence} && document.activeElement === ${sentence} && ${dutyDialog}.getAttribute('role') === 'dialog'`, 3_000))) return '+ Add duty did not open its dialog with the focus in the sentence';
+    // Centred, whatever Settings was scrolled to.
+    if (!(await js(win, `(() => { const r = ${dutyDialog}.getBoundingClientRect(); return Math.abs((r.left + r.right) / 2 - innerWidth / 2) < 2 && Math.abs((r.top + r.bottom) / 2 - innerHeight / 2) < 2; })()`))) return 'the duty dialog is not centred in the window';
+    // The sentence's / list: a combobox, in its own layer; Escape closes the list, not the dialog.
     const sentenceList = `document.querySelector('[data-companion-duty-sentence-suggestions]')`;
     await setFieldValue(win, sentenceSel, 'check /smo');
     if (!(await waitInPage(win, `!!${sentenceList} && ${sentence}.getAttribute('role') === 'combobox' && ${sentence}.getAttribute('aria-controls') === ${sentenceList}.id && !!${sentenceList}.querySelector('[data-companion-duty-sentence-suggestion="smoke-notes"][aria-selected="true"]') && ${sentenceList}.getBoundingClientRect().bottom <= innerHeight`, 5_000))) return 'typing /smo in the sentence did not show /smoke-notes as a combobox’s list on screen';
     await js(win, `${sentence}.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true }))`);
-    if (!(await waitInPage(win, `!${sentenceList} && ${sentence}?.getAttribute('aria-expanded') === 'false' && !!${form}`, 2_000))) return 'Escape in the sentence did not close the list alone';
+    if (!(await waitInPage(win, `!${sentenceList} && ${sentence}?.getAttribute('aria-expanded') === 'false' && !!${dutyDialog} && !document.querySelector('[data-companion-duty-discard]')`, 2_000))) return 'Escape in the sentence did not close the list alone';
     await setFieldValue(win, sentenceSel, 'check /smoke-notes every morning and tell me what is overdue');
-    await js(win, `${form}.querySelector('[data-companion-duty-try]').click()`);
-    const tryBox = `${form}.querySelector('[data-companion-duty-try-box="found"]')`;
-    if (!(await waitInPage(win, `!!${tryBox} && ${tryBox}.innerText.includes('Try run') && ${tryBox}.innerText.includes('One task is overdue') && ${form}.querySelector('[data-companion-duty-try]')?.innerText.includes('Try again')`, 8_000))) return `Try it now did not show what you would get (${String(await js(win, `${form}?.innerText.slice(-300)`))})`;
+    await deps.shotBoth('companion-duty-new');
+    await js(win, `${dutyDialog}.querySelector('[data-companion-duty-next]').click()`);
+    const form = `${dutyDialog}?.querySelector('[data-companion-duty-form="new"]')`;
+    const proposed = `!!${form} && ${form}.querySelector('[data-companion-duty-when]')?.dataset.companionDutyWhen === 'brief' && ${form}.querySelector('[data-companion-duty-sources]')?.dataset.companionDutySources === '1' && ${form}.querySelector('[data-companion-duty-outcome-choice="tell"]')?.getAttribute('aria-checked') === 'true' && !!${form}.querySelector('[data-companion-duty-name]')?.value`;
+    if (!(await waitInPage(win, proposed, 8_000))) return `the proposal is not In the brief with /smoke-notes and Tell me (${String(await js(win, `${form}?.innerText.slice(0, 400) ?? 'no form'`))})`;
+    const reasons = (await js(win, `[...${form}.querySelectorAll('[data-companion-duty-reason]')].map((r) => r.innerText)`)) as string[];
+    if (!reasons.includes('from “every morning”') || !reasons.includes('“tell me” in your sentence') || !reasons.includes('only what it needs')) return `the proposal's reasons are ${JSON.stringify(reasons)}`;
+    // Back, with a name set by hand first: a changed sentence gets a new proposal, which leaves the name alone.
+    await setFieldValue(win, '[data-companion-duty-dialog] [data-companion-duty-name]', 'Overdue by hand');
+    await js(win, `${dutyDialog}.querySelector('[data-companion-duty-back]').click()`);
+    if (!(await waitInPage(win, `${sentence}?.value === 'check /smoke-notes every morning and tell me what is overdue'`, 3_000))) return 'Back did not go to the sentence as it was';
+    await js(win, `${dutyDialog}.querySelector('[data-companion-duty-next]').click()`);
+    if (!(await waitInPage(win, `${form}?.querySelector('[data-companion-duty-name]')?.value === 'Overdue by hand'`, 3_000))) return 'Next with the same sentence did not go back to the fields as they were';
+    await js(win, `${dutyDialog}.querySelector('[data-companion-duty-edit-sentence]').click()`);
+    if (!(await waitInPage(win, `!!${sentence}`, 3_000))) return 'Edit beside the sentence did not go back to it';
+    await setFieldValue(win, sentenceSel, 'check /smoke-notes every morning and tell me what is overdue now');
+    await js(win, `${dutyDialog}.querySelector('[data-companion-duty-next]').click()`);
+    if (!(await waitInPage(win, `${form}?.querySelector('[data-companion-duty-name]')?.value === 'Overdue by hand' && ${form}.querySelector('[data-companion-duty-sentence]')?.innerText.includes('overdue now') && !${form}.querySelector('[data-companion-duty-field="name"] [data-companion-duty-reason]') && !!${form}.querySelector('[data-companion-duty-field="when"] [data-companion-duty-reason]')`, 8_000))) return `a changed sentence did not keep the name set by hand (${String(await js(win, `${dutyDialog}?.innerText.slice(0, 400)`))})`;
+    await js(win, `${dutyDialog}.querySelector('[data-companion-duty-try]').click()`);
+    const tryBox = `${dutyDialog}?.querySelector('[data-companion-duty-try-box="found"]')`;
+    if (!(await waitInPage(win, `!!${tryBox} && ${tryBox}.innerText.includes('Try run') && ${tryBox}.innerText.includes('One task is overdue') && ${dutyDialog}.querySelector('[data-companion-duty-try]')?.innerText.includes('Try again')`, 8_000))) return `Try it now did not show what you would get (${String(await js(win, `${dutyDialog}?.innerText.slice(-300)`))})`;
     if (!(await js(win, `${card}.querySelector('[data-companion-duties]')?.dataset.companionDuties === '0'`))) return 'the duty is live before Save';
-    await into('[data-companion-duty-form]');
     await deps.shotBoth('companion-duty-try');
-    await js(win, `${form}.querySelector('[data-companion-duty-save]').click()`);
-    if (!(await waitInPage(win, `${card}.querySelector('[data-companion-duties]')?.dataset.companionDuties === '1' && !!${card}.querySelector('[data-companion-duty] [data-companion-duty-chips]')`, 5_000))) return 'Save did not make the duty live in the list';
+    // In a small window the fields scroll and the buttons stay in view, the result too; in a large one it is centred.
+    const [width, height] = win.getContentSize() as [number, number];
+    try {
+      for (const [w, h] of [[800, 600], [1630, 1200]] as const) {
+        win.setContentSize(w, h);
+        await settle(win);
+        await js(win, `${tryBox}.scrollIntoView({ block: 'nearest' })`);
+        const fits = await js(win, `(() => { const d = ${dutyDialog}.getBoundingClientRect(); const seen = (e) => { const r = e.getBoundingClientRect(); return r.top >= d.top && r.bottom <= d.bottom && r.left >= d.left && r.right <= d.right; }; return d.top >= 0 && d.bottom <= innerHeight && Math.abs((d.top + d.bottom) / 2 - innerHeight / 2) < 2 && ['back', 'try', 'cancel', 'save'].every((b) => seen(${dutyDialog}.querySelector('[data-companion-duty-' + b + ']'))) && seen(${tryBox}); })()`);
+        await deps.shotBoth(`companion-duty-try-${w}`);
+        if (!fits) return `at ${w}×${h} the duty dialog does not keep its buttons and the try's result in view`;
+      }
+    } finally {
+      win.setContentSize(width, height);
+      await settle(win);
+    }
+    await js(win, `${dutyDialog}.querySelector('[data-companion-duty-save]').click()`);
+    if (!(await waitInPage(win, `!${dutyDialog} && ${card}.querySelector('[data-companion-duties]')?.dataset.companionDuties === '1' && !!${card}.querySelector('[data-companion-duty] [data-companion-duty-chips]')`, 5_000))) return 'Save did not make the duty live in the list';
     const dutyName = String(await js(win, `${card}.querySelector('[data-companion-duty]').dataset.companionDuty`));
     const editCheck = await dutyEditChecks(win, deps, card, skillDir, into);
     if (editCheck) return editCheck;
@@ -1853,7 +1914,7 @@ async function companionWorkChecks(win: BrowserWindow, deps: CompanionsSmoke, ct
     await deps.shotBoth('companion-duty-answer');
     const did = `${chat}?.querySelector('[data-companion-card="did"]')`;
     if (!(await waitInPage(win, `(${scrollExpr(chat, 'end')}, !!${did} && !!${did}.querySelector('[data-companion-card-action="undo"]') && !!${did}.querySelector('[data-companion-card-action="stop"]'))`, 5_000))) return 'the did-on-its-own card with Undo and Stop doing this is not in its chat';
-    return `ok: Settings read Who it is, Where it works, What it may do, How it works for you, Duties and Limits with a sticky index; Proactive took and the header said it; its Limits were all off with used today, and Wake-ups went on and off; Add a source offered Reload skills and Add anyway for a skill it could not find, listed the skills for / all on screen as a combobox, ↓ and ↑ moved and wrapped, Escape closed only the list, Enter picked the made-up /smoke-notes for /smoke and its line said Works; one sentence proposed a duty In the brief with /smoke-notes and Tell me, each with why, Try it now showed its card while the duty was not live, and Save made it live; its card's Edit opened the form at What to do and its When chip at When, and with its skill gone, Pick another skill opened the picker with /smoke-notes and why; Do it on an event showed → push to dev and a hint whose Allow set the rule, and the event left a did-on-its-own card with Undo and an entry in the log; Run it now wrote the brief with its card and "Duties: ${dutyName}, nothing new"; On demand folded the brief and events to a line, its limits stayed a section under Duties in each mode, and the duty in the brief said it waits and took a time of its own`;
+    return `ok: Settings read Who it is, Where it works, What it may do, How it works for you, Duties and Limits with a sticky index; Proactive took and the header said it; its Limits were all off with used today, and Wake-ups went on and off; Add a source offered Reload skills and Add anyway for a skill it could not find, listed the skills for / all on screen as a combobox, ↓ and ↑ moved and wrapped, Escape closed only the list, Enter picked the made-up /smoke-notes for /smoke and its line said Works; Add duty opened a centred dialog where one sentence proposed a duty In the brief with /smoke-notes and Tell me, each with why, Back kept a name set by hand, Try it now showed its card while the duty was not live, and Save made it live; its card's Edit opened the same dialog at What to do, which asked before it dropped a change and its When chip at When, and with its skill gone, Pick another skill opened the picker with /smoke-notes and why; Do it on an event showed → push to dev and a hint whose Allow set the rule, and the event left a did-on-its-own card with Undo and an entry in the log; Run it now wrote the brief with its card and "Duties: ${dutyName}, nothing new"; On demand folded the brief and events to a line, its limits stayed a section under Duties in each mode, and the duty in the brief said it waits and took a time of its own`;
   } finally {
     rmSync(join(ctx.projectPath, '.claude'), { recursive: true, force: true });
     await js(win, `document.querySelector('[data-close-settings]')?.click()`).catch(() => {});

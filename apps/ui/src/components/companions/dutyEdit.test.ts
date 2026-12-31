@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { dutySchedules, draftToInput, dutyToDraft, missingSkillWhy, skillChoices, skillCloseness, swapSkill, type DutyDraft } from './dutyEdit.ts';
+import { dutySchedules, draftToInput, dutyToDraft, keepByHand, missingSkillWhy, proposalToDraft, sameDraft, skillChoices, skillCloseness, swapSkill, type DutyDraft } from './dutyEdit.ts';
 
 const DUTY = { id: 'd1', name: 'Timesheet check', sentence: 'Every Tuesday at 4pm, check my timesheet with /productive-api-personal.', when: { kind: 'every', hours: 4 } as const, sources: ['s1', 's2'], outcome: 'draft' as const, on: true, runs: [], paused: { sourceId: 's1', reason: 'x', at: 1 } };
 
@@ -69,5 +69,37 @@ describe('dutySchedules', () => {
     expect(dutySchedules(all, ['/p/shop'], null).map((s) => s.id)).toEqual(['a', 'b']);
     expect(dutySchedules(all, null, null)).toHaveLength(3);
     expect(dutySchedules(all, ['/p/shop'], { id: 'gone', name: 'Gone' }).map((s) => s.name)).toEqual(['Daily', 'Gone', 'Weekly']);
+  });
+});
+
+describe('a changed sentence', () => {
+  const reasons = { name: '', when: '', sources: '', outcome: '' };
+  const before = { sentence: 'check my mail every morning', name: 'Check my mail', when: { kind: 'brief' } as const, sources: ['mail', 'tasks'], outcome: 'tell' as const, reasons };
+  const next = { sentence: 'check my mail every 4 hours', name: 'Mail check', when: { kind: 'every', hours: 4 } as const, sources: ['mail', 'tasks', 'web'], outcome: 'draft' as const, reasons };
+
+  it('takes the new proposal where nothing was set by hand', () => {
+    expect(keepByHand(proposalToDraft(before), before, next)).toEqual({ draft: proposalToDraft(next), kept: [] });
+  });
+  it('keeps the name, the time and the outcome set by hand', () => {
+    const { draft, kept } = keepByHand({ ...proposalToDraft(before), name: 'Post', outcome: 'act' }, before, next);
+    expect(draft).toMatchObject({ sentence: next.sentence, name: 'Post', outcome: 'act', when: next.when });
+    expect(kept).toEqual(['name', 'outcome']);
+  });
+  it('keeps added sources in and removed ones out, and follows the sentence for the rest', () => {
+    const { draft, kept } = keepByHand({ ...proposalToDraft(before), sources: ['mail', 'notes'] }, before, next);
+    expect(draft.sources).toEqual(['mail', 'web', 'notes']);
+    expect(kept).toEqual(['sources']);
+  });
+  it('keeps a field again when the proposal after it happens to say the same', () => {
+    expect(keepByHand({ ...proposalToDraft(next), name: 'Mail check' }, next, { ...before, name: 'Other' }, ['name']).draft.name).toBe('Mail check');
+  });
+});
+
+describe('sameDraft', () => {
+  const draft = dutyToDraft(DUTY);
+  it('sees a change, and not the order of the sources or spaces around the words', () => {
+    expect(sameDraft(draft, { ...draft, sources: ['s2', 's1'], name: ` ${draft.name} ` })).toBe(true);
+    expect(sameDraft(draft, { ...draft, on: false })).toBe(false);
+    expect(sameDraft(draft, { ...draft, when: { kind: 'every', hours: 5 } })).toBe(false);
   });
 });
