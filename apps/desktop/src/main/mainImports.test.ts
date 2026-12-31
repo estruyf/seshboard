@@ -185,6 +185,7 @@ const PROTOCOL_FILES_MAIN_REACHES = [
   'simpleReply.ts',
   'sitePages.ts',
   'skimMarks.ts',
+  'stepVerbs.ts',
   'streamBlock.ts',
   'syncConstants.ts',
   'textLinks.ts',

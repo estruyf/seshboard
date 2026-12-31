@@ -1,5 +1,6 @@
 import { commandLabel } from './commandLabel.ts';
 import { pathInside } from './paths.ts';
+import { doublesLast, inflectSentence } from './stepVerbs.ts';
 import { VISUAL_GUIDE_TOOL, VISUAL_TOOL } from './visuals.ts';
 
 /**
@@ -19,21 +20,17 @@ export function mcpLabel(name: string): string | null {
   return `${server} · ${match[2]}`;
 }
 
-/** Longer verbs that double their last letter, which the one-syllable rule below doesn't catch. */
-const DOUBLING = new Set(['commit', 'submit', 'admit', 'begin', 'forget', 'quit', 'equip', 'refer', 'prefer', 'occur', 'control', 'compel']);
-/** One syllable ending in one vowel and one consonant doubles it: run, let, stop, plan (not fix, show, say). */
-const SHORT_CVC = /^[^aeiou]*[aeiou][^aeiouwxy]$/;
-const doubles = (word: string) => DOUBLING.has(word) || SHORT_CVC.test(word);
-
-/** run → running, use → using, read → reading, fix → fixing. Keeps the word's capitalisation. */
+/** run → running, use → using, read → reading, fix → fixing, re-run → re-running. Takes a bare verb, without punctuation. Keeps the word's capitalisation. */
 export function gerund(verb: string): string {
+  const hyphen = verb.lastIndexOf('-') + 1;
+  if (hyphen > 0 && hyphen < verb.length) return verb.slice(0, hyphen) + gerund(verb.slice(hyphen));
   const lower = verb.toLowerCase();
   let ing: string;
-  if (lower.endsWith('ing')) return verb;
+  // Already an -ing form, but bring and ping are not.
+  if (/[aeiouy].*ing$/.test(lower)) return verb;
   if (lower.endsWith('ie')) ing = `${lower.slice(0, -2)}ying`;
   else if (lower.endsWith('e') && !/(ee|ye|oe)$/.test(lower) && lower.length > 2) ing = `${lower.slice(0, -1)}ing`;
-  // rerun → rerunning, reset → resetting (but read is not re + ad).
-  else if (doubles(lower) || (lower.startsWith('re') && lower.length >= 5 && doubles(lower.slice(2)))) ing = `${lower}${lower.at(-1)}ing`;
+  else if (doublesLast(lower)) ing = `${lower}${lower.at(-1)}ing`;
   else ing = `${lower}ing`;
   return verb[0] === verb[0]!.toUpperCase() ? ing.charAt(0).toUpperCase() + ing.slice(1) : ing;
 }
@@ -50,16 +47,8 @@ const step = (verb: string, object: string): StepLabel => {
   return { past: `${verb} ${object}`.trim(), present: [gerund(first), ...rest, object].join(' ').trim() };
 };
 
-/** Words a description can start with that aren't verbs ("Only…", "Also…", "Then…"). */
-const NOT_VERBS = /^(only|also|then|now|just|still|again|first|next|finally|quickly|the|a|an|and|all|both|some|this|that|these|those|my|our|new|re-?\w*|\w+ly)$/i;
-
-/** "Run the smoke test" → present "Running the smoke test". Left as written when it doesn't start with a verb. */
-const fromSentence = (sentence: string): StepLabel => {
-  const text = sentence.trim();
-  const [verb = '', ...rest] = text.split(/\s+/);
-  if (NOT_VERBS.test(verb) && !/^re(ad|run|start|move|name|set|try|view|write|build|load|place|fresh|vert|solve|store|turn)/i.test(verb)) return { past: text, present: text };
-  return { past: text, present: [gerund(verb), ...rest].join(' ') };
-};
+/** "Run the smoke test" → present "Running the smoke test". Left as written when its verbs aren't certain. */
+const fromSentence = (sentence: string): StepLabel => ({ past: sentence.trim(), present: inflectSentence(sentence, gerund) });
 
 const short = (text: string, max = 80) => (text.length > max ? `${text.slice(0, max - 1)}…` : text);
 
