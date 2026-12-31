@@ -44,6 +44,7 @@ export { parsePeerMessage } from './peerMessage.ts';
 export { AVATAR_STATE_WORDS, avatarState, facePaint, faceSvg, faceSvgContent, isCompanionBody, isCompanionColor, COMPANION_COLORS, JOB_LANES, laneColor, type AvatarState, type AvatarSize, type CompanionAppearance, type CompanionBody, type CompanionColor } from './companionFaces.ts';
 export { appIconBackground, appIconSvg, type AppIconLook } from './companionAppIcon.ts';
 export { arrangeCompanionOrder, cleanCompanionOrder, inCompanionOrder, moveCompanion, withNewCompanions, withoutComputer, type CompanionOrder } from './companionOrder.ts';
+export { answerCard, answersCard, briefWaits, buttonsAfter, choicesOn } from './companionCards.ts';
 export { readIndex } from './companionNotes.ts';
 export { jobHiccup } from './jobHiccup.ts';
 export { doneKey } from './companionFollowUp.ts';

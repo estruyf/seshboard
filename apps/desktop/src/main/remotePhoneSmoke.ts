@@ -957,6 +957,58 @@ export function runPhoneSimpleChatStep(shotBoth: (win: BrowserWindow, name: stri
 }
 
 /**
+ * A companion's brief in Simple chat on the phone (`coachBrief`): pinned over the chat while its card waits. A choice
+ * shows at once in place of the buttons, and they come back, with why, when it can't be carried out. Once it went, the
+ * pinned line is gone, your message was sent once, and the brief is a quiet line with your choice in its place in the
+ * chat.
+ */
+export function runPhoneBriefStep(shotBoth: (win: BrowserWindow, name: string) => Promise<void>): Promise<string> {
+  const demo = process.env.SESHBOARD_SMOKE_PHONE_LINK ? dirname(process.env.SESHBOARD_SMOKE_PHONE_LINK) : null;
+  return onPhone(async (js, win) => {
+    if (!demo) return 'ok: skipped, no made-up computer';
+    const files = ['simple-brief', 'card-fails', 'simple-chat'].map((name) => join(demo, name));
+    files.forEach((file) => writeFileSync(file, ''));
+    try {
+      const chip = `document.querySelector('[data-remote-companions="chips"] [data-remote-companion="Coach"]')`;
+      if (!(await waitInPage(win, `Boolean(${chip})`, 5_000))) return 'Home has no Coach';
+      await js(`${chip}.click()`);
+      const view = "document.querySelector('[data-remote-session-view]')";
+      const chat = `${view}?.querySelector('[data-chat-style="simple"]')`;
+      const fold = `${view}?.querySelector('[data-remote-companion-fold]')`;
+      if (!(await waitInPage(win, `!!${chat} && ${fold}?.innerText.includes('Brief · ')`, 8_000))) return `the brief that waits is not pinned over the chat (${String(await js(`${view}?.innerText.slice(0, 200) ?? 'none'`))})`;
+      if (await js(`!!${chat}.querySelector('[data-remote-card]')`)) return 'the pinned brief is in the chat too';
+      await js(`${fold}.querySelector('[data-remote-companion-fold-toggle]').click()`);
+      const buttons = `[...(${fold}?.querySelectorAll('[data-remote-card-action="message"]') ?? [])]`;
+      if (!(await waitInPage(win, `${buttons}.length === 2`, 3_000))) return 'the brief does not open with its two buttons';
+      await shotBoth(win, 'phone-brief');
+      // It can't be carried out: chosen at once, then the buttons again and why.
+      await js(`${buttons}[1].click()`);
+      if (!(await waitInPage(win, `${fold}?.querySelector('[data-remote-card-chosen="Back is sore"]') && ${buttons}.length === 0`, 350))) return 'a press does not show as chosen at once';
+      if (!(await waitInPage(win, `${buttons}.length === 2 && !${fold}.querySelector('[data-remote-card-chosen]') && document.body.innerText.includes('“Back is sore” did not go through: Claude Code is not signed in.')`, 5_000))) return `a press that failed did not bring the buttons back with why (${String(await js(`${fold}?.innerText`))})`;
+      await shotBoth(win, 'phone-brief-failed');
+      rmSync(files[1]!, { force: true });
+      await js(`(() => { const b = ${buttons}[0]; b.click(); b.click(); })()`);
+      const line = `${chat}?.querySelector('[data-remote-card="brief"][data-remote-card-state="done"] [data-remote-card-fold]')`;
+      if (!(await waitInPage(win, `!${fold} && ${line}?.getAttribute('aria-expanded') === 'false'`, 5_000))) return `the answered brief is still pinned, or has no line in the chat (${String(await js(`${view}?.innerText.slice(0, 300)`))})`;
+      const read = String(await js(`${line}.textContent.replace(/\\s+/g, ' ')`));
+      if (!read.includes('You chose Back feels good')) return `the brief's line is read out as “${read}”`;
+      if (!(await waitInPage(win, `document.activeElement === ${line}`, 1_000))) return `the focus is not on the line that says what was chosen (${String(await js('document.activeElement?.outerHTML.slice(0, 160)'))})`;
+      const sent = `[...${chat}.querySelectorAll('[data-simple-bubble="you"]')].filter((b) => b.innerText.includes('My back feels good this morning')).length`;
+      if (!(await waitInPage(win, `${sent} === 1`, 5_000))) return `a double tap sent ${String(await js(sent))} messages`;
+      if (await js(`document.body.innerText.includes('“Back feels good” did not go through')`)) return 'the second tap of a double tap was sent too, and refused';
+      await js(`${line}.scrollIntoView({ block: 'center' })`);
+      await shotBoth(win, 'phone-brief-answered');
+      await js(`${line}.click()`);
+      if (!(await waitInPage(win, `${chat}?.querySelector('[data-remote-brief-item] [data-remote-card-chosen="Back feels good"]') && !${chat}.querySelector('[data-remote-card-action]')`, 3_000))) return 'the brief’s line does not open to show the card with what was chosen';
+      await shotBoth(win, 'phone-brief-answered-open');
+      return 'ok: a brief that waits is pinned; a press showed as chosen at once, and a failed one brought both buttons back with why; a double tap sent one message, the pinned line went away, and the brief is one line in the chat that says and reads out the choice, takes the focus, and opens to the card';
+    } finally {
+      files.forEach((file) => rmSync(file, { force: true }));
+    }
+  });
+}
+
+/**
  * The computer out of reach and back, as after iOS froze the app: the page's sockets to it are closed (`drop`) and new
  * ones don't open until `reach`, also in a page that loads meanwhile. `titles` is every title a session's view had. Not
  * Vite's own socket, whose loss reloads the page.

@@ -5,7 +5,7 @@ import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileS
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { defaultWork, pickComputer, newCompanionWork, type BriefRule, type CompanionDuty, type SourceRepos, type CompanionWork, COMPANION_GREETING, COMPANION_INSTRUCTIONS, COMPANION_TOOLS, isSessionUpdate, parseAgentMessage, parseSessionUpdate, queuedStartTitle, toolsFor, type CatchUp, type LaterDraft, type SessionStartAsk, type WorkerStatus } from '@seshboard/protocol';
+import { defaultWork, pickComputer, newCompanionWork, type BriefRule, type CompanionCard, type CompanionDuty, type SourceRepos, type CompanionWork, COMPANION_GREETING, COMPANION_INSTRUCTIONS, COMPANION_TOOLS, isSessionUpdate, parseAgentMessage, parseSessionUpdate, queuedStartTitle, toolsFor, type CatchUp, type LaterDraft, type SessionStartAsk, type WorkerStatus } from '@seshboard/protocol';
 import { openCacheDatabase } from '../db/database.ts';
 import { OrchestratorBridge } from '../orchestrator/orchestratorBridge.ts';
 import { PersonaStore } from '../personas/personaStore.ts';
@@ -2907,6 +2907,85 @@ describe('Companions: the brief and what it did on its own', () => {
     expect(companions.cards(id)[1]).toMatchObject({ title: 'I started a review of #12', ref: 'brief' });
   });
 
+  /** A brief with two cards: one that sends either of two messages, one to start a review or put off. */
+  const answerable = async (overrides: Partial<CompanionsDeps> = {}) => {
+    const ref: { current: Companions | null } = { current: null };
+    const heard: CompanionCard[][] = [];
+    const fx = setup({
+      sources: sourcesDeps,
+      cardsChanged: (_id, cards) => void heard.push(cards),
+      runWork: async (companion, sessionId) => {
+        const card = (args: Record<string, unknown>) => ref.current!.run(companion.id, sessionId, 'brief_card', args, 'work');
+        await card({ icon: 'info', title: 'Your training', line: '60 min.', actions: [{ kind: 'message', label: 'Back feels good', arg: 'My back feels good.' }, { kind: 'message', label: 'Back hurts', arg: 'My back hurts.' }] });
+        await card({ icon: 'pr', title: 'A pull request', line: '#12', actions: [{ kind: 'message', label: 'Review it', arg: 'Review #12' }, { kind: 'later', label: 'Later' }] });
+        return { tokens: 5, error: null, answer: 'Morning.' };
+      },
+      ...overrides,
+    });
+    ref.current = fx.companions;
+    const { id } = await fx.companions.create(DRAFT);
+    fx.companions.setWork(id, workOf('check-in'));
+    await fx.companions.lookNow(id);
+    const brief = () => fx.companions.cards(id).find((c) => c.kind === 'brief')!;
+    return { ...fx, id, heard, brief, card: brief().id };
+  };
+
+  it('keeps what you chose on a brief, sends it once from two devices, and is done with the last choice', async () => {
+    const { companions, store, id, heard, brief, card, sent } = await answerable();
+    // A double click, and the same card on another device.
+    await Promise.all([companions.cardAction(id, card, 'message', 0, 'Back hurts'), companions.cardAction(id, card, 'message', 0, 'Back hurts')]);
+    await expect(companions.cardAction(id, card, 'message', 0, 'Back feels good')).rejects.toThrow('You already chose “Back hurts”.');
+    expect(sent.map((s) => s.text)).toEqual(['My back hurts.']);
+    expect(brief()).toMatchObject({ state: 'open', items: [{ chosen: { kind: 'message', label: 'Back hurts' }, actions: [] }, { title: 'A pull request' }] });
+    // Every window and phone hears the same, and a restart reads it back.
+    expect(heard.at(-1)).toEqual(companions.cards(id));
+    expect(new Companions({ ...({} as CompanionsDeps), store }).cards(id)).toEqual(companions.cards(id));
+    expect(companions.infos()[0]!.newsAt).not.toBeNull();
+    await companions.cardAction(id, card, 'later', 1);
+    expect(brief()).toMatchObject({ state: 'done', items: [{ chosen: { label: 'Back hurts' } }, { chosen: { kind: 'later' } }] });
+    expect(companions.infos()[0]!.newsAt).toBeNull();
+  });
+
+  it('brings the buttons back when the message does not go, and keeps another answer given meanwhile', async () => {
+    let fails = () => {};
+    let calls = 0;
+    const { companions, id, brief, card } = await answerable({ send: async () => (calls++ ? undefined : new Promise<never>((_, reject) => (fails = () => reject(new Error('Not signed in'))))) });
+    const first = companions.cardAction(id, card, 'message', 0, 'Back hurts');
+    expect(brief().items[0]!.chosen?.label).toBe('Back hurts');
+    await companions.cardAction(id, card, 'message', 1, 'Review it');
+    expect(brief().state).toBe('done');
+    fails();
+    await expect(first).rejects.toThrow('Not signed in');
+    expect(brief()).toMatchObject({ state: 'open', items: [{ actions: [{ label: 'Back feels good' }, { label: 'Back hurts' }] }, { chosen: { label: 'Review it' } }] });
+    expect(brief().items[0]!.chosen).toBeUndefined();
+    await companions.cardAction(id, card, 'message', 0, 'Back feels good');
+    expect(brief().state).toBe('done');
+  });
+
+  it('refuses a press that does not say which of two messages it is', async () => {
+    const { companions, id, card, sent, brief } = await answerable();
+    await expect(companions.cardAction(id, card, 'message', 0)).rejects.toThrow('Update Seshboard on this device');
+    expect(sent).toEqual([]);
+    expect(brief().items[0]!.actions).toHaveLength(2);
+    await companions.cardAction(id, card, 'message', 1);
+    expect(sent.map((s) => s.text)).toEqual(['Review #12']);
+  });
+
+  it('is done once you write in its chat yourself, or the next brief comes; what you did not answer still works', async () => {
+    const { companions, id, brief, card, sent } = await answerable();
+    companions.wroteInChat('someone-else');
+    expect(brief().state).toBe('open');
+    companions.wroteInChat('own-1');
+    expect(brief().state).toBe('done');
+    expect(companions.infos()[0]!.newsAt).toBeNull();
+    await companions.cardAction(id, card, 'message', 1);
+    expect(brief()).toMatchObject({ state: 'done', items: [{}, { chosen: { label: 'Review it' } }] });
+    expect(sent).toHaveLength(1);
+    await companions.lookNow(id);
+    await companions.lookNow(id);
+    expect(companions.cards(id).filter((c) => c.kind === 'brief' && c.state === 'open')).toHaveLength(1);
+  });
+
   it('Undo asks it to undo as your words, Why? asks why, and Stop doing this turns the event to Tell me', async () => {
     const H = 3_600_000;
     const ref: { current: Companions | null } = { current: null };
@@ -2923,9 +3002,12 @@ describe('Companions: the brief and what it did on its own', () => {
     const did = companions.cards(id)[0]!;
     await companions.cardAction(id, did.id, 'why');
     expect(sent.at(-1)?.text).toBe('Why did you do this on your own: I pushed it to dev?');
+    expect(companions.cards(id)[0]).toMatchObject({ state: 'open', chosen: { kind: 'why', label: 'Why?' } });
+    await companions.cardAction(id, did.id, 'why');
+    expect(sent).toHaveLength(1);
     await companions.cardAction(id, did.id, 'stop');
     expect(store.get(id)!.work.events['follow-up'].act).toBe('tell');
-    expect(companions.cards(id)[0]!.actions.map((a) => a.kind)).toEqual(['undo', 'why']);
+    expect(companions.cards(id)[0]!.actions.map((a) => a.kind)).toEqual(['undo']);
     await companions.cardAction(id, did.id, 'undo');
     expect(sent.at(-1)?.text).toBe('Undo what you did on your own: I pushed it to dev. Revert commit 9f3e21a on dev');
     expect(companions.cards(id)[0]!.state).toBe('undone');

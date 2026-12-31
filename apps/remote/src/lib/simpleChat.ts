@@ -1,4 +1,4 @@
-import { bubbleQuote, choicesInOrder, parseGithubBlocks, readThreads, simpleNotice, simplePrompt, simpleStream, withoutContext, type BlockedNotice, type PhoneJob, type PlainJob, type PlainPlaces, type RemoteCompanion, type ReplyTarget, type SimpleQuestion, type SimpleRow, type SimpleSource } from '@seshboard/protocol/remote-client';
+import { bubbleQuote, choicesInOrder, parseGithubBlocks, readThreads, simpleNotice, simplePrompt, simpleStream, withoutContext, type BlockedNotice, type PhoneJob, type PlainJob, type PlainPlaces, type RemoteCompanion, type RemoteCompanionCard, type ReplyTarget, type SimpleQuestion, type SimpleRow, type SimpleSource } from '@seshboard/protocol/remote-client';
 import { chatItems, stepKey, threadJobs, type Results } from './chatItems.ts';
 import { phoneJobState } from './companionReplies.ts';
 import type { TranscriptItem } from './steps.ts';
@@ -8,8 +8,8 @@ import type { TranscriptItem } from './steps.ts';
  * phone's own items. Pure, with tests.
  */
 
-/** What a row draws: an item of the conversation (a run's steps one by one), or what Seshboard stopped. */
-export type SimplePhoneItem = TranscriptItem | { kind: 'blocked'; key: string; notice: BlockedNotice };
+/** What a row draws: an item of the conversation (a run's steps one by one), what Seshboard stopped, or one of the companion's cards. */
+export type SimplePhoneItem = TranscriptItem | { kind: 'blocked'; key: string; notice: BlockedNotice } | { kind: 'card'; key: string; card: RemoteCompanionCard };
 export type SimplePhoneRow = SimpleRow<SimplePhoneItem>;
 
 /** What your message says in its bubble: your words, without what Seshboard put around them, and the message they answer. Null for one that isn't yours. */
@@ -60,6 +60,22 @@ export interface SimplePhoneOptions {
   blocked: readonly BlockedNotice[];
   /** When an item came. */
   timeOf: (key: string) => number | null;
+  /** Its cards that aren't pinned over the chat: each in its place by time. */
+  cards?: readonly RemoteCompanionCard[];
+  /** Older messages are left to load: a card from before the first one here waits for them. */
+  hasMore?: boolean;
+}
+
+/** The conversation with its cards put in: each before the first message newer than it, the newest at the end. */
+function withCards(sources: ReadonlyArray<SimpleSource<SimplePhoneItem>>, cards: readonly RemoteCompanionCard[], hasMore: boolean): Array<SimpleSource<SimplePhoneItem>> {
+  const from = hasMore ? (sources.find((s) => s.at !== null)?.at ?? Infinity) : -Infinity;
+  const queue = cards.filter((card) => card.at >= from).sort((a, b) => a.at - b.at).map((card): SimpleSource<SimplePhoneItem> & { at: number } => ({ key: `companion-card:${card.id}`, at: card.at, item: { kind: 'card', key: `companion-card:${card.id}`, card }, as: 'keep' }));
+  const out: Array<SimpleSource<SimplePhoneItem>> = [];
+  for (const source of sources) {
+    while (queue.length && source.at !== null && queue[0]!.at < source.at) out.push(queue.shift()!);
+    out.push(source);
+  }
+  return [...out, ...queue];
 }
 
 /** The conversation as rows, and the sessions that still wait in the queue, by their job id. */
@@ -68,7 +84,7 @@ export function simplePhoneRows(items: readonly TranscriptItem[], options: Simpl
   const asks = readThreads(chatItems(items, results, options.timeOf), threadJobs(companion));
   const blocked = new Map(options.blocked.map((notice) => [notice.callId, notice]));
   const rows = simpleStream(
-    items.flatMap((item) => sourcesOf(item, results, options.timeOf(item.key), blocked)),
+    withCards(items.flatMap((item) => sourcesOf(item, results, options.timeOf(item.key), blocked)), options.cards ?? [], options.hasMore ?? false),
     {
       places: options.places,
       opened: options.opened,
@@ -96,7 +112,7 @@ export function simplePhoneJob(id: string, jobs: readonly PhoneJob[], queued: Re
 export function simpleTurnItems(items: readonly SimplePhoneItem[]): TranscriptItem[] {
   const out: TranscriptItem[] = [];
   for (const item of items) {
-    if (item.kind === 'blocked') continue;
+    if (item.kind === 'blocked' || item.kind === 'card') continue;
     const last = out.at(-1);
     if (item.kind === 'run' && last?.kind === 'run') out[out.length - 1] = { ...last, steps: [...last.steps, ...item.steps] };
     else out.push(item);

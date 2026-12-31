@@ -1,6 +1,6 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import { AlertTriangle, BellRing, CheckCircle2, ChevronDown, ChevronRight, CircleHelp, Clock, FileText, GitPullRequest, Hammer, Info, ListChecks, Moon, Rocket } from 'lucide-react';
-import { visualOf, type CardAction, type CardActionKind, type CardIcon, type CardPart, type CompanionCard, type DutyProposal, type NamedCompanion } from '@seshboard/protocol/client';
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
+import { AlertTriangle, BellRing, Check, CheckCircle2, ChevronDown, ChevronRight, CircleHelp, Clock, FileText, GitPullRequest, Hammer, Info, ListChecks, Moon, Rocket } from 'lucide-react';
+import { answersCard, buttonsAfter, choicesOn, visualOf, type CardAction, type CardActionKind, type CardChoice, type CardIcon, type CardPart, type CompanionCard, type DutyProposal, type NamedCompanion } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { openRow } from '../../state/useRemoteRows.ts';
 import { toast } from '../../state/toastStore.ts';
@@ -26,7 +26,7 @@ export type CardCompanion = AvatarCompanion & { id: string };
  * one there, and Review to a dialog that tries and saves the duty there. Without it, a card is this computer's.
  */
 export interface CardHandlers {
-  press(cardId: string, action: CardActionKind, item?: number): Promise<void>;
+  press(cardId: string, action: CardAction, item?: number): Promise<void>;
   openSession(sessionId: string): void;
   review(card: CompanionCard, action: CardAction): void;
 }
@@ -42,39 +42,77 @@ const timeOf = (at: number) => {
   return d.toDateString() === today.toDateString() ? time : `${d.toLocaleDateString(undefined, { weekday: 'short' })} ${time}`;
 };
 
+/** The card you pressed a button on here: its button goes, so the focus moves to what says your choice, which reads it out. */
+let pressedHere: { cardId: string; at: number } | null = null;
+/** Later than this, a line that is drawn again (scrolled back into view) leaves the focus alone. */
+const FOCUS_WITHIN = 3_000;
+
+/** Takes the focus once, when it shows what was just chosen here. */
+function useChoiceFocus<T extends HTMLElement>(cardId: string) {
+  const ref = useRef<T>(null);
+  useEffect(() => {
+    if (pressedHere?.cardId === cardId && Date.now() - pressedHere.at < FOCUS_WITHIN) ref.current?.focus({ preventScroll: true });
+  }, [cardId]);
+  return ref;
+}
+
+/** What you chose on a card, in place of the buttons that answered it. */
+function Chosen({ cardId, label }: { cardId: string; label: string }) {
+  const ref = useChoiceFocus<HTMLParagraphElement>(cardId);
+  return (
+    <p ref={ref} tabIndex={-1} className="flex min-w-0 items-center gap-1.5 text-ui text-text outline-none" data-companion-card-chosen={label}>
+      <Check size={13} className="shrink-0 text-ok" aria-hidden />
+      <span className="min-w-0 [overflow-wrap:anywhere]">
+        <span className="sr-only">You chose </span>
+        {label}
+      </span>
+    </p>
+  );
+}
+
 /**
  * A card's buttons, wired: links open, Open thread opens the job, Review opens the proposed duty to save, and the rest
- * go to the engine (`companions.cardAction`). The first is the main one, unless the card is done.
+ * go to the engine (`companions.cardAction`). The first is the main one, unless the card is done. A press shows as
+ * chosen at once; when it can't be carried out, the buttons come back with the reason.
  */
-export function CardButtons({ companion, card, actions, onReview, item }: { companion: CardCompanion; card: CompanionCard; actions: readonly CardAction[]; onReview?(action: CardAction): void; item?: number }) {
+export function CardButtons({ companion, card, actions: all, chosen: kept, onReview, item }: { companion: CardCompanion; card: CompanionCard; actions: readonly CardAction[]; chosen?: CardChoice | undefined; onReview?(action: CardAction): void; item?: number }) {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const handlers = useContext(CardHandlersContext);
-  const [busy, setBusy] = useState<string | null>(null);
+  const [pressed, setPressed] = useState<CardAction | null>(null);
+  // A second click can come before the first one is drawn.
+  const sending = useRef(false);
+  const chosen = pressed ?? kept;
+  const actions = pressed ? buttonsAfter(all, pressed.kind) : all;
   const press = async (action: CardAction) => {
     if (action.kind === 'open-session' && action.arg) return handlers ? handlers.openSession(action.arg) : openRow(action.arg);
     if ((action.kind === 'review' || action.kind === 'both') && onReview) return onReview(action);
-    if ((!client && !handlers) || busy) return;
-    setBusy(action.kind);
+    if ((!client && !handlers) || sending.current) return;
+    sending.current = true;
+    pressedHere = { cardId: card.id, at: Date.now() };
+    setPressed(action);
     try {
-      if (handlers) await handlers.press(card.id, action.kind, item);
-      else await client!.call('companions.cardAction', { id: companion.id, cardId: card.id, action: action.kind, ...(item !== undefined ? { item } : {}) });
+      if (handlers) await handlers.press(card.id, action, item);
+      else await client!.call('companions.cardAction', { id: companion.id, cardId: card.id, action: action.kind, label: action.label, ...(item !== undefined ? { item } : {}) });
     } catch (e) {
-      toast(`Could not do that: ${(e as Error).message}`);
+      pressedHere = null;
+      toast(`“${action.label}” did not go through: ${(e as Error).message}`);
     } finally {
-      setBusy(null);
+      sending.current = false;
+      setPressed(null);
     }
   };
-  if (!actions.length) return null;
+  if (!actions.length && !chosen) return null;
   return (
     <div className="flex flex-wrap items-center gap-1.5" data-companion-card-actions>
+      {chosen && <Chosen key={chosen.label} cardId={card.id} label={chosen.label} />}
       {actions.map((action, i) =>
         action.kind === 'open-url' && action.arg ? (
           <a key={`${action.kind}${i}`} href={action.arg} target="_blank" rel="noreferrer" className="rounded-md px-2 py-1 text-ui text-link hover:underline" data-companion-card-action={action.kind}>
             {action.label}
           </a>
         ) : (
-          <Button key={`${action.kind}${i}`} size="sm" variant={i === 0 && card.state === 'open' && action.kind !== 'later' && item === undefined ? 'primary' : 'secondary'} disabled={busy !== null || (card.state !== 'open' && card.kind !== 'brief')} aria-busy={busy === action.kind || undefined} onClick={() => void press(action)} data-companion-card-action={action.kind}>
+          <Button key={`${action.kind}${i}`} size="sm" variant={i === 0 && card.state === 'open' && action.kind !== 'later' && item === undefined ? 'primary' : 'secondary'} disabled={(pressed !== null && answersCard(action.kind)) || (card.state !== 'open' && card.kind !== 'brief')} onClick={() => void press(action)} data-companion-card-action={action.kind}>
             {action.label}
           </Button>
         ),
@@ -101,17 +139,26 @@ function Frame({ companion, card, title, children, tint }: { companion: CardComp
   );
 }
 
-/** A done card folds to one muted line, which opens to show it again. */
-function Folded({ companion, card, word, children }: { companion: CardCompanion; card: CompanionCard; word: string; children: ReactNode }) {
+/** A done card folds to one muted line with what you chose, which opens to show it again. */
+function Folded({ companion, card, word, children }: { companion: CardCompanion; card: CompanionCard; /** What became of it; null when its title says enough. */ word: string | null; children: ReactNode }) {
   const [open, setOpen] = useState(false);
+  const chosen = choicesOn(card);
+  const line = useChoiceFocus<HTMLButtonElement>(card.id);
   const Chevron = open ? ChevronDown : ChevronRight;
   return (
     <div className="text-meta text-muted" data-companion-card={card.kind} data-companion-card-id={card.id} data-companion-card-state={card.state}>
-      <button type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex min-w-0 items-center gap-2 rounded-md px-1 py-0.5 hover:bg-border/45 hover:text-text">
+      <button ref={line} type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} className="flex max-w-full min-w-0 items-center gap-2 rounded-md px-1 py-0.5 hover:bg-border/45 hover:text-text" data-companion-card-fold>
         <CompanionAvatar companion={companion} state="done" size={16} labelled={false} />
-        <span className="truncate">
-          {word} · {card.title}
-        </span>
+        <span className="truncate">{word ? `${word} · ${card.title}` : card.title}</span>
+        {chosen && (
+          <span className="flex max-w-3/5 min-w-0 shrink-0 items-center gap-1 text-text" data-companion-card-chosen={chosen}>
+            <Check size={12} className="shrink-0 text-ok" aria-hidden />
+            <span className="truncate">
+              <span className="sr-only">You chose </span>
+              {chosen}
+            </span>
+          </span>
+        )}
         <Chevron size={12} className="shrink-0 text-faint" aria-hidden />
       </button>
       {open && <div className="mt-1 ml-7">{children}</div>}
@@ -184,13 +231,21 @@ export function CompanionCardView({ companion, card }: { companion: NamedCompani
       {card.footer && <p className="mt-1 text-meta text-muted" data-companion-card-footer>{card.footer}</p>}
     </>
   );
-  if (card.kind === 'brief') return <BriefMessage companion={companion} card={card} />;
+  if (card.kind === 'brief') {
+    return card.state === 'open' ? (
+      <BriefMessage companion={companion} card={card} />
+    ) : (
+      <Folded companion={companion} card={card} word={null}>
+        <BriefMessage companion={companion} card={card} folded />
+      </Folded>
+    );
+  }
   if (card.kind === 'skipped') {
     return (
       <div className="flex flex-wrap items-center gap-2 rounded-xl border border-dashed border-edge px-3 py-2 text-ui text-muted" data-companion-card="skipped" data-companion-card-id={card.id} data-companion-card-state={card.state}>
         <Moon size={14} aria-hidden className="shrink-0" />
         <span className="min-w-0 flex-1">{card.title}</span>
-        {card.state === 'open' && <CardButtons companion={companion} card={card} actions={card.actions} />}
+        <CardButtons companion={companion} card={card} actions={card.state === 'open' ? card.actions : []} chosen={card.chosen} />
       </div>
     );
   }
@@ -208,7 +263,7 @@ export function CompanionCardView({ companion, card }: { companion: NamedCompani
       <Frame companion={companion} card={card} title={card.title}>
         {body}
         <div className="mt-2.5">
-          <CardButtons companion={companion} card={card} actions={card.actions} />
+          <CardButtons companion={companion} card={card} actions={card.actions} chosen={card.chosen} />
         </div>
       </Frame>
     );
@@ -220,7 +275,7 @@ export function CompanionCardView({ companion, card }: { companion: NamedCompani
           {!card.title.startsWith('You already') && <p className="text-meta text-muted">{card.title}</p>}
           {body}
           <div className="mt-2.5">
-            <CardButtons companion={companion} card={card} actions={card.actions} onReview={review} />
+            <CardButtons companion={companion} card={card} actions={card.actions} chosen={card.chosen} onReview={review} />
           </div>
         </Frame>
         {dialog}
@@ -230,9 +285,9 @@ export function CompanionCardView({ companion, card }: { companion: NamedCompani
   return (
     <Frame companion={companion} card={card} title={card.title} tint={card.kind === 'event' || card.kind === 'notice'}>
       {body}
-      {card.actions.length > 0 && (
+      {(card.actions.length > 0 || card.chosen) && (
         <div className="mt-2.5">
-          <CardButtons companion={companion} card={card} actions={card.actions} />
+          <CardButtons companion={companion} card={card} actions={card.actions} chosen={card.chosen} />
         </div>
       )}
     </Frame>
@@ -241,14 +296,17 @@ export function CompanionCardView({ companion, card }: { companion: NamedCompani
 
 /**
  * The brief (board 22): one message from the companion. Its header ("Brief · Thu 08:30 · 22k tokens"), a short opening
- * line, its cards (each with an icon, a title, a line and one or two buttons), and how each duty went.
+ * line, its cards (each with an icon, a title, a line and one or two buttons, or what you chose), and how each duty
+ * went. `folded`: under its folded line, which has the header already.
  */
-function BriefMessage({ companion, card }: { companion: CardCompanion; card: CompanionCard }) {
+function BriefMessage({ companion, card, folded = false }: { companion: CardCompanion; card: CompanionCard; folded?: boolean }) {
   return (
-    <section aria-label={`${companion.name}’s brief`} className="flex min-w-0 flex-col gap-2" data-companion-card="brief" data-companion-card-id={card.id} data-companion-brief>
-      <p className="text-meta text-faint" data-companion-brief-header>
-        {card.title}
-      </p>
+    <section aria-label={`${companion.name}’s brief`} className="flex min-w-0 flex-col gap-2" {...(folded ? {} : { 'data-companion-card': 'brief', 'data-companion-card-id': card.id, 'data-companion-card-state': card.state })} data-companion-brief>
+      {!folded && (
+        <p className="text-meta text-faint" data-companion-brief-header>
+          {card.title}
+        </p>
+      )}
       <p className="text-body text-text [overflow-wrap:anywhere]" data-companion-brief-opening>
         {card.line}
       </p>
@@ -260,9 +318,9 @@ function BriefMessage({ companion, card }: { companion: CardCompanion; card: Com
               <div className="min-w-0 flex-1">
                 <p className="text-ui font-semibold text-text [overflow-wrap:anywhere]">{item.title}</p>
                 {item.line && <p className="text-ui text-muted [overflow-wrap:anywhere]">{item.line}</p>}
-                {item.actions.length > 0 && (
+                {(item.actions.length > 0 || item.chosen) && (
                   <div className="mt-1.5">
-                    <CardButtons companion={companion} card={card} actions={item.actions} item={i} />
+                    <CardButtons companion={companion} card={card} actions={item.actions} chosen={item.chosen} item={i} />
                   </div>
                 )}
               </div>

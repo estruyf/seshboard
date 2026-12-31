@@ -1784,6 +1784,20 @@ async function companionWorkChecks(win: BrowserWindow, deps: CompanionsSmoke, ct
     if (!briefFound) return `the brief is not in its chat with its card, header and duty line (${String(await js(win, `[...(${chat}?.querySelectorAll('[data-companion-brief]') ?? [])].map((b) => b.innerText.slice(0, 200)).join(' | ') || 'none'`))})`;
     await js(win, `${brief}?.scrollIntoView({ block: 'center' })`);
     await deps.shotBoth('companion-brief');
+    // A choice on its one card: shown at once in place of the buttons, sent once by a double click, and the brief is a line.
+    const briefId = String(await js(win, `${brief}?.dataset.companionCardId`));
+    const answered = `${chat}?.querySelector('[data-companion-card-id="${briefId}"]')`;
+    await js(win, `(() => { const b = ${brief}.querySelector('[data-companion-card-action="message"]'); b.click(); b.click(); })()`);
+    if (!(await waitInPage(win, `${answered}?.dataset.companionCardState === 'done' && !!${answered}.querySelector('[data-companion-card-fold][aria-expanded="false"]') && !${answered}.querySelector('[data-companion-card-action]')`, 5_000))) return `the answered brief did not become a line (${String(await js(win, `${answered}?.outerHTML.slice(0, 400)`))})`;
+    const said = String(await js(win, `${answered}.querySelector('[data-companion-card-fold]').textContent.replace(/\\s+/g, ' ')`));
+    if (!said.includes('You chose Start a review session')) return `the answered brief is announced as “${said}”`;
+    const sends = lines<{ kind: string; text?: string }>(deps.logs.starts).filter((entry) => entry.kind === 'send' && entry.text === 'Start a review session for #12').length;
+    if (sends !== 1) return `a double click on the brief's button sent ${sends} messages`;
+    await js(win, `${answered}.querySelector('[data-companion-card-fold]').click()`);
+    if (!(await waitInPage(win, `${answered}?.querySelector('[data-companion-brief-item="pr"] [data-companion-card-chosen]')?.textContent.includes('Start a review session')`, 3_000))) return 'the answered brief does not open to show what was chosen on its card';
+    await deps.shotBoth('companion-brief-answered');
+    await js(win, `${answered}.querySelector('[data-companion-card-fold]').click()`);
+    await deps.shotBoth('companion-brief-answered-line');
     const drawn = `${chat}?.querySelector('[data-companion-card="event"] [data-companion-card-parts] [data-visual-state="drawn"]')`;
     if (!(await waitInPage(win, `(${scrollExpr(chat, 'end')}, !!${drawn})`, 10_000))) return `the duty's card does not show its visual (${String(await js(win, `[...(${chat}?.querySelectorAll('[data-companion-card="event"]') ?? [])].map((c) => c.innerText.slice(0, 120)).join(' | ') || 'no event card'`))})`;
     await js(win, `${drawn}?.scrollIntoView({ block: 'center' })`);

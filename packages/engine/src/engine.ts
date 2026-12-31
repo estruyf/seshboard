@@ -5299,7 +5299,7 @@ function startEngine(options: EngineOptions, cache: CacheDatabase): Engine {
         setPaused: (id, paused) => companions.setPaused(id, paused),
         // Its cards and duties on the phone (#424, board 23): On/Off per duty, and a proposal tried and saved.
         cards: (id) => companions.cards(id),
-        cardAction: (id, cardId, action, item) => companions.cardAction(id, cardId, action, item),
+        cardAction: (id, cardId, action, item, label) => companions.cardAction(id, cardId, action, item, label),
         duties: (id) => {
           const info = companions.infos().find((c) => c.id === id);
           if (!info) throw new RpcError('NOT_FOUND', 'That companion was deleted');
@@ -5364,6 +5364,7 @@ function startEngine(options: EngineOptions, cache: CacheDatabase): Engine {
         const sent = await hosts.send({ sessionId, text: companions.withRelayNote(sessionId, text), attachments: images, fork: false, mode, person: true });
         if (sent.sessionId === sessionId) sessions.wake(sessionId);
         companions.noteTurnStart(sessionId, sent.messageUuid, text);
+        companions.wroteInChat(sessionId);
         return { messageUuid: sent.messageUuid, queued: sent.queued };
       },
       dequeue: (sessionId, id) => void hosts.dequeue(sessionId, id),
@@ -6093,6 +6094,7 @@ function startEngine(options: EngineOptions, cache: CacheDatabase): Engine {
       appendFileSync(smokeOrchestratorLog, `${JSON.stringify({ kind: 'send', sessionId: params.sessionId, text: params.text, from: 'you', attachments: params.attachments.length })}\n`);
       const messageUuid = randomUUID();
       companions.noteTurnStart(params.sessionId, messageUuid, request.text);
+      companions.wroteInChat(params.sessionId);
       return { sessionId: params.sessionId, messageUuid, queued: false };
     }
     // Another provider's session that can run here goes to its driver (`RoutedHostManager`); one that can't is refused.
@@ -6105,7 +6107,10 @@ function startEngine(options: EngineOptions, cache: CacheDatabase): Engine {
     const sent = await hosts.send({ ...params, person: true });
     if (sent.sessionId === params.sessionId) sessions.wake(params.sessionId);
     // In a companion's chat: a job it starts in this turn started from your message (board 16).
-    if (!params.fork) companions.noteTurnStart(params.sessionId, sent.messageUuid, request.text);
+    if (!params.fork) {
+      companions.noteTurnStart(params.sessionId, sent.messageUuid, request.text);
+      companions.wroteInChat(params.sessionId);
+    }
     return sent;
   };
   /**
@@ -7233,7 +7238,9 @@ function startEngine(options: EngineOptions, cache: CacheDatabase): Engine {
     'companions.message': async ({ id, text, fromSessionId, attachments }) => {
       const from = fromSessionId ? { sessionId: fromSessionId, title: sessions.get(fromSessionId)?.title || 'A session' } : null;
       try {
-        return await companions.messageFromUser(id, text, from, attachments);
+        const sent = await companions.messageFromUser(id, text, from, attachments);
+        if (!from) companions.wroteInChat(sent.sessionId);
+        return sent;
       } catch (error) {
         if (error instanceof RpcError) throw error;
         throw new RpcError('INVALID', (error as Error).message);
@@ -7388,9 +7395,9 @@ function startEngine(options: EngineOptions, cache: CacheDatabase): Engine {
         throw new RpcError('INVALID', (error as Error).message);
       }
     },
-    'companions.cardAction': async ({ id, cardId, action, item }) => {
+    'companions.cardAction': async ({ id, cardId, action, item, label }) => {
       try {
-        await companions.cardAction(id, cardId, action, item);
+        await companions.cardAction(id, cardId, action, item, label);
       } catch (error) {
         throw new RpcError('INVALID', (error as Error).message);
       }

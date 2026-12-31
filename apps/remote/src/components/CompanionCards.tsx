@@ -1,6 +1,6 @@
-import { useEffect, useId, useState, type ReactNode } from 'react';
-import { ChevronDown, Lightbulb, Moon } from 'lucide-react';
-import type { RemoteCardAction, RemoteCompanionCard, RemoteDuty, RemoteDutyRun } from '@seshboard/protocol/remote-client';
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
+import { Check, ChevronDown, Lightbulb, Moon } from 'lucide-react';
+import { answersCard, buttonsAfter, choicesOn, type RemoteCardAction, type RemoteCompanionCard, type RemoteDuty, type RemoteDutyRun } from '@seshboard/protocol/remote-client';
 import { phoneButtons, phoneCards, proposalOf, tryHeader, tryLine, type PhoneProposal } from '../lib/companionCards.ts';
 import type { Client as MaybeClient } from './Connected.tsx';
 
@@ -84,34 +84,75 @@ export function PhoneCompanionCard({ client, companionId, card, onOpenSession }:
   );
 }
 
-/** A card's buttons: links open, a session opens, Review opens the duty sheet, the rest go to the computer. */
-function Buttons({ client, companionId, card, actions: all, item, onOpenSession, onReview }: { client: Client; companionId: string; card: RemoteCompanionCard; actions: readonly RemoteCardAction[]; item?: number; onOpenSession?: (id: string) => void; onReview: (action: RemoteCardAction) => void }) {
-  const [busy, setBusy] = useState<string | null>(null);
+/** The card you pressed a button on here: its button goes, so the focus moves to what says your choice, which reads it out. */
+let pressedHere: { cardId: string; at: number } | null = null;
+/** Later than this, a line that is drawn again (scrolled back into view) leaves the focus alone. */
+const FOCUS_WITHIN = 3_000;
+
+/** Takes the focus once, when it shows what was just chosen here. */
+function useChoiceFocus<T extends HTMLElement>(cardId: string) {
+  const ref = useRef<T>(null);
+  useEffect(() => {
+    if (pressedHere?.cardId === cardId && Date.now() - pressedHere.at < FOCUS_WITHIN) ref.current?.focus({ preventScroll: true });
+  }, [cardId]);
+  return ref;
+}
+
+/** What you chose on a card, in place of the buttons that answered it. */
+function Chosen({ cardId, label }: { cardId: string; label: string }) {
+  const ref = useChoiceFocus<HTMLParagraphElement>(cardId);
+  return (
+    <p ref={ref} tabIndex={-1} className="flex min-h-9 min-w-0 items-center gap-1.5 text-body outline-none" data-remote-card-chosen={label}>
+      <Check className="size-4 shrink-0 text-ok" aria-hidden />
+      <span className="min-w-0 [overflow-wrap:anywhere]">
+        <span className="sr-only">You chose </span>
+        {label}
+      </span>
+    </p>
+  );
+}
+
+/**
+ * A card's buttons: links open, a session opens, Review opens the duty sheet, the rest go to the computer. A press shows
+ * as chosen at once; when it can't be carried out, the buttons come back with the reason.
+ */
+function Buttons({ client, companionId, card, actions: all, chosen: kept, item, onOpenSession, onReview }: { client: Client; companionId: string; card: RemoteCompanionCard; actions: readonly RemoteCardAction[]; chosen?: RemoteCompanionCard['chosen']; item?: number; onOpenSession?: (id: string) => void; onReview: (action: RemoteCardAction) => void }) {
+  const [pressed, setPressed] = useState<RemoteCardAction | null>(null);
+  // A second tap can come before the first one is drawn.
+  const sending = useRef(false);
+  const chosen = pressed ?? kept;
+  const left = pressed ? buttonsAfter(all, pressed.kind) : all;
   // A companion's own app has no sessions to open.
-  const actions = onOpenSession ? all : all.filter((action) => action.kind !== 'open-session');
-  if (!actions.length) return null;
+  const actions = onOpenSession ? left : left.filter((action) => action.kind !== 'open-session');
+  if (!actions.length && !chosen) return null;
   const press = async (action: RemoteCardAction) => {
     if (action.kind === 'open-session' && action.arg) return onOpenSession?.(action.arg);
     if (action.kind === 'review' || action.kind === 'both') return onReview(action);
-    if (busy) return;
-    setBusy(action.kind);
+    if (sending.current) return;
+    sending.current = true;
+    pressedHere = { cardId: card.id, at: Date.now() };
+    setPressed(action);
     try {
-      await client.call('companion.cardAction', { id: companionId, cardId: card.id, action: action.kind as 'later', ...(item !== undefined ? { item } : {}) });
+      // The words tell two buttons that send a message apart; the phone has its own for some others (`phoneButtons`).
+      await client.call('companion.cardAction', { id: companionId, cardId: card.id, action: action.kind as 'later', ...(action.kind === 'message' ? { label: action.label } : {}), ...(item !== undefined ? { item } : {}) });
     } catch (e) {
-      toast(`Could not do that: ${(e as Error).message}`, { tone: 'error' });
+      pressedHere = null;
+      toast(`“${action.label}” did not go through: ${(e as Error).message}`, { tone: 'error' });
     } finally {
-      setBusy(null);
+      sending.current = false;
+      setPressed(null);
     }
   };
   return (
-    <div className="flex flex-wrap gap-2 pt-1">
+    <div className="flex flex-wrap items-center gap-2 pt-1">
+      {chosen && <Chosen key={chosen.label} cardId={card.id} label={chosen.label} />}
       {actions.map((action, i) =>
         action.kind === 'open-url' && action.arg && /^https?:\/\//.test(action.arg) ? (
           <a key={`${action.kind}${i}`} href={action.arg} target="_blank" rel="noreferrer" className="flex min-h-10 items-center rounded-lg px-3 text-body text-link active:bg-selected" data-remote-card-action={action.kind}>
             {action.label}
           </a>
         ) : (
-          <Button key={`${action.kind}${i}`} size="md" variant={i === 0 && item === undefined ? 'primary' : 'secondary'} disabled={busy !== null} aria-busy={busy === action.kind || undefined} onClick={() => void press(action)} data-remote-card-action={action.kind}>
+          <Button key={`${action.kind}${i}`} size="md" variant={i === 0 && item === undefined ? 'primary' : 'secondary'} disabled={pressed !== null && answersCard(action.kind)} onClick={() => void press(action)} data-remote-card-action={action.kind}>
             {action.label}
           </Button>
         ),
@@ -120,17 +161,66 @@ function Buttons({ client, companionId, card, actions: all, item, onOpenSession,
   );
 }
 
-function PhoneCard({ client, companionId, card, onOpenSession, onReview }: { client: Client; companionId: string; card: RemoteCompanionCard; onOpenSession?: (id: string) => void; onReview: (action: RemoteCardAction) => void }) {
+/** A done card as one quiet line in its place in the chat, with what you chose; a tap shows the card again. */
+function DoneLine({ card, children }: { card: RemoteCompanionCard; children: ReactNode }) {
+  const [open, setOpen] = useState(false);
+  const id = useId();
+  const chosen = choicesOn(card);
+  const line = useChoiceFocus<HTMLButtonElement>(card.id);
+  return (
+    <div className="min-w-0 text-meta text-muted" data-remote-card={card.kind} data-remote-card-state={card.state}>
+      <button ref={line} type="button" onClick={() => setOpen((o) => !o)} aria-expanded={open} aria-controls={open ? id : undefined} className="-mx-1 flex min-h-11 max-w-full min-w-0 items-center gap-2 rounded-lg px-1 text-left active:bg-selected pointer-fine:min-h-7" data-remote-card-fold>
+        <span className="truncate">{card.title}</span>
+        {chosen && (
+          <span className="flex max-w-3/5 min-w-0 shrink-0 items-center gap-1 text-text" data-remote-card-chosen={chosen}>
+            <Check className="size-3.5 shrink-0 text-ok" aria-hidden />
+            <span className="truncate">
+              <span className="sr-only">You chose </span>
+              {chosen}
+            </span>
+          </span>
+        )}
+        <ChevronDown className={`size-3.5 shrink-0 text-faint transition-transform ${open ? 'rotate-180' : ''}`} aria-hidden />
+      </button>
+      {open && (
+        <div id={id} className="pb-1 text-text">
+          {children}
+        </div>
+      )}
+    </div>
+  );
+}
+
+/** A card: whole while it is open, a line once it is done. A skipped brief is a line already. */
+function PhoneCard(props: CardProps) {
+  const { card } = props;
+  if (card.state === 'open' || card.kind === 'skipped') return <WholeCard {...props} />;
+  return (
+    <DoneLine card={card}>
+      <WholeCard {...props} />
+    </DoneLine>
+  );
+}
+
+interface CardProps {
+  client: Client;
+  companionId: string;
+  card: RemoteCompanionCard;
+  onOpenSession?: (id: string) => void;
+  onReview: (action: RemoteCardAction) => void;
+}
+
+function WholeCard({ client, companionId, card, onOpenSession, onReview }: CardProps) {
   if (card.kind === 'brief') {
     return (
-      <article className="flex flex-col gap-2 rounded-xl border border-border bg-card p-3" data-remote-card="brief">
-        <p className="text-meta text-faint">{card.title}</p>
+      <article className="flex flex-col gap-2 rounded-xl border border-border bg-card p-3" {...(card.state === 'open' ? { 'data-remote-card': 'brief' } : {})}>
+        {card.state === 'open' && <p className="text-meta text-faint">{card.title}</p>}
         <p className="text-body [overflow-wrap:anywhere]">{card.line}</p>
         {card.items.map((item, i) => (
           <div key={`${item.title}${i}`} className="rounded-lg bg-text/5 px-3 py-2" data-remote-brief-item={item.icon}>
             <p className="text-body font-semibold [overflow-wrap:anywhere]">{item.title}</p>
             {item.line && <p className="text-meta text-muted [overflow-wrap:anywhere]">{item.line}</p>}
-            <Buttons client={client} companionId={companionId} card={card} actions={item.actions} item={i} onOpenSession={onOpenSession} onReview={onReview} />
+            <Buttons client={client} companionId={companionId} card={card} actions={item.actions} chosen={item.chosen} item={i} onOpenSession={onOpenSession} onReview={onReview} />
           </div>
         ))}
         {card.footer && <p className="text-meta text-muted">{card.footer}</p>}
@@ -142,13 +232,13 @@ function PhoneCard({ client, companionId, card, onOpenSession, onReview }: { cli
       <div className="flex flex-wrap items-center gap-2 rounded-xl border border-dashed border-border px-3 py-2 text-meta text-muted" data-remote-card="skipped">
         <Moon className="size-4 shrink-0" aria-hidden />
         <span className="min-w-0 flex-1">{card.title}</span>
-        <Buttons client={client} companionId={companionId} card={card} actions={phoneButtons(card)} onOpenSession={onOpenSession} onReview={onReview} />
+        <Buttons client={client} companionId={companionId} card={card} actions={phoneButtons(card)} chosen={card.chosen} onOpenSession={onOpenSession} onReview={onReview} />
       </div>
     );
   }
   const title = card.kind === 'proposal' && !card.title.startsWith('You already') ? 'Save as duty?' : card.title;
   return (
-    <article className="flex flex-col gap-1.5 rounded-xl border border-border bg-card p-3" data-remote-card={card.kind}>
+    <article className="flex flex-col gap-1.5 rounded-xl border border-border bg-card p-3" {...(card.state === 'open' ? { 'data-remote-card': card.kind } : {})}>
       {card.kind === 'proposal' && title === 'Save as duty?' && <p className="text-meta text-muted">{card.title}</p>}
       <p className="text-body font-semibold [overflow-wrap:anywhere]">{title}</p>
       {card.line && <p className="text-meta text-muted [overflow-wrap:anywhere]">{card.line}</p>}
@@ -160,7 +250,7 @@ function PhoneCard({ client, companionId, card, onOpenSession, onReview }: { cli
           </p>
         ))}
       {card.footer && <p className="text-meta text-muted">{card.footer}</p>}
-      <Buttons client={client} companionId={companionId} card={card} actions={phoneButtons(card)} onOpenSession={onOpenSession} onReview={onReview} />
+      <Buttons client={client} companionId={companionId} card={card} actions={phoneButtons(card)} chosen={card.chosen} onOpenSession={onOpenSession} onReview={onReview} />
     </article>
   );
 }

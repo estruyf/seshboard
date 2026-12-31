@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { RemoteCompanionCard } from '@seshboard/protocol/remote-client';
+import { answerCard, type RemoteCompanionCard } from '@seshboard/protocol/remote-client';
 import { phoneButtons, phoneCards, phoneWaitingLine, proposalOf, STRIP_CARDS, tryHeader, tryLine } from './companionCards.ts';
 
 const H = 3_600_000;
@@ -9,7 +9,7 @@ const card = (patch: Partial<RemoteCompanionCard>): RemoteCompanionCard => ({ id
 describe('phoneCards', () => {
   it('shows the latest brief from the last day and the open cards, newest first', () => {
     const old = card({ kind: 'brief', at: NOW - 30 * H, title: 'old brief' });
-    const brief = card({ kind: 'brief', at: NOW - 2 * H, title: 'brief' });
+    const brief = card({ kind: 'brief', at: NOW - 2 * H, title: 'brief', items: [{ icon: 'info', title: 'i', line: '', actions: [{ kind: 'message', label: 'Go' }] }] });
     const did = card({ kind: 'did', at: NOW - H, title: 'did' });
     const done = card({ kind: 'proposal', at: NOW - H / 2, state: 'done', title: 'answered' });
     const draft = card({ kind: 'draft', at: NOW - H / 4, title: 'draft' });
@@ -19,6 +19,15 @@ describe('phoneCards', () => {
     const brief = card({ kind: 'brief', at: NOW - 30 * H });
     const skipped = card({ kind: 'skipped', at: NOW - H, title: 'Brief skipped today: Do not disturb was on.' });
     expect(phoneCards([brief, skipped], NOW).map((c) => c.kind)).toEqual(['skipped']);
+  });
+  it('lets go of a brief once each of its cards is answered, and never holds one without choices', () => {
+    const item = (title: string) => ({ icon: 'info', title, line: '', actions: [{ kind: 'message', label: `Yes to ${title}` }, { kind: 'later', label: 'Later' }] });
+    const brief = card({ kind: 'brief', items: [item('one'), item('two')] });
+    const half = answerCard(brief, { kind: 'message', label: 'Yes to one' }, 0);
+    expect(phoneCards([half], NOW).map((c) => c.items[0]!.chosen?.label)).toEqual(['Yes to one']);
+    expect(phoneCards([answerCard(half, { kind: 'later', label: 'Later' }, 1)], NOW)).toEqual([]);
+    expect(phoneCards([{ ...brief, state: 'done' }], NOW)).toEqual([]);
+    expect(phoneCards([card({ kind: 'brief', items: [{ icon: 'info', title: 'read this', line: '', actions: [{ kind: 'open-url', label: 'Open', arg: 'https://x.test' }] }] })], NOW)).toEqual([]);
   });
   it('shows at most a handful', () => {
     expect(phoneCards(Array.from({ length: 10 }, (_, i) => card({ kind: 'did', at: NOW - i })), NOW)).toHaveLength(STRIP_CARDS);

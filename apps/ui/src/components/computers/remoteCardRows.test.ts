@@ -43,6 +43,12 @@ describe('fromRemoteCard', () => {
     });
   });
 
+  it('keeps what was chosen there', () => {
+    const card = fromRemoteCard(remote({ chosen: { kind: 'later', label: 'Later' }, items: [{ icon: 'info', title: 'a', line: '', actions: [], chosen: { kind: 'message', label: 'Back hurts' } }] }), 'c1')!;
+    expect(card.chosen).toEqual({ kind: 'later', label: 'Later' });
+    expect(card.items[0]!.chosen).toEqual({ kind: 'message', label: 'Back hurts' });
+  });
+
   it('leaves out what a newer computer sends that this version does not know', () => {
     expect(fromRemoteCard(remote({ kind: 'hologram' }), 'c1')).toBeNull();
     const card = fromRemoteCard(remote({ icon: 'sparkle', state: 'snoozed', actions: [{ kind: 'teleport', label: 'Go' }, { kind: 'later', label: 'Later' }], items: [{ icon: 'new', title: 'PR #12', line: 'Ready', actions: [{ kind: 'warp', label: 'x' }] }] }), 'c1')!;

@@ -222,6 +222,7 @@ const CompanionWorkSchema = z.object({
   limits: z.object({ quiet: z.object({ from: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), to: z.string().regex(/^([01]\d|2[0-3]):[0-5]\d$/), weekends: z.boolean() }).nullable(), wakes: z.number().int().min(1).max(MAX_WAKES).nullable(), tokens: z.number().int().min(10_000).max(MAX_TOKENS).nullable() }),
 });
 const CardActionSchema = z.object({ kind: z.enum(CARD_ACTIONS), label: z.string().max(80), arg: z.string().max(4000).optional() });
+const CardChoiceSchema = z.object({ kind: z.enum(CARD_ACTIONS), label: z.string() });
 /** A card in a companion's chat (`companionCards.ts`). */
 const CompanionCardSchema = z.object({
   id: z.string(),
@@ -231,7 +232,7 @@ const CompanionCardSchema = z.object({
   icon: z.enum(CARD_ICONS),
   title: z.string(),
   line: z.string(),
-  items: z.array(z.object({ icon: z.enum(CARD_ICONS), title: z.string(), line: z.string(), actions: z.array(CardActionSchema), before: z.string().optional() })),
+  items: z.array(z.object({ icon: z.enum(CARD_ICONS), title: z.string(), line: z.string(), actions: z.array(CardActionSchema), before: z.string().optional(), chosen: CardChoiceSchema.optional() })),
   footer: z.string().nullable(),
   actions: z.array(CardActionSchema),
   state: z.enum(['open', 'done', 'undone', 'discarded']),
@@ -239,6 +240,7 @@ const CompanionCardSchema = z.object({
   tokens: z.number().nullable(),
   visual: z.object({ title: z.string() }).optional(),
   answer: z.literal(true).optional(),
+  chosen: CardChoiceSchema.optional(),
 });
 const SourceStatusSchema = z.object({ state: z.enum(['ok', 'key-missing', 'signed-out', 'failed', 'off', 'unknown']), word: z.string(), detail: z.string().nullable(), checkedAt: z.number().nullable() });
 const SourceToolSchema = z.object({ name: z.string(), description: z.string().nullable(), group: z.enum(SOURCE_LEVELS) });
@@ -2130,8 +2132,8 @@ export const contract = {
     'companions.runDuty': { params: z.object({ id: z.string().min(1).max(100), duty: DutyInputSchema, kind: z.enum(['run', 'try']) }), result: z.object({ run: DutyRunSchema }) },
     /** One sentence, the rest proposed (name, when, sources, outcome, with why): a short turn of the companion's. Saves nothing. */
     'companions.proposeDuty': { params: z.object({ id: z.string().min(1).max(100), sentence: z.string().min(1).max(MAX_DUTY_SENTENCE) }), result: z.object({ proposal: DutyProposalSchema, duplicate: z.object({ id: z.string(), name: z.string() }).nullable() }) },
-    /** A button on one of its cards (Later, Just this once, Change it, Undo, Stop doing this, Discard…). */
-    'companions.cardAction': { params: z.object({ id: z.string().min(1).max(100), cardId: z.string().min(1).max(100), action: z.enum(CARD_ACTIONS), item: z.number().int().min(0).max(50).optional() }), result: z.object({}) },
+    /** A button on one of its cards (Later, Just this once, Change it, Undo, Stop doing this, Discard…). `label`: its words, to tell two that send a message apart. */
+    'companions.cardAction': { params: z.object({ id: z.string().min(1).max(100), cardId: z.string().min(1).max(100), action: z.enum(CARD_ACTIONS), item: z.number().int().min(0).max(50).optional(), label: z.string().max(80).optional() }), result: z.object({}) },
     /** Its cards in its chat (the brief, events, what it did on its own, drafts, notices), newest first. */
     'companions.cards': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ cards: z.array(CompanionCardSchema) }) },
     /** What one of its cards shows under its line: a session's answer or a visual it drew, in order; empty for none. */

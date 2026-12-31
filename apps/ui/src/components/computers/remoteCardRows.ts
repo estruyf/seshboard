@@ -23,14 +23,18 @@ export function fromRemoteCard(card: RemoteCompanionCard, companionId: string): 
     icon: isCardIcon(card.icon) ? card.icon : 'info',
     title: card.title,
     line: card.line,
-    items: card.items.map((item) => ({ icon: isCardIcon(item.icon) ? item.icon : 'info', title: item.title, line: item.line, actions: actions(item.actions), ...(item.before !== undefined ? { before: item.before } : {}) })),
+    items: card.items.map((item) => ({ icon: isCardIcon(item.icon) ? item.icon : 'info', title: item.title, line: item.line, actions: actions(item.actions), ...(item.before !== undefined ? { before: item.before } : {}), ...choice(item.chosen) })),
     footer: card.footer,
     actions: actions(card.actions),
     state: STATES.has(card.state as CompanionCard['state']) ? (card.state as CompanionCard['state']) : 'done',
     ref: null,
     tokens: card.tokens,
+    ...choice(card.chosen),
   };
 }
+
+/** What was chosen there, when this version knows that button; any other still shows its words. */
+const choice = (chosen: RemoteCompanionCard['chosen']) => (chosen ? { chosen: { kind: isCardAction(chosen.kind) ? chosen.kind : ('message' as const), label: chosen.label } } : {});
 
 /** A row of a companion's chat on another computer: the conversation's items, and its cards between them. */
 export type RemoteChatRow = RemoteItem | { kind: 'card'; key: string; card: CompanionCard };

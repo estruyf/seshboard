@@ -1,6 +1,6 @@
 import { useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { Check, CircleAlert, Copy, CornerUpLeft, ImageIcon, LoaderCircle, MessageCircleQuestion, MoreHorizontal, Paperclip, X } from 'lucide-react';
-import { COMPANION_COLORS, isCompanionColor, plainJobLine, replyToBubble, suggestionRow, TRY_AGAIN, type BlockedNotice, type CanvasChangeCall, type PlainPlaces, type RemotePrompt, type ReplyTarget, type SimpleQuestion } from '@seshboard/protocol/remote-client';
+import { COMPANION_COLORS, isCompanionColor, plainJobLine, replyToBubble, suggestionRow, TRY_AGAIN, type BlockedNotice, type CanvasChangeCall, type PlainPlaces, type RemoteCompanionCard, type RemotePrompt, type ReplyTarget, type SimpleQuestion } from '@seshboard/protocol/remote-client';
 import type { ListedCompanion } from '../lib/companions.ts';
 import { age } from '../lib/groups.ts';
 import { replyLabel } from '../lib/quickReply.ts';
@@ -10,6 +10,7 @@ import type { TranscriptItem } from '../lib/steps.ts';
 import type { resultsByCall, Streaming } from '../lib/transcript.ts';
 import { answer } from './answer.ts';
 import { BlockedCard } from './BlockedCard.tsx';
+import { PhoneCompanionCard } from './CompanionCards.tsx';
 import { BoxFace, useDark } from './CompanionParts.tsx';
 import { PhoneQuote, SwipeToReply, textSelected } from './CompanionReplyParts.tsx';
 import type { Client } from './Connected.tsx';
@@ -49,6 +50,10 @@ export interface PhoneSimpleChat {
   openJob: ((id: string) => void) | null;
   onRefresh: () => void;
   computer: string | undefined;
+  /** Its cards that aren't pinned over the chat: the ones you answered, and a brief that asks nothing. */
+  cards: readonly RemoteCompanionCard[];
+  /** Opens a session a card is about; null in a companion's own app. */
+  openSession: ((id: string) => void) | null;
 }
 
 type Bubble = Extract<SimplePhoneRow, { kind: 'bubble' }>;
@@ -344,11 +349,13 @@ export function SimpleConversation({ chat, items, results, blocked, streaming, w
   const [opened, setOpened] = useState<ReadonlySet<string>>(new Set());
   const [held, setHeld] = useState<string | null>(null);
   const [sending, setSending] = useState(false);
+  const [tapped, setTapped] = useState<string | null>(null);
+  useEffect(() => setTapped(null), [chat.suggestion]);
   const dark = useDark();
   const color = COMPANION_COLORS[isCompanionColor(chat.companion.color) ? chat.companion.color : 'violet'][dark ? 'dark' : 'light'];
   const { rows, queued } = useMemo(
-    () => simplePhoneRows(items, { companion: chat.companion, results, places: chat.places, opened, blocked, timeOf: chat.timeOf }),
-    [items, chat.companion, results, chat.places, opened, blocked, chat.timeOf],
+    () => simplePhoneRows(items, { companion: chat.companion, results, places: chat.places, opened, blocked, timeOf: chat.timeOf, cards: chat.cards, hasMore }),
+    [items, chat.companion, results, chat.places, opened, blocked, chat.timeOf, chat.cards, hasMore],
   );
   // One that is loaded but isn't a bubble (a step of its work) has nothing to go to.
   const jumpTo = (key: string) => (rows.some((row) => row.kind === 'bubble' && row.key === key) || (hasMore && !items.some((item) => item.key === key)) ? () => onJump(key) : null);
@@ -365,14 +372,17 @@ export function SimpleConversation({ chat, items, results, blocked, streaming, w
     setSending(true);
     try {
       await chat.send(text);
+      return true;
     } catch (error) {
       toast((error as Error).message, { tone: 'error' });
+      return false;
     } finally {
       setSending(false);
     }
   };
   const asksYou = chat.prompts.some((p) => p.sessionId === chat.companion.sessionId);
-  const suggested = !working && !asksYou && chat.suggestion ? { text: chat.suggestion, key: suggestionRow(rows) } : null;
+  // The one you tapped goes at once: your bubble takes its place. It is back when the message did not go.
+  const suggested = !working && !asksYou && chat.suggestion && chat.suggestion !== tapped ? { text: chat.suggestion, key: suggestionRow(rows) } : null;
   const view = (row: SimplePhoneRow): ReactNode => {
     switch (row.kind) {
       case 'bubble':
@@ -381,7 +391,7 @@ export function SimpleConversation({ chat, items, results, blocked, streaming, w
             <BubbleRow chat={chat} row={row} jumpTo={jumpTo} held={held === row.key} onHold={setHeld} opened={opened.has(row.turn)} onToggle={toggle} />
             {suggested?.key === row.key && (
               <div className={`mt-2 ${INDENT}`}>
-                <button type="button" disabled={sending || !chat.client} onClick={() => void send(suggested.text)} aria-label={`Send suggested reply: ${suggested.text}`} className="inline-flex min-h-10 max-w-full items-center rounded-full border border-edge bg-card px-4 text-ui enabled:active:bg-selected disabled:opacity-50 pointer-fine:min-h-8 pointer-fine:px-3" data-simple-suggestion>
+                <button type="button" disabled={sending || !chat.client} onClick={() => (setTapped(suggested.text), void send(suggested.text).then((went) => went === false && setTapped(null)))} aria-label={`Send suggested reply: ${suggested.text}`} className="inline-flex min-h-10 max-w-full items-center rounded-full border border-edge bg-card px-4 text-ui enabled:active:bg-selected disabled:opacity-50 pointer-fine:min-h-8 pointer-fine:px-3" data-simple-suggestion>
                   <span className="truncate">{replyLabel(suggested.text)}</span>
                 </button>
               </div>
@@ -429,6 +439,7 @@ export function SimpleConversation({ chat, items, results, blocked, streaming, w
         );
       }
       case 'keep':
+        if (row.item.kind === 'card') return chat.client && <div className={INDENT}><PhoneCompanionCard client={chat.client} companionId={chat.companion.id} card={row.item.card} onOpenSession={chat.openSession ?? undefined} /></div>;
         return row.item.kind === 'blocked' ? <BlockedCard notice={row.item.notice} /> : row.item.kind === 'visual' ? <PhoneVisual call={row.item.call} failed={results.get(row.item.call.id)?.isError === true} /> : <p className={`text-meta text-faint ${INDENT}`}>Image (on your computer)</p>;
     }
   };

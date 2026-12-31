@@ -4,7 +4,7 @@
  * is in the demo's folder (a smoke step puts it there and takes it away again, so no other step sees it), or from the
  * start with `SESHBOARD_DEMO_SIMPLE=1`.
  */
-import { replyPrompt, replyToBubble, type NamedCompanion, type PermissionRequest, type TranscriptMessage } from '@seshboard/protocol';
+import { briefHeader, replyPrompt, replyToBubble, type CompanionCard, type NamedCompanion, type PermissionRequest, type TranscriptMessage } from '@seshboard/protocol';
 
 export const COACH = 'demo-coach';
 export const COACH_CHAT = 'a0000000-0000-4000-8000-0000000000c0';
@@ -67,6 +67,36 @@ export const coach = (base: object, now: number): NamedCompanion => ({
   voice: 'calm',
   persona: 'A calm training coach.',
 } as unknown as NamedCompanion);
+
+/** This morning's brief, which asks how your back is: two buttons that both send a message (the file `simple-brief`). */
+export const coachBrief = (now: number): CompanionCard => {
+  const at = now - 3 * 60_000;
+  return {
+    id: 'demo-brief',
+    companionId: COACH,
+    at,
+    kind: 'brief',
+    icon: 'info',
+    title: briefHeader(at, 17_000),
+    line: 'Morning. An easy week so far, and one hard ride today.',
+    items: [
+      {
+        icon: 'info',
+        title: 'This morning: 60 min Z2 with 4 × 1 min',
+        line: 'Your back was stiff on Tuesday. How is it now?',
+        actions: [
+          { kind: 'message', label: 'Back feels good', arg: 'My back feels good this morning, I’ll do the ride as planned.' },
+          { kind: 'message', label: 'Back is sore', arg: 'My back is sore this morning. Make the ride easier.' },
+        ],
+      },
+    ],
+    footer: null,
+    actions: [],
+    state: 'open',
+    ref: 'brief:demo',
+    tokens: 17_000,
+  };
+};
 
 /** Messages of the weeks before, more than the phone and the app read at once: your first one of last week answers the oldest. */
 const OLDER = 120;
