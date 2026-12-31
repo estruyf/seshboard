@@ -1,6 +1,7 @@
 import { existsSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { BrowserWindow, nativeTheme } from 'electron';
+import { sameBubbleWidth } from './companionSmokeParts.ts';
 import { forbiddenServer, tryOut } from './remoteCanvasSmoke.ts';
 import { checkRemoteVisual } from './visualsSmoke.ts';
 import { setFieldValue, settle, until, waitInPage } from './pageDriver.ts';
@@ -832,6 +833,8 @@ export function runPhoneSimpleChatStep(shotBoth: (win: BrowserWindow, name: stri
       // Its question: a chip answers it, and its guess at your next message is a chip under its reply.
       const question = `${chat}?.querySelector('[data-simple-question="demo-question-coach"]')`;
       await js(`${question}.scrollIntoView({ block: 'end' })`);
+      const uneven = await sameBubbleWidth(win, chat, 'Your coach knows', 'How long do you want to ride');
+      if (uneven) return uneven;
       await shotBoth(win, 'phone-simple-chat-question');
       await js(`${question}.querySelector('[data-simple-choice="Two hours"]').click()`);
       if (!(await waitInPage(win, `!${question} && [...${chat}.querySelectorAll('[data-simple-bubble="you"]')].at(-1)?.innerText.trim() === 'Two hours' && !!${chat}.querySelector('[data-simple-suggestion]')`, 5_000))) return 'a chip did not answer its question, or its suggested reply has no chip';

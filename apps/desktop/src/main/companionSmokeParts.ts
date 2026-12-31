@@ -190,3 +190,18 @@ export async function hoverStaysClear(win: BrowserWindow, within: string): Promi
   }
   return null;
 }
+
+/**
+ * In Simple chat, a long message and a long question of the companion's are as wide as each other, and what is beside
+ * or under them stays in the chat. `message` and `question` are words in each. Null when so, else what is wrong.
+ */
+export async function sameBubbleWidth(win: BrowserWindow, chat: string, message: string, question: string): Promise<string | null> {
+  const at = (await js(win, `(() => {
+    const bubbles = [...${chat}.querySelectorAll('[data-simple-bubble="companion"]')];
+    const wide = (text) => bubbles.find((b) => b.innerText.includes(text))?.getBoundingClientRect().width ?? 0;
+    const list = ${chat}.closest('[data-transcript]') ?? ${chat}.querySelector('[data-transcript]') ?? ${chat};
+    return { message: wide(${JSON.stringify(message)}), question: wide(${JSON.stringify(question)}), over: list.scrollWidth - list.clientWidth };
+  })()`)) as { message: number; question: number; over: number };
+  if (!at.message || Math.abs(at.message - at.question) > 1) return `a long message is ${Math.round(at.message)}px wide and a long question ${Math.round(at.question)}px, at ${win.getContentSize()[0]}px`;
+  return at.over > 1 ? `the chat runs ${at.over}px past its side at ${win.getContentSize()[0]}px` : null;
+}

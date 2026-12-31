@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { writeAgentMessage } from './agentMessage.ts';
 import { CANVAS_RETURNED } from './canvasChange.ts';
-import { questionAnswerMessage } from './companionQuestion.ts';
+import { questionAnswerMessage, questionDismissedMessage } from './companionQuestion.ts';
 import { COMPANION_GREETING } from './companions.ts';
 import { canvasChangeCall, plainActivity, plainJobLine, plainPermission, plainServerName, simplePrompt, simpleStream, suggestionRow, type PlainTool, type SimpleQuestion, type SimpleRow, type SimpleSource } from './simpleChat.ts';
 
@@ -129,6 +129,29 @@ describe('simpleStream', () => {
     expect(shape(simpleStream(sources, { places }))).toEqual(['you:a', 'asked Long or short?', 'companion:c']);
     expect(shape(simpleStream([you('a', 1), says('c', 6)], { places, questions: [open] }))).toEqual(['you:a', 'asks Long or short', 'companion:c']);
     expect(suggestionRow(rows)).toBeNull();
+  });
+
+  it('says how a question ended, unless your answer is right under it', () => {
+    const ask = (key: string, question: string) => does(key, tool('mcp__seshboard__ask_user', { question, choices: ['Long', 'Short'] }));
+    const answer = (key: string, question: string, said: string) => ({ ...you(key), text: questionAnswerMessage({ question }, said, null) });
+    const settled = (sources: Array<SimpleSource<string>>, questions: SimpleQuestion[] = []) => simpleStream(sources, { places, questions }).flatMap((r) => (r.kind === 'question' ? [r.settled && r.settled.answer] : []));
+    const ended = (sources: Array<SimpleSource<string>>) => simpleStream(sources, { places }).flatMap((r) => (r.kind === 'question' ? [r.settled !== null] : []));
+    expect(settled([you('a'), ask('b', 'Long or short?'), says('c'), answer('d', 'Long or short?', 'Long')])).toEqual(['Long']);
+    // Right under it, your bubble says it.
+    expect(ended([you('a'), ask('b', 'Long or short?'), answer('d', 'Long or short?', 'Long')])).toEqual([false]);
+    // Two in a row: only the first is away from its answer.
+    expect(settled([you('a'), ask('b', 'Long or short?'), ask('c', 'Hot or cold?'), answer('d', 'Hot or cold?', 'Hot'), answer('e', 'Long or short?', 'Short')])).toEqual(['Short', null]);
+    // Dismissed, or closed by the companion: it ended, without an answer.
+    const dismissed = { ...you('d'), text: questionDismissedMessage({ question: 'Long or short?' }, null) };
+    const close = does('d', tool('mcp__seshboard__close_question', { question: '“Long or short?”', reason: 'Done.' }, 'Closed.'));
+    for (const last of [dismissed, close]) {
+      expect(settled([you('a'), ask('b', 'Long or short?'), says('c'), last])).toEqual([null]);
+      expect(ended([you('a'), ask('b', 'Long or short?'), says('c'), last])).toEqual([true]);
+    }
+    // Nothing known of how it ended, one that still waits, and one asked again after its answer.
+    expect(ended([you('a'), ask('b', 'Long or short?'), says('c')])).toEqual([false]);
+    const open: SimpleQuestion = { id: 'q1', question: 'Long or short?', choices: ['Long', 'Short'], job: null, askedAt: 5 };
+    expect(simpleStream([you('a'), ask('b', 'Long or short?'), says('c'), answer('d', 'Long or short?', 'Long'), ask('e', 'Long or short?')], { places, questions: [open] }).flatMap((r) => (r.kind === 'question' ? [[r.open?.id, r.settled]] : []))).toEqual([['q1', null]]);
   });
 
   it('puts the face on the last bubble of a run', () => {

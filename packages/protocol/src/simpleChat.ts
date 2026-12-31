@@ -245,6 +245,7 @@ export const simpleNotice = (text: string): string | null => (COMPACTED.has(text
 
 /** The tool `ask_user`, whichever server lists it. */
 export const isAskUser = (name: string): boolean => name.startsWith('mcp__') && splitTool(name).tool === 'ask_user';
+const isCloseQuestion = (name: string): boolean => splitTool(name).server === 'seshboard' && splitTool(name).tool === 'close_question';
 const isCanvasAction = (name: string): boolean => splitTool(name).server === 'seshboard' && splitTool(name).tool === 'canvas_action';
 
 /** A canvas change, with the call it came from: the canvas Show and Undo act on is the call's, never the result's. */
@@ -282,6 +283,7 @@ export interface SimpleSource<T> {
   /** It begins a turn: a message of yours, or one Seshboard sent. */
   starts?: boolean;
   tool?: PlainTool;
+  /** A note's line; of a message of yours, what went out, which can be the answer to a question. */
   text?: string;
   /** A plain line of its own, for a reply that failed. */
   line?: PlainLine;
@@ -299,14 +301,34 @@ export interface SimpleQuestion {
   later?: boolean;
 }
 
+/** How a question ended: your answer, or null when you dismissed it or it was closed another way. `key`: what settled it. */
+export interface SettledQuestion {
+  key: string;
+  answer: string | null;
+}
+
+/** How each question ended, by its words. Asked again, only what came after the last asking counts. */
+function settledQuestions<T>(sources: readonly SimpleSource<T>[]): Map<string, SettledQuestion> {
+  const settled = new Map<string, SettledQuestion>();
+  for (const { key, as, text, tool } of sources) {
+    const answered = as === 'you' && text ? answeredQuestion(text) : null;
+    if (answered) settled.set(normalizeQuestion(answered.question), { key, answer: answered.answer });
+    if (!tool || tool.result?.isError) continue;
+    const words = normalizeQuestion(str(record(tool.input).question).trim().replace(/^[“"]|[”"]$/g, ''));
+    if (isAskUser(tool.name)) settled.delete(words);
+    else if (tool.result && isCloseQuestion(tool.name)) settled.set(words, { key, answer: null });
+  }
+  return settled;
+}
+
 export type SimpleRow<T> =
   /** `face`: the last of a run of the companion's bubbles, with its face beside it. `details`: the last bubble of its turn, which offers Details. */
   | { kind: 'bubble'; key: string; at: number | null; side: 'you' | 'companion'; item: T; turn: string; first: boolean; face: boolean; details: boolean }
   | { kind: 'plain'; key: string; at: number | null; line: PlainLine; turn: string; details: boolean }
   | { kind: 'note'; key: string; at: number | null; text: string }
   | { kind: 'keep'; key: string; at: number | null; item: T }
-  /** A question in a bubble; `open` while it waits, with its choices as chips. */
-  | { kind: 'question'; key: string; at: number | null; text: string; open: SimpleQuestion | null; turn: string; first: boolean; face: boolean; job: string | null }
+  /** A question in a bubble; `open` while it waits, with its choices as chips. `settled`: how it ended (`answer` null: without one), unless your answer is the bubble right under it. */
+  | { kind: 'question'; key: string; at: number | null; text: string; open: SimpleQuestion | null; settled: SettledQuestion | null; turn: string; first: boolean; face: boolean; job: string | null }
   /** `root`: the message its work hangs off (`companionAsks`), the same one its thread has in Detailed. */
   | { kind: 'job'; key: string; at: number | null; job: string; root: string | null }
   | { kind: 'change'; key: string; at: number | null; call: CanvasChangeCall }
@@ -338,6 +360,7 @@ export function simpleStream<T>(sources: readonly SimpleSource<T>[], options: Si
   const lastAsked = new Map<string, string>();
   for (const source of sources) if (source.tool && isAskUser(source.tool.name) && !source.tool.result?.isError) lastAsked.set(normalizeQuestion(str(record(source.tool.input).question)), source.key);
 
+  const settled = settledQuestions(sources);
   const out: Array<SimpleRow<T>> = [];
   const turns: Array<Array<SimpleSource<T>>> = [];
   for (const source of sources) {
@@ -377,7 +400,8 @@ export function simpleStream<T>(sources: readonly SimpleSource<T>[], options: Si
           const text = str(input.question).replace(/\s+/g, ' ').trim();
           if (!text || tool.result?.isError || lastAsked.get(normalizeQuestion(text)) !== source.key) continue;
           flush();
-          rows.push({ kind: 'question', key: `question:${source.key}`, at: source.at, text, open: openFor(text), turn: key, first: false, face: false, job: str(input.job) || null });
+          const open = openFor(text);
+          rows.push({ kind: 'question', key: `question:${source.key}`, at: source.at, text, open, settled: open ? null : (settled.get(normalizeQuestion(text)) ?? null), turn: key, first: false, face: false, job: str(input.job) || null });
           continue;
         }
         run ??= { key: source.key, at: source.at, tools: [] };
@@ -421,7 +445,7 @@ export function simpleStream<T>(sources: readonly SimpleSource<T>[], options: Si
     out.splice(place, 0, row);
   }
   // A question no call here asked (a duty's run asked it): by time.
-  const loose = waiting.map((q) => ({ kind: 'question' as const, key: `question:${q.id}`, at: q.askedAt, text: q.question, open: q, turn: '', first: false, face: false, job: q.job }));
+  const loose = waiting.map((q) => ({ kind: 'question' as const, key: `question:${q.id}`, at: q.askedAt, text: q.question, open: q, settled: null, turn: '', first: false, face: false, job: q.job }));
   return withFaces(mergeByTime(out, loose));
 }
 
@@ -449,6 +473,8 @@ function withFaces<T>(rows: Array<SimpleRow<T>>): Array<SimpleRow<T>> {
     const same = (other: SimpleRow<T> | undefined) => other !== undefined && (other.kind === 'bubble' || other.kind === 'question') && theirs(other) === mine;
     row.first = !same(before);
     if (mine) row.face = !same(after);
+    // Your answer right under it says it already.
+    if (row.kind === 'question' && row.settled && row.settled.key === after?.key) row.settled = null;
   });
   return rows;
 }

@@ -23,6 +23,13 @@ import { SimpleChatContext, type SimpleChatValue } from './SimpleChatContext.ts'
 /** Where the companion's lines start: past its face, so they line up with its bubbles. A plain session has no face. */
 const indent = (chat: SimpleChatValue | null) => (chat?.companion ? 'ml-8.5' : '');
 
+/**
+ * The largest width of everything the companion says, of its row: a message, a question, what it writes now and a
+ * suggested reply. One value for all, or a kind stands out. It leaves room for its face (2.125rem) and, on every row
+ * even where there are none, the actions beside a message (Details, Reply and Copy).
+ */
+const THEIR_WIDTH = 'max-w-[min(85%,calc(100%-9.5rem))]';
+
 /** Its face at the foot of a run of its bubbles, 26px; the room for it beside the others. */
 function Face({ chat, shown, state = 'default' }: { chat: SimpleChatValue; shown: boolean; state?: 'default' | 'question' | 'working' }) {
   if (!chat.companion) return null;
@@ -39,7 +46,7 @@ const tint = (chat: SimpleChatValue | null) => (chat?.companion ? companionColor
 function TheirBubble({ children, tail, ...rest }: { children: ReactNode; tail: boolean } & Record<`data-${string}`, string | true | undefined>) {
   const chat = useContext(SimpleChatContext);
   return (
-    <div className={`min-w-0 max-w-full rounded-2xl px-3.5 py-2 text-body [overflow-wrap:anywhere] ${tail ? 'rounded-bl-md' : ''}`} style={tint(chat)} data-companion-tint={chat?.companion ? '' : undefined} data-simple-bubble="companion" {...rest}>
+    <div className={`min-w-0 ${THEIR_WIDTH} rounded-2xl px-3.5 py-2 text-body [overflow-wrap:anywhere] ${tail ? 'rounded-bl-md' : ''}`} style={tint(chat)} data-companion-tint={chat?.companion ? '' : undefined} data-simple-bubble="companion" {...rest}>
       {children}
     </div>
   );
@@ -127,20 +134,18 @@ export function SimpleBubble({ row, text, sent = text, pictures = 0, children }:
     <div data-simple-row="companion">
       <div className="group/bubble flex items-end gap-2">
         {chat && <Face chat={chat} shown={row.face} />}
-        <div className="flex min-w-0 max-w-[85%] items-end gap-1.5">
-          <TheirBubble tail={row.face} data-message-key={row.key} data-remember-from="claude" data-tooltip={time}>
-            <h2 className="sr-only">{chat?.companion?.name ?? 'Claude'}</h2>
-            {children}
-          </TheirBubble>
-          <div className={`flex shrink-0 items-center ${chat?.opened.has(row.turn) && row.details ? '' : REVEAL}`} data-simple-hover>
-            {row.details && <DetailsButton turn={row.turn} />}
-            <ReplyAction row={row} text={text} pictures={0} />
-            {text && <CopyText text={text} />}
-          </div>
+        <TheirBubble tail={row.face} data-message-key={row.key} data-remember-from="claude" data-tooltip={time}>
+          <h2 className="sr-only">{chat?.companion?.name ?? 'Claude'}</h2>
+          {children}
+        </TheirBubble>
+        <div className={`-ml-0.5 flex shrink-0 items-center ${chat?.opened.has(row.turn) && row.details ? '' : REVEAL}`} data-simple-hover>
+          {row.details && <DetailsButton turn={row.turn} />}
+          <ReplyAction row={row} text={text} pictures={0} />
+          {text && <CopyText text={text} />}
         </div>
       </div>
       {suggested && chat && (
-        <div className={`mt-2 ${indent(chat)}`}>
+        <div className={`mt-2 ${THEIR_WIDTH} ${indent(chat)}`}>
           <SuggestedReply key={suggested} text={suggested} send={chat.send} />
         </div>
       )}
@@ -165,23 +170,19 @@ export function SimpleTyping({ children, line }: { children: ReactNode; line: st
   return (
     <div className="flex items-end gap-2" role={children ? undefined : 'status'} data-simple-typing={children ? 'text' : 'dots'}>
       {chat && <Face chat={chat} shown state="working" />}
-      <div className="min-w-0 max-w-[85%]">
-        {children ? (
-          <TheirBubble tail>{children}</TheirBubble>
-        ) : (
-          <div className="flex items-center gap-2">
-            <TheirBubble tail>
-              <span className="simple-dots flex h-5 items-center gap-1" aria-hidden>
-                <span />
-                <span />
-                <span />
-              </span>
-              <span className="sr-only">{chat?.companion?.name ?? 'Claude'} is working</span>
-            </TheirBubble>
-            {line && <span className="text-ui text-muted">{line}</span>}
-          </div>
+      <TheirBubble tail>
+        {children || (
+          <>
+            <span className="simple-dots flex h-5 items-center gap-1" aria-hidden>
+              <span />
+              <span />
+              <span />
+            </span>
+            <span className="sr-only">{chat?.companion?.name ?? 'Claude'} is working</span>
+          </>
         )}
-      </div>
+      </TheirBubble>
+      {line && !children && <span className="min-w-0 self-center text-ui text-muted">{line}</span>}
     </div>
   );
 }
@@ -234,6 +235,19 @@ export function SimpleRowView({ row, renderTurn }: { row: SimpleRow<unknown>; re
   }
 }
 
+/** How a question ended, under it: your answer with a check mark, as a card shows it, or that it has none. */
+function Settled({ answer, className }: { answer: string | null; className: string }) {
+  return (
+    <p className={`mt-1 flex items-center gap-1.5 text-ui text-muted ${className}`} data-simple-settled={answer ?? ''}>
+      {answer !== null && <Check size={13} className="shrink-0 text-ok" aria-hidden />}
+      <span className="min-w-0 truncate">
+        {answer !== null && <span className="sr-only">You answered </span>}
+        {answer ?? 'Closed without an answer'}
+      </span>
+    </p>
+  );
+}
+
 /** A question in a bubble of its own; while it waits, its choices as chips under it. A chip answers it. */
 function QuestionBubble({ chat, row }: { chat: SimpleChatValue; row: Extract<SimpleRow<unknown>, { kind: 'question' }> }) {
   const [busy, setBusy] = useState<string | null>(null);
@@ -253,13 +267,12 @@ function QuestionBubble({ chat, row }: { chat: SimpleChatValue; row: Extract<Sim
     <div data-simple-question={open?.id ?? 'answered'}>
       <div className="flex items-end gap-2">
         <Face chat={chat} shown={row.face} state={open ? 'question' : 'default'} />
-        <div className="min-w-0 max-w-[85%]">
-          <TheirBubble tail={row.face} data-tooltip={row.at !== null ? sentLine(row.at, null) : undefined}>
-            <p className="select-text">{row.text}</p>
-            {open?.context && <p className="mt-0.5 text-ui text-muted select-text">{open.context}</p>}
-          </TheirBubble>
-        </div>
+        <TheirBubble tail={row.face} data-tooltip={row.at !== null ? sentLine(row.at, null) : undefined}>
+          <p className="select-text">{row.text}</p>
+          {open?.context && <p className="mt-0.5 text-ui text-muted select-text">{open.context}</p>}
+        </TheirBubble>
       </div>
+      {row.settled && <Settled answer={row.settled.answer} className={`${THEIR_WIDTH} ${indent(chat)}`} />}
       {open && (
         <div className={`mt-2 flex flex-wrap gap-1.5 ${indent(chat)}`} role="group" aria-label={row.text}>
           {open.choices.map((choice) => (

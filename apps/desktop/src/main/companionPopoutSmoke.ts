@@ -1,7 +1,7 @@
 import { rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import type { BrowserWindow } from 'electron';
-import { companionRow, js, lines, makePersonal, removeCompanion, setChatStyle, transcriptWriter, type Answered, type MadeCompanion, type Started } from './companionSmokeParts.ts';
+import { companionRow, js, lines, makePersonal, removeCompanion, sameBubbleWidth, setChatStyle, transcriptWriter, type Answered, type MadeCompanion, type Started } from './companionSmokeParts.ts';
 import type { CompanionsSmoke } from './companionsSmoke.ts';
 import { setFieldValue, until, waitInPage } from './pageDriver.ts';
 import { checkLinks } from './threadsSmoke.ts';
@@ -259,8 +259,8 @@ export async function runSimpleCompanionWindowStep(win: BrowserWindow, deps: Com
     from(4 * 60_000);
 
     // Its question: a chip in its window answers it, once.
-    const ask = { question: 'Shall I put it on the list?', choices: ['Yes please', 'Not now'] };
-    deps.live(ownId, [record('user', reply), say('The one about lighthouses.'), ...call('mcp__seshboard__ask_user', ask, 'Asked.')]);
+    const ask = { question: 'Shall I put it on the list, right above the long one, so that it is the first thing you see when you open your canvas on Friday evening?', choices: ['Yes please', 'Not now'] };
+    deps.live(ownId, [record('user', reply), say('The one about lighthouses. It is short, the chapters stand on their own, and you can finish it in two evenings before you start on the long one.'), ...call('mcp__seshboard__ask_user', ask, 'Asked.')]);
     deps.tool(ownId, 'ask_user', ask);
     const chip = `${chat}?.querySelector('[data-simple-choice="Yes please"]')`;
     if (!(await waitInPage(pop, `!!${chip}`, 8_000))) return 'its question shows no chips in its window';
@@ -269,6 +269,8 @@ export async function runSimpleCompanionWindowStep(win: BrowserWindow, deps: Com
     pop.setContentSize(480, 700);
     await waitInPage(pop, `innerWidth <= 480`, 3_000);
     if (((await js(pop, overflow)) as number) > 1) return `at 480px its header runs ${String(await js(pop, overflow))}px past its window`;
+    const uneven = await sameBubbleWidth(pop, chat, 'The one about lighthouses', 'Shall I put it on the list');
+    if (uneven) return `in its own window, ${uneven}`;
     await deps.shotBothOf(pop, 'companion-window-simple-narrow');
     pop.setContentSize(1200, 820);
     await waitInPage(pop, `innerWidth >= 1100 && !!${chip}`, 3_000);
@@ -334,6 +336,8 @@ export async function runRemoteCompanionWindowStep(win: BrowserWindow, computerI
     await js(pop, `${chat}.querySelector('[data-canvas-change-card] [data-canvas-change-show]').click()`);
     if (!(await waitInPage(pop, `${panel}?.dataset.remoteCanvasState === 'page'`, 20_000))) return `its canvas did not open in its window (${JSON.stringify(await js(pop, `${panel}?.innerText ?? 'no panel'`))})`;
     if (await js(win, `!!${panel}`)) return 'its canvas opened in the main window';
+    const uneven = await sameBubbleWidth(pop, chat, 'Your coach knows', 'How long do you want to ride');
+    if (uneven) return `on another computer, ${uneven}`;
     await deps.shotBothOf(pop, 'companion-window-other-computer');
     await js(pop, `${panel}.querySelector('[data-remote-canvas-close]').click()`);
     await js(pop, `${chat}.querySelector('[data-simple-choice="Two hours"]').click()`);

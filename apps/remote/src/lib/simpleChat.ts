@@ -24,8 +24,10 @@ export function simpleWords(item: Extract<TranscriptItem, { kind: 'message' }>):
 function sourcesOf(item: TranscriptItem, results: Results, at: number | null, blocked: ReadonlyMap<string, BlockedNotice>): Array<SimpleSource<SimplePhoneItem>> {
   const base = { key: item.key, at, item };
   switch (item.kind) {
-    case 'message':
-      return [{ ...base, as: simpleWords(item) ? 'you' : 'hidden', starts: true }];
+    case 'message': {
+      const words = simpleWords(item);
+      return [words ? { ...base, as: 'you', starts: true, text: words.sent } : { ...base, as: 'hidden', starts: true }];
+    }
     case 'text':
       return [{ ...base, as: 'companion' }];
     case 'notice': {

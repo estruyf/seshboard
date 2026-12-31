@@ -17,7 +17,7 @@ export function simpleSource(item: RenderItem): SimpleSource<RenderItem> {
     case 'user':
       if (item.subagent) return { ...base, as: 'hidden' };
       // What Seshboard or another session sent begins a turn too, out of sight: the companion's reply carries the news.
-      return item.peer || simplePrompt(item.text) === null ? { ...base, as: 'hidden', starts: true } : { ...base, as: 'you', starts: true };
+      return item.peer || simplePrompt(item.text) === null ? { ...base, as: 'hidden', starts: true } : { ...base, as: 'you', starts: true, text: item.text };
     case 'command':
       return item.name === '/compact' ? { ...base, as: 'hidden', starts: true } : { ...base, as: 'you', starts: true };
     case 'text':

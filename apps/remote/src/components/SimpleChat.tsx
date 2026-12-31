@@ -87,6 +87,12 @@ const sentAt = (at: number) => new Date(at).toLocaleString([], { weekday: 'short
 /** Where its lines start: past its face, so they line up with its bubbles. */
 const INDENT = 'ml-8.5';
 
+/**
+ * The largest width of everything the companion says, of its row: one value for a message, a question, what it writes
+ * now and a suggested reply, or a kind stands out. It leaves room for its face and the ⋯ beside a message.
+ */
+const THEIR_WIDTH = 'max-w-[min(85%,calc(100%-4.375rem))]';
+
 function Face({ chat, shown, state = 'default' }: { chat: PhoneSimpleChat; shown: boolean; state?: 'default' | 'question' | 'working' }) {
   return (
     <span className="flex size-6.5 shrink-0 items-center justify-center self-end" data-simple-face={shown || undefined}>
@@ -97,7 +103,7 @@ function Face({ chat, shown, state = 'default' }: { chat: PhoneSimpleChat; shown
 
 function TheirBubble({ children, tail, ...rest }: { children: ReactNode; tail: boolean } & Omit<React.ComponentProps<'div'>, 'className'>) {
   return (
-    <div {...rest} className={`max-w-full min-w-0 rounded-2xl px-3.5 py-2 text-body [overflow-wrap:anywhere] ${tail ? 'rounded-bl-md' : ''}`} data-simple-bubble="companion">
+    <div {...rest} className={`${THEIR_WIDTH} min-w-0 rounded-2xl px-3.5 py-2 text-body [overflow-wrap:anywhere] ${tail ? 'rounded-bl-md' : ''}`} data-simple-bubble="companion">
       {children}
     </div>
   );
@@ -183,11 +189,9 @@ function BubbleRow({ chat, row, jumpTo, held, onHold, opened, onToggle }: { chat
       <SwipeToReply onReply={reply}>
         <div className="group/bubble flex min-w-0 items-end gap-2">
           <Face chat={chat} shown={row.face} />
-          <div className="max-w-[85%] min-w-0">
-            <TheirBubble {...press} tail={row.face} data-quote-source>
-              {item.kind === 'text' ? <DecisionScope itemKey={item.key} text={item.text}><Markdown text={item.text} /></DecisionScope> : null}
-            </TheirBubble>
-          </div>
+          <TheirBubble {...press} tail={row.face} data-quote-source>
+            {item.kind === 'text' ? <DecisionScope itemKey={item.key} text={item.text}><Markdown text={item.text} /></DecisionScope> : null}
+          </TheirBubble>
           {more}
         </div>
       </SwipeToReply>
@@ -211,13 +215,20 @@ function QuestionRow({ chat, row }: { chat: PhoneSimpleChat; row: Extract<Simple
     <div data-simple-question={open?.id ?? 'answered'}>
       <div className="flex items-end gap-2">
         <Face chat={chat} shown={row.face} state={open ? 'question' : 'default'} />
-        <div className="max-w-[85%] min-w-0">
-          <TheirBubble tail={row.face}>
-            <p>{row.text}</p>
-            {open?.context && <p className="mt-0.5 text-ui text-muted">{open.context}</p>}
-          </TheirBubble>
-        </div>
+        <TheirBubble tail={row.face}>
+          <p>{row.text}</p>
+          {open?.context && <p className="mt-0.5 text-ui text-muted">{open.context}</p>}
+        </TheirBubble>
       </div>
+      {row.settled && (
+        <p className={`mt-1 flex items-center gap-1.5 text-ui text-muted ${THEIR_WIDTH} ${INDENT}`} data-simple-settled={row.settled.answer ?? ''}>
+          {row.settled.answer !== null && <Check className="size-3.5 shrink-0 text-ok" aria-hidden />}
+          <span className="min-w-0 truncate">
+            {row.settled.answer !== null && <span className="sr-only">You answered </span>}
+            {row.settled.answer ?? 'Closed without an answer'}
+          </span>
+        </p>
+      )}
       {open && (
         <div className={`mt-2 flex flex-wrap gap-1.5 ${INDENT}`} role="group" aria-label={row.text}>
           {open.choices.map((choice) => (
@@ -392,7 +403,7 @@ export function SimpleConversation({ chat, items, results, blocked, streaming, w
           <>
             <BubbleRow chat={chat} row={row} jumpTo={jumpTo} held={held === row.key} onHold={setHeld} opened={opened.has(row.turn)} onToggle={toggle} />
             {suggested?.key === row.key && (
-              <div className={`mt-2 ${INDENT}`}>
+              <div className={`mt-2 ${THEIR_WIDTH} ${INDENT}`}>
                 <button type="button" disabled={sending || !chat.client} onClick={() => (setTapped(suggested.text), void send(suggested.text).then((went) => went === false && setTapped(null)))} aria-label={`Send suggested reply: ${suggested.text}`} className="inline-flex min-h-10 max-w-full items-center rounded-full border border-edge bg-card px-4 text-ui enabled:active:bg-selected disabled:opacity-50 pointer-fine:min-h-8 pointer-fine:px-3" data-simple-suggestion>
                   <span className="truncate">{replyLabel(suggested.text)}</span>
                 </button>
@@ -456,23 +467,21 @@ export function SimpleConversation({ chat, items, results, blocked, streaming, w
       {(writing || (working && !asksYou)) && (
         <div className="mt-4 flex items-end gap-2" role={writing ? undefined : 'status'} data-simple-typing={writing ? 'text' : 'dots'}>
           <Face chat={chat} shown state="working" />
-          <div className="flex max-w-[85%] min-w-0 items-center gap-2">
-            <TheirBubble tail>
-              {writing ? (
-                <StreamingMarkdown text={writing} />
-              ) : (
-                <>
-                  <span className="simple-dots flex h-5 items-center gap-1" aria-hidden>
-                    <span />
-                    <span />
-                    <span />
-                  </span>
-                  <span className="sr-only">{chat.companion.name} is working</span>
-                </>
-              )}
-            </TheirBubble>
-            {slow && !writing && <span className="text-ui text-muted">This takes a little longer than usual…</span>}
-          </div>
+          <TheirBubble tail>
+            {writing ? (
+              <StreamingMarkdown text={writing} />
+            ) : (
+              <>
+                <span className="simple-dots flex h-5 items-center gap-1" aria-hidden>
+                  <span />
+                  <span />
+                  <span />
+                </span>
+                <span className="sr-only">{chat.companion.name} is working</span>
+              </>
+            )}
+          </TheirBubble>
+          {slow && !writing && <span className="min-w-0 self-center text-ui text-muted">This takes a little longer than usual…</span>}
         </div>
       )}
     </div>

@@ -1,7 +1,7 @@
 import type { BrowserWindow } from 'electron';
 import { rmSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { companionRow, js, lines, makePersonal, removeCompanion, setChatStyle, transcriptWriter, type Answered, type MadeCompanion, type Started } from './companionSmokeParts.ts';
+import { companionRow, js, lines, makePersonal, removeCompanion, sameBubbleWidth, setChatStyle, transcriptWriter, type Answered, type MadeCompanion, type Started } from './companionSmokeParts.ts';
 import type { CompanionsSmoke } from './companionsSmoke.ts';
 import { setFieldValue, settle, until, waitInPage } from './pageDriver.ts';
 
@@ -108,17 +108,34 @@ export async function runSimpleChatStep(win: BrowserWindow, deps: CompanionsSmok
     if (!(await waitInPage(win, `${job}?.dataset.simpleJobState === 'done' && ${job}.innerText.includes('The brief knows about your knee.') && !!${job}.querySelector('[data-simple-job-details]')`, 8_000))) return `the finished job's line reads ${JSON.stringify(await js(win, `[${job}?.dataset.simpleJobState, ${job}?.innerText]`))}`;
 
     // A question of its own: a bubble with chips, and a chip answers it.
-    const ask = { question: 'Which one shall I put on Thursday?', choices: ['Sweet spot', 'Easy hour'] };
-    deps.live(ownId, [say('Done, the plan takes your knee into account.'), ...call('mcp__seshboard__ask_user', ask, 'Asked.')]);
+    const ask = { question: 'Which one shall I put on Thursday: the sweet spot ride with two long blocks, or the easy hour on flat roads that spares your knee for the weekend?', choices: ['Sweet spot', 'Easy hour'] };
+    deps.live(ownId, [say('Done, the plan takes your knee into account. The hard ride moved to next week, and the rest of this one is steady riding on roads without a real climb.'), ...call('mcp__seshboard__ask_user', ask, 'Asked.')]);
     deps.tool(ownId, 'ask_user', ask);
     const chips = `[...(${chat}?.querySelectorAll('[data-simple-choice]') ?? [])].map((c) => c.dataset.simpleChoice).join()`;
     if (!(await waitInPage(win, `${chips} === 'Sweet spot,Easy hour'`, 8_000))) return `its question's chips are ${JSON.stringify(await js(win, chips))}`;
     if ((await js(win, `[...${chat}.querySelectorAll('[data-simple-question]')].length`)) !== 1) return 'its question shows more than once';
-    await deps.shotBoth('simple-chat-question');
+    for (const wide of [1500, 1000]) {
+      win.setContentSize(wide, height);
+      await waitInPage(win, `innerWidth === ${wide}`, 3_000);
+      // The reply above left the chat further up.
+      await js(win, `${chat}.querySelector('[data-jump-to-latest]')?.click()`);
+      await settle(win);
+      const uneven = await sameBubbleWidth(win, chat, 'Done, the plan takes', 'Which one shall I put');
+      if (uneven) return uneven;
+      await deps.shotBoth(wide === 1500 ? 'simple-chat-question' : 'simple-chat-question-narrow');
+    }
+    win.setContentSize(1500, height);
     const sent = () => starts().filter((l) => l.kind === 'send' && l.sessionId === ownId).map((l) => l.text ?? '');
+    const answered = () => sent().find((text) => text.startsWith('Answer to') && text.endsWith('Sweet spot'));
     await js(win, `${chat}.querySelector('[data-simple-choice="Sweet spot"]').click()`);
-    if (!(await until(() => sent().some((text) => text.includes('Sweet spot')), 5_000))) return `the chip did not answer the question (${JSON.stringify(sent())})`;
+    if (!(await until(() => !!answered(), 5_000))) return `the chip did not answer the question (${JSON.stringify(sent())})`;
     if (!(await waitInPage(win, `!${chat}.querySelector('[data-simple-choice]')`, 5_000))) return 'its chips stayed after the answer';
+    // It said more after its question, so your answer is further down: the question says what it was.
+    deps.live(ownId, [say('Take your time.'), record('user', answered()!)]);
+    if (!(await waitInPage(win, `${chat}?.querySelector('[data-simple-settled]')?.dataset.simpleSettled === 'Sweet spot'`, 5_000))) return 'an answered question does not say what you answered';
+    await js(win, `${chat}.querySelector('[data-jump-to-latest]')?.click()`);
+    await settle(win);
+    await deps.shotBoth('simple-chat-question-answered');
 
     // A change to its canvas: the call's own answer, as a card in place of a line.
     const canvasCall = async (action: string, input?: unknown) => {
