@@ -69,10 +69,10 @@ export const REPO_REACH_TEXT: Record<RepoReach, { label: string; line: string }>
   all: { label: 'All I can access', line: 'It may read any repository you can. Changes stay in its projects and the repositories you add here.' },
 };
 
-/** The setting in short, on the source's row and a duty's chip: "Its projects", "Its projects + 2", "Reads all". */
+/** The setting in short, on the source's row and a duty's chip: "Its projects", "Its projects + octo/app, octo/api", "Reads all". */
 export function reposLine(repos: SourceRepos | undefined): string {
   if (repos?.reach === 'all') return 'Reads all';
-  return repos?.reach === 'named' && repos.names.length ? `Its projects + ${repos.names.length}` : 'Its projects';
+  return repos?.reach === 'named' && repos.names.length ? `Its projects + ${repos.names.join(', ')}` : 'Its projects';
 }
 
 /** The setting with these repositories added: Its projects becomes Its projects and these, with only the new ones. */

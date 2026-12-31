@@ -1,4 +1,4 @@
-import { isSameOrInside, type CompanionDuty, type DutyOutcome, type DutySchedule, type DutyWhen } from '@seshboard/protocol/client';
+import { isSameOrInside, type CompanionDuty, type DutyOutcome, type DutyProposal, type DutySchedule, type DutyWhen } from '@seshboard/protocol/client';
 
 /*
  * Editing a duty from its card: the form's fields from a saved duty, which field a chip opens, putting another skill in
@@ -40,6 +40,35 @@ export const draftToInput = (draft: DutyDraft) => ({
   outcome: draft.outcome,
   on: draft.on,
 });
+
+/** The form's fields from a proposal, on once it is saved. */
+export const proposalToDraft = (p: Pick<DutyProposal, 'name' | 'sentence' | 'when' | 'sources' | 'outcome'>): DutyDraft => ({ name: p.name, sentence: p.sentence, when: p.when, sources: [...p.sources], outcome: p.outcome, on: true });
+
+const sameWhen = (a: DutyWhen, b: DutyWhen) => JSON.stringify(a) === JSON.stringify(b);
+const sameSources = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((id) => b.includes(id));
+
+/** Whether nothing in the form differs, so it can close without asking. The order of the sources means nothing. */
+export const sameDraft = (a: DutyDraft, b: DutyDraft): boolean => a.name.trim() === b.name.trim() && a.sentence.trim() === b.sentence.trim() && a.outcome === b.outcome && a.on === b.on && sameWhen(a.when, b.when) && sameSources(a.sources, b.sources);
+
+/** A field of a proposal you can set by hand. */
+export type KeptField = 'name' | 'when' | 'sources' | 'outcome';
+
+/**
+ * A new proposal for a changed sentence, with what you set by hand before kept: a field that differs from what was
+ * proposed (`before`), or that you kept earlier (`already`), stays. Of the sources, the ones you added stay and the ones
+ * you removed stay out; the rest follows the new sentence. `kept` names the fields that no longer are the proposal's.
+ */
+export function keepByHand(draft: DutyDraft, before: DutyProposal, next: DutyProposal, already: readonly KeptField[] = []): { draft: DutyDraft; kept: KeptField[] } {
+  const by = (field: KeptField, same: boolean) => !same || already.includes(field);
+  const name = by('name', draft.name.trim() === before.name.trim());
+  const when = by('when', sameWhen(draft.when, before.when));
+  const outcome = by('outcome', draft.outcome === before.outcome);
+  const added = draft.sources.filter((id) => !before.sources.includes(id));
+  const removed = before.sources.filter((id) => !draft.sources.includes(id));
+  const sources = [...new Set([...next.sources.filter((id) => !removed.includes(id)), ...added])];
+  const kept: KeptField[] = [...(name ? (['name'] as const) : []), ...(when ? (['when'] as const) : []), ...(sameSources(sources, next.sources) ? [] : (['sources'] as const)), ...(outcome ? (['outcome'] as const) : [])];
+  return { draft: { ...proposalToDraft(next), name: name ? draft.name : next.name, when: when ? draft.when : next.when, outcome: outcome ? draft.outcome : next.outcome, sources, on: draft.on }, kept };
+}
 
 /** The schedules a duty can wait for: those in the companion's projects (null: all), by name, and the one it has when that is gone. */
 export function dutySchedules(schedules: ReadonlyArray<{ id: string; name: string; draft: { cwd: string } }>, projects: readonly string[] | null, picked: DutySchedule | null): DutySchedule[] {

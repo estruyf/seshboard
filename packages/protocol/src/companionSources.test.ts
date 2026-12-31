@@ -95,7 +95,7 @@ describe('GitHub’s repositories', () => {
   it('says the setting in short, and adds repositories to it', () => {
     expect(reposLine(undefined)).toBe('Its projects');
     expect(reposLine({ reach: 'named', names: [] })).toBe('Its projects');
-    expect(reposLine({ reach: 'named', names: ['a/b', 'c/d'] })).toBe('Its projects + 2');
+    expect(reposLine({ reach: 'named', names: ['a/b', 'c/d'] })).toBe('Its projects + a/b, c/d');
     expect(reposLine({ reach: 'all', names: [] })).toBe('Reads all');
     // Names kept from before don't come back with it.
     expect(withRepos({ reach: 'projects', names: ['old/one'] }, ['a/b'])).toEqual({ reach: 'named', names: ['a/b'] });

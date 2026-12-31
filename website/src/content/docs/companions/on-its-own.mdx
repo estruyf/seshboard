@@ -10,7 +10,7 @@ import Related from '../../../components/Related.astro';
 
 A [companion](/companions/overview/) can do more than answer you. It can give you a brief in the morning, tell you when the same check fails twice, or go through your mail each day at nine. You choose how far it goes.
 
-Find all of this in **Settings › Companions**, on the companion's page, under **How it works for you** and **Duties**. Changes apply at once.
+Find all of this in **Settings › Companions**, on the companion's page, under **How it works for you**, **Duties** and **Limits**. Changes apply at once.
 
 ## How it works for you
 
@@ -20,7 +20,7 @@ Find all of this in **Settings › Companions**, on the companion's page, under 
 | **Check in** | Brings you a daily brief and tells you about events. Asks, never starts anything. |
 | **Proactive** | Like Check in, and acts on what it finds, within its [rules](/companions/overview/#what-it-may-do). |
 
-Under **On demand**, the brief and events are off. Duties run in every choice, each while its own switch is on, and the [limits](#limits) hold them. A paused companion runs nothing.
+Under **On demand**, the brief and events are off, and one line says what **Check in** or **Proactive** turns on. Duties run in every choice, each while its own switch is on, and the [limits](#limits) hold them. A paused companion runs nothing.
 
 **Check in** and **Proactive** work with a companion on Claude Code, GitHub Copilot, OpenAI Codex or Mistral Vibe. They are off for one on Google Antigravity, because its own settings can let tools run without asking. That companion works **On demand**, and can't run duties yet.
 
@@ -58,14 +58,14 @@ A duty is a standing order in your own words, such as "Every weekday at 9, go th
 
 <Steps>
 
-1. Click **Add duty** and write it in one sentence. Type `/` for a skill or `@` for an MCP server it should use. Press **Next**.
+1. Click **Add duty**. A dialog opens: write the duty in one sentence. Type `/` for a skill or `@` for an MCP server it should use. Press **Next**.
 
 2. The companion turns the sentence into a form and says why it picked each part:
    - **When:** **In the brief**, **At a time**, **Every few hours** or **When something happens** (a session finishes, one of its jobs finishes, or a pull request changes). With **A session finishes** you can pick one schedule: the duty then runs once that schedule's session has its result, and its card shows the session's full answer, with the chart it drew.
    - **Sources:** what it may use for this duty. When your sentence names a GitHub repository outside its projects, **Add it** adds that repository to the GitHub source.
    - **Outcome:** **Tell me**, **Draft for me** or **Do it**.
 
-3. Change what isn't right. **Try it now** shows what you would get.
+3. Change what isn't right. **Back** changes the sentence and keeps what you set by hand. **Try it now** shows what you would get.
 
 4. Press **Save**. Nothing runs before that. From then on it runs while its switch is on, also when the companion works **On demand**.
 
@@ -77,7 +77,7 @@ You can also say it in its chat: "every morning, check my open tasks". A card th
 
 **On demand** has no brief, so a duty set to **In the brief** waits, and says so. **Run it weekdays at 08:30** on the duty gives it the brief's days and time as its own. A duty you add there, or propose in the chat, gets its own time right away.
 
-When a duty finds nothing new, you get no message. Each duty has a switch, **Edit** and a ⋯ menu with **Run now** and **Delete…**. Its form lists its last runs.
+When a duty finds nothing new, you get no message. Each duty has a switch, **Edit** and a ⋯ menu with **Run now** and **Delete…**. A click on the duty, on **Edit** or on one of its chips opens the same dialog, with its last runs.
 
 A companion can have up to 30 duties. Mails and messages to other people are always drafts, also with **Do it**.
 
@@ -123,7 +123,7 @@ Reading a source sends what it reads to the model. Add only what the companion n
 
 ## Limits
 
-All limits are off at first. Turn on what you want:
+Limits count for the brief, wake-ups and duties, also for duties **On demand**. They are off at first. Turn on what you want:
 
 - **Quiet hours:** from 20:00 to 07:00, and weekends if you like. Nothing wakes it then.
 - **Wake-ups:** at most a number a day, for events and duties. The brief doesn't count.

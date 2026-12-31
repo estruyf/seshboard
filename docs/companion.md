@@ -136,7 +136,7 @@ A duty runs while its own switch is on, in every mode (`tickDuties`, `dutyEvent`
 
 #### Limits
 
-How it works for you (Settings › Companions) has three limits for the brief, events and duties: quiet hours, wake-ups a day and tokens a day (`WorkLimits` in `packages/protocol/src/companionWork.ts`). Each has a box, and each is off by default (`null`, `DEFAULT_LIMITS`), so a new companion runs without limits while you watch "used today" and learn what it uses. Ticking a box turns the limit on at its last value, or at the suggested one the first time (`SUGGESTED_LIMITS`: 20:00 to 07:00, 6 wake-ups, 200k tokens).
+Limits (Settings › Companions, a section of its own under Duties, since the limits hold duties in every mode and the mode only switches the brief and events) has three limits for the brief, events and duties: quiet hours, wake-ups a day and tokens a day (`WorkLimits` in `packages/protocol/src/companionWork.ts`). Each has a box, and each is off by default (`null`, `DEFAULT_LIMITS`), so a new companion runs without limits while you watch "used today" and learn what it uses. Ticking a box turns the limit on at its last value, or at the suggested one the first time (`SUGGESTED_LIMITS`: 20:00 to 07:00, 6 wake-ups, 200k tokens).
 
 - `workHold` is the one check, for the brief, events and duties: a limit that is `null` never holds a run, and there is no hidden default behind it. `readWork` reads a limit that isn't a number as off.
 - The "token limit used up" notice comes from `TOKENS_REASON`, so it never shows while the token limit is off.

@@ -129,7 +129,7 @@ function SourceLine({ companion, source, open, onToggle, onSetup }: { companion:
           <span className={`min-w-0 truncate font-mono text-ui ${source.on ? 'text-text' : 'text-muted'}`}>{source.name}</span>
           <span className="shrink-0 text-meta text-faint">{source.kindWord}</span>
           {isGithub(source) && (
-            <span className="min-w-0 truncate text-meta text-muted" data-companion-source-repos={source.repos?.reach ?? 'projects'}>
+            <span className="min-w-0 truncate text-meta text-muted" data-tooltip={source.repos?.reach === 'named' && source.repos.names.length ? reposLine(source.repos) : undefined} data-companion-source-repos={source.repos?.reach ?? 'projects'}>
               {reposLine(source.repos)}
             </span>
           )}

@@ -23879,14 +23879,14 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
     setBrowser: (on) => updatePreferences({ browserEnabled: on }),
     outside: webPreviewOutside,
     quickStartCompanion: (name, options) => runQuickStartCompanionCheck(name, options),
-    project: () => {
+    project: (tell = false) => {
       const path = realpathSync(mkdtempSync(join(tmpdir(), 'seshboard-companion-')));
       execFileSync('git', ['init', '-q', '-b', 'main'], { cwd: path });
-      engine.send({ type: 'smokeProject', path, add: true });
+      engine.send({ type: 'smokeProject', path, add: true, tell });
       return {
         path,
         remove: () => {
-          engine.send({ type: 'smokeProject', path, add: false });
+          engine.send({ type: 'smokeProject', path, add: false, tell });
           rmSync(path, { recursive: true, force: true });
         },
       };

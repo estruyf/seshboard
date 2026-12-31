@@ -1,4 +1,4 @@
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState } from 'react';
 import { Lock } from 'lucide-react';
 import { briefDays, briefRule, briefStatusLine, doingLine, effectiveAct, MAX_TOKENS, MAX_WAKES, namedApart, noLookLine, pickComputer, RULE_TOOL_LABELS, WAKE_EVENT_TEXT, WAKE_EVENTS, wakeRuleNeeds, WEEK_ORDER, WORK_MODE_TEXT, WORK_MODES, type CompanionWork, type NamedCompanion, type RuleTool, type WakeEvent, type WakeSetting, type WorkLimits } from '@seshboard/protocol/client';
 import { useComputers } from '../../state/computersStore.ts';
@@ -15,6 +15,7 @@ import { Checkbox } from '../ui/Checkbox.tsx';
 import { FIELD } from '../ui/fieldStyles.ts';
 import { Radio, RadioGroup } from '../ui/Radio.tsx';
 import { Row } from './CompanionSettingsRow.tsx';
+import { offLine } from './companionSettingsLayout.ts';
 import { limitValues, switchLimit, usedToday, type LimitKey, type LimitValues } from './companionLimits.ts';
 
 /** The day buttons' letters and names, Monday first. */
@@ -42,27 +43,20 @@ export function useWork(companion: NamedCompanion): { work: CompanionWork; set(n
   return { work: picked ?? companion.work, set };
 }
 
-/** Whether the brief and the events are off: On demand greys them out. Its limits and duties work in every mode. */
+/** Whether the brief and the events are off, as they are On demand. Its duties and limits work in every mode. */
 export const workIsOff = (work: Pick<CompanionWork, 'mode'>) => work.mode === 'on-demand';
 
-/** The greyed-out frame under On demand: not interactive, read by nobody's keys. */
-export function OffWhileOnDemand({ off, children, hook }: { off: boolean; children: ReactNode; hook: string }) {
-  return (
-    <div inert={off} aria-disabled={off || undefined} className={`flex flex-col gap-4 ${off ? 'opacity-45' : ''}`} {...{ [`data-${hook}`]: off ? 'off' : 'on' }}>
-      {children}
-    </div>
-  );
-}
+/** How it works for you as the page edits it: one state for its sections, so two quick changes never undo each other. */
+export type WorkState = ReturnType<typeof useWork>;
 
 /**
- * How it works for you (#424, boards 11, 12, 23): On demand, Check in or Proactive as three radio cards, then the brief,
- * the events it wakes on and its limits. Under On demand the brief and events are greyed out; the limits stay, since they
- * hold its duties too. Each change applies at once.
+ * How it works for you (#424, boards 11, 12, 23): On demand, Check in or Proactive as three radio cards, then what the
+ * mode switches on: the brief and the events it wakes on. Under On demand those fold to one line. Each change applies at
+ * once. Its limits have a section of their own (`CompanionLimits`), since they hold its duties in every mode.
  */
-export function CompanionWorkSettings({ companion }: { companion: NamedCompanion }) {
+export function CompanionWorkSettings({ companion, state: { work, set } }: { companion: NamedCompanion; state: WorkState }) {
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
-  const { work, set } = useWork(companion);
   const off = workIsOff(work);
   const [running, setRunning] = useState(false);
   const runNow = async () => {
@@ -108,33 +102,37 @@ export function CompanionWorkSettings({ companion }: { companion: NamedCompanion
           {noLookLine(companion.agent)}
         </p>
       )}
-      {off && companion.lookAvailable && (
-        <p className="text-meta text-muted" data-companion-work-off-line>
-          The brief and events are off while it works On demand. Its duties still run, within the limits below.
-        </p>
-      )}
-      <OffWhileOnDemand off={off} hook="companion-work-details">
-        <Row label="Brief" help="A short message with cards for what needs you today." hook="brief">
-          <div className="flex flex-wrap items-center gap-1.5" data-companion-brief>
-            <span className="text-ui text-muted">Every</span>
-            {WEEK_ORDER.map((day) => (
-              <Button key={day} variant="quiet" size="sm" selected={days.includes(day)} aria-pressed={days.includes(day)} aria-label={DAY_NAME[day]} data-tooltip={DAY_NAME[day]} onClick={() => toggleDay(day)} className="w-7 justify-center" data-companion-brief-day={day}>
-                {DAY_LETTER[day]}
+      {off ? (
+        <div className="empty:hidden" data-companion-work-details="off">
+          {companion.lookAvailable && (
+            <p className="text-meta text-muted" data-companion-work-off-line>
+              {offLine(work)}
+            </p>
+          )}
+        </div>
+      ) : (
+        <div className="flex flex-col gap-4" role="group" aria-label={`What ${WORK_MODE_TEXT[work.mode].label} switches on`} data-companion-work-details="on">
+          <Row label="Brief" help="A short message with cards for what needs you today." hook="brief">
+            <div className="flex flex-wrap items-center gap-1.5" data-companion-brief>
+              <span className="text-ui text-muted">Every</span>
+              {WEEK_ORDER.map((day) => (
+                <Button key={day} variant="quiet" size="sm" selected={days.includes(day)} aria-pressed={days.includes(day)} aria-label={DAY_NAME[day]} data-tooltip={DAY_NAME[day]} onClick={() => toggleDay(day)} className="w-7 justify-center" data-companion-brief-day={day}>
+                  {DAY_LETTER[day]}
+                </Button>
+              ))}
+              <span className="ml-1 text-ui text-muted">at</span>
+              <input type="time" value={work.brief.time} aria-label="Brief at" onChange={(e) => e.target.value && set({ ...work, brief: briefRule(days, e.target.value) })} className={`${FIELD} h-7 px-2 text-ui`} data-companion-brief-time />
+            </div>
+            <p className={`flex flex-wrap items-center gap-x-2 text-meta ${skipped ? 'text-muted' : 'text-faint'}`} data-companion-brief-status>
+              <span>{status}</span>
+              <Button variant="quiet" size="sm" disabled={running || companion.looking || !client} aria-busy={running || companion.looking || undefined} onClick={() => void runNow()} data-companion-brief-run>
+                {running || companion.looking ? 'Running…' : 'Run it now'}
               </Button>
-            ))}
-            <span className="ml-1 text-ui text-muted">at</span>
-            <input type="time" value={work.brief.time} aria-label="Brief at" onChange={(e) => e.target.value && set({ ...work, brief: briefRule(days, e.target.value) })} className={`${FIELD} h-7 px-2 text-ui`} data-companion-brief-time />
-          </div>
-          <p className={`flex flex-wrap items-center gap-x-2 text-meta ${skipped ? 'text-muted' : 'text-faint'}`} data-companion-brief-status>
-            <span>{status}</span>
-            <Button variant="quiet" size="sm" disabled={running || companion.looking || !client} aria-busy={running || companion.looking || undefined} onClick={() => void runNow()} data-companion-brief-run>
-              {running || companion.looking ? 'Running…' : 'Run it now'}
-            </Button>
-          </p>
-        </Row>
-        <WakesOnRow companion={companion} work={work} onChange={(events) => set({ ...work, events })} />
-      </OffWhileOnDemand>
-      <LimitsRow companion={companion} limits={work.limits} onChange={(limits) => set({ ...work, limits })} />
+            </p>
+          </Row>
+          <WakesOnRow companion={companion} work={work} onChange={(events) => set({ ...work, events })} />
+        </div>
+      )}
       <DidLog companion={companion} />
     </div>
   );
@@ -171,56 +169,60 @@ export function NumberField({ value, min, max, label, onCommit, width = 'w-14', 
 
 /**
  * Limits: quiet hours (and weekends), wake-ups a day and tokens a day, each with what today used. Each has a box: an
- * unticked one is no limit, and its field shows the value it comes back with (the last one, or the suggested one).
+ * unticked one is no limit, and its field shows the value it comes back with (the last one, or the suggested one). A
+ * section after Duties, never under the mode: they hold its duties On demand too.
  */
-function LimitsRow({ companion, limits, onChange }: { companion: NamedCompanion; limits: WorkLimits; onChange(next: WorkLimits): void }) {
+export function CompanionLimits({ companion, state: { work, set } }: { companion: NamedCompanion; state: WorkState }) {
+  const limits = work.limits;
+  const onChange = (next: WorkLimits) => set({ ...work, limits: next });
   const [remembered, setRemembered] = useState<LimitValues | null>(null);
   const values = limitValues(limits, remembered);
   useEffect(() => setRemembered(values), [JSON.stringify(values)]);
   const quiet = values.quiet;
   const toggle = (key: LimitKey) => (on: boolean) => onChange(switchLimit(limits, key, on, values));
   return (
-    <Row label="Limits" hook="limits">
-      <div className="flex flex-col gap-3" data-companion-limits>
-        <div className="flex flex-col gap-1">
-          <div className="flex flex-wrap items-center gap-2">
-            <Checkbox checked={limits.quiet !== null} onChange={toggle('quiet')} dataAttrs={{ 'data-companion-limit-on': 'quiet' }}>
-              Quiet hours from
-            </Checkbox>
-            <input type="time" value={quiet.from} disabled={!limits.quiet} aria-label="Quiet hours from" onChange={(e) => e.target.value && onChange({ ...limits, quiet: { ...quiet, from: e.target.value } })} className={`${FIELD} h-7 px-2 text-ui`} data-companion-quiet-from />
-            <span className="text-ui text-muted">to</span>
-            <input type="time" value={quiet.to} disabled={!limits.quiet} aria-label="Quiet hours to" onChange={(e) => e.target.value && onChange({ ...limits, quiet: { ...quiet, to: e.target.value } })} className={`${FIELD} h-7 px-2 text-ui`} data-companion-quiet-to />
-            <Checkbox checked={quiet.weekends} disabled={!limits.quiet} onChange={(weekends) => onChange({ ...limits, quiet: { ...quiet, weekends } })}>
-              And weekends
-            </Checkbox>
-          </div>
-          <p className="text-meta text-muted">Nothing wakes it then. The brief waits for the next allowed time.</p>
-        </div>
-        <div className="flex flex-wrap items-center gap-1.5 text-ui text-text">
-          <Checkbox checked={limits.wakes !== null} onChange={toggle('wakes')} dataAttrs={{ 'data-companion-limit-on': 'wakes' }}>
-            Wake-ups: at most
+    <div className="flex flex-col gap-3" data-companion-limits data-companion-row="limits">
+      <p className="text-meta text-muted" data-companion-limits-line>
+        They count for its brief, its wake-ups and its duties, also for duties On demand.
+      </p>
+      <div className="flex flex-col gap-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <Checkbox checked={limits.quiet !== null} onChange={toggle('quiet')} dataAttrs={{ 'data-companion-limit-on': 'quiet' }}>
+            Quiet hours from
           </Checkbox>
-          <NumberField value={values.wakes} min={1} max={MAX_WAKES} label="Wake-ups a day" disabled={limits.wakes === null} onCommit={(wakes) => onChange({ ...limits, wakes })} hook="companion-limit-wakes" />
-          <span className={limits.wakes === null ? 'text-muted' : ''}>a day</span>
-          <span className="text-meta text-faint" data-companion-used-wakes>
-            · {usedToday('wakes', companion.usage)}
+          <input type="time" value={quiet.from} disabled={!limits.quiet} aria-label="Quiet hours from" onChange={(e) => e.target.value && onChange({ ...limits, quiet: { ...quiet, from: e.target.value } })} className={`${FIELD} h-7 px-2 text-ui`} data-companion-quiet-from />
+          <span className="text-ui text-muted">to</span>
+          <input type="time" value={quiet.to} disabled={!limits.quiet} aria-label="Quiet hours to" onChange={(e) => e.target.value && onChange({ ...limits, quiet: { ...quiet, to: e.target.value } })} className={`${FIELD} h-7 px-2 text-ui`} data-companion-quiet-to />
+          <Checkbox checked={quiet.weekends} disabled={!limits.quiet} onChange={(weekends) => onChange({ ...limits, quiet: { ...quiet, weekends } })}>
+            And weekends
+          </Checkbox>
+        </div>
+        <p className="text-meta text-muted">Nothing wakes it then. The brief waits for the next allowed time.</p>
+      </div>
+      <div className="flex flex-wrap items-center gap-1.5 text-ui text-text">
+        <Checkbox checked={limits.wakes !== null} onChange={toggle('wakes')} dataAttrs={{ 'data-companion-limit-on': 'wakes' }}>
+          Wake-ups: at most
+        </Checkbox>
+        <NumberField value={values.wakes} min={1} max={MAX_WAKES} label="Wake-ups a day" disabled={limits.wakes === null} onCommit={(wakes) => onChange({ ...limits, wakes })} hook="companion-limit-wakes" />
+        <span className={limits.wakes === null ? 'text-muted' : ''}>a day</span>
+        <span className="text-meta text-faint" data-companion-used-wakes>
+          · {usedToday('wakes', companion.usage)}
+        </span>
+      </div>
+      <div className="flex flex-col gap-1">
+        <div className="flex flex-wrap items-center gap-1.5 text-ui text-text">
+          <Checkbox checked={limits.tokens !== null} onChange={toggle('tokens')} dataAttrs={{ 'data-companion-limit-on': 'tokens' }}>
+            Tokens: at most
+          </Checkbox>
+          <NumberField value={Math.round(values.tokens / 1000)} min={10} max={MAX_TOKENS / 1000} label="Thousands of tokens a day" disabled={limits.tokens === null} onCommit={(k) => onChange({ ...limits, tokens: k * 1000 })} hook="companion-limit-tokens" />
+          <span className={limits.tokens === null ? 'text-muted' : ''}>k a day</span>
+          <span className="text-meta text-faint" data-companion-used-tokens>
+            · {usedToday('tokens', companion.usage)}
           </span>
         </div>
-        <div className="flex flex-col gap-1">
-          <div className="flex flex-wrap items-center gap-1.5 text-ui text-text">
-            <Checkbox checked={limits.tokens !== null} onChange={toggle('tokens')} dataAttrs={{ 'data-companion-limit-on': 'tokens' }}>
-              Tokens: at most
-            </Checkbox>
-            <NumberField value={Math.round(values.tokens / 1000)} min={10} max={MAX_TOKENS / 1000} label="Thousands of tokens a day" disabled={limits.tokens === null} onCommit={(k) => onChange({ ...limits, tokens: k * 1000 })} hook="companion-limit-tokens" />
-            <span className={limits.tokens === null ? 'text-muted' : ''}>k a day</span>
-            <span className="text-meta text-faint" data-companion-used-tokens>
-              · {usedToday('tokens', companion.usage)}
-            </span>
-          </div>
-          <p className="text-meta text-muted">Off means no limit. Watch what it uses today, then set a limit if you want. Tokens count the brief, wake-ups and duties together. At the limit it waits for the next day and tells you once.</p>
-        </div>
+        <p className="text-meta text-muted">Tokens count the brief, wake-ups and duties together. Off means no limit. Watch what it uses today, then set a limit if you want. At the limit it waits for the next day and tells you once.</p>
       </div>
-    </Row>
+    </div>
   );
 }
 
