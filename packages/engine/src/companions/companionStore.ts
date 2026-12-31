@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite';
-import { type PersonaChoice, readCompanionChat, type CompanionChat, COMPANION_ASK_STATES, isCompanionReach, type CompanionAsk, type CompanionReach, type CompanionAskState, type CompanionRelay, firstUnusedBody, firstUnusedColor, isCompanionAppearance, isCompanionBody, isCompanionColor, isCompanionVoice, isRuleTool, readLookSchedule, readWork, workFromLook, briefSchedule, type CompanionWork, type WorkRun, type CompanionCard, type CardState, type DecisionCard, isCardKind, MAX_CARDS, type CompanionSource, type SourceStatus, type SourceTool, isSourceLevel, isGithub, readRepos, type CompanionDuty, readDutyWhen, type CompanionAppearance, type CompanionBody, type CompanionColor, type CompanionVoice, type CompanionRule, type CompanionSessionKind, type CompanionSuggestion, type CompanionQuestion, type CompanionQuestionState, type HandledQuestion, type WaitingLater, type LookSchedule, type RuleChoice, type RuleTool, type SuggestionState } from '@seshboard/protocol';
+import { type PersonaChoice, readCompanionChat, type CompanionChat, COMPANION_ASK_STATES, isCompanionReach, type CompanionAsk, type CompanionReach, type CompanionAskState, type CompanionRelay, firstUnusedBody, firstUnusedColor, isCompanionAppearance, isCompanionBody, isCompanionColor, isCompanionVoice, isRuleTool, readLookSchedule, readWork, workFromLook, briefSchedule, type CompanionWork, type WorkRun, type CardPart, type CompanionCard, type CardState, type DecisionCard, isCardKind, MAX_CARDS, type CompanionSource, type SourceStatus, type SourceTool, isSourceLevel, isGithub, readRepos, type CompanionDuty, readDutyWhen, type CompanionAppearance, type CompanionBody, type CompanionColor, type CompanionVoice, type CompanionRule, type CompanionSessionKind, type CompanionSuggestion, type CompanionQuestion, type CompanionQuestionState, type HandledQuestion, type WaitingLater, type LookSchedule, type RuleChoice, type RuleTool, type SuggestionState } from '@seshboard/protocol';
 
 /** A companion as it is stored: `companions` and its rows in `companion_projects`. */
 export interface StoredCompanion {
@@ -241,7 +241,8 @@ export class CompanionStore {
       removeLooks: db.prepare('DELETE FROM companion_looks WHERE companion_id = ?'),
       cards: db.prepare('SELECT id, at, kind, card_json AS cardJson, state, ref FROM companion_cards WHERE companion_id = ? ORDER BY at DESC, rowid DESC LIMIT ?'),
       card: db.prepare('SELECT id, companion_id AS companionId, at, kind, card_json AS cardJson, state, ref FROM companion_cards WHERE id = ?'),
-      addCard: db.prepare('INSERT INTO companion_cards (id, companion_id, at, kind, card_json, state, ref) VALUES (?, ?, ?, ?, ?, ?, ?)'),
+      addCard: db.prepare('INSERT INTO companion_cards (id, companion_id, at, kind, card_json, state, ref, parts_json) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'),
+      cardParts: db.prepare('SELECT parts_json AS partsJson FROM companion_cards WHERE id = ? AND companion_id = ?'),
       setCard: db.prepare('UPDATE companion_cards SET card_json = ?, state = ? WHERE id = ?'),
       trimCards: db.prepare('DELETE FROM companion_cards WHERE companion_id = ? AND id NOT IN (SELECT id FROM companion_cards WHERE companion_id = ? ORDER BY at DESC, rowid DESC LIMIT ?)'),
       removeCards: db.prepare('DELETE FROM companion_cards WHERE companion_id = ?'),
@@ -555,10 +556,16 @@ export class CompanionStore {
   }
 
   /** Adds a card; the oldest go past `MAX_CARDS`. */
-  addCard(card: CompanionCard): void {
+  addCard(card: CompanionCard, parts: readonly CardPart[] = []): void {
     const { id, companionId, at, kind, state, ref, ...rest } = card;
-    this.statements.addCard.run(id, companionId, at, kind, JSON.stringify(rest), state, ref);
+    this.statements.addCard.run(id, companionId, at, kind, JSON.stringify(rest), state, ref, parts.length ? JSON.stringify(parts) : null);
     this.statements.trimCards.run(companionId, companionId, MAX_CARDS);
+  }
+
+  /** What one of its cards shows of a session, in order; empty for none. */
+  cardParts(companionId: string, id: string): CardPart[] {
+    const row = this.statements.cardParts.get(id, companionId) as { partsJson: string | null } | undefined;
+    return row?.partsJson ? (JSON.parse(row.partsJson) as CardPart[]) : [];
   }
 
   /** Changes a card's state, and its words or actions with `patch`. */

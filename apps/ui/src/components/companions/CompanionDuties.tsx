@@ -1,8 +1,9 @@
 import { useEffect, useId, useMemo, useRef, useState, type ReactNode } from 'react';
 import { AlertTriangle, MoreHorizontal, Pencil, Play, Plus, X } from 'lucide-react';
-import { briefDays, briefRule, DUTY_EVENTS, dutyTokensSince, isGithub, matchSources, needsAttention, OUTCOME_WORD, outcomeConflict, reposLine, sentenceRefs, sentenceRepos, ownTime, tokenWords, waitsForBrief, whenLine, whenWords, type CompanionDuty, type DutyOutcome, type DutyProposal, type DutyRun, type DutyView, type DutyWhen, type NamedCompanion, type ProposalSource, type SourceOption, type SourceView } from '@seshboard/protocol/client';
+import { briefDays, briefRule, DUTY_EVENTS, dutyTokensSince, isGithub, matchSources, needsAttention, OUTCOME_WORD, outcomeConflict, reposLine, sentenceRefs, sentenceRepos, ownTime, tokenWords, visualTitle, waitsForBrief, whenLine, whenWords, type CompanionDuty, type DutyOutcome, type DutyProposal, type DutyRun, type DutySchedule, type DutyView, type DutyWhen, type NamedCompanion, type ProposalSource, type SourceOption, type SourceView } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { useProfiles } from '../../state/profilesStore.ts';
+import { useSchedules } from '../../state/schedulesStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import { Button } from '../ui/Button.tsx';
 import { Dialog } from '../ui/Dialog.tsx';
@@ -18,7 +19,7 @@ import { AddSourceDialog } from './CompanionSources.tsx';
 import { AddReposHint } from './SourceReposField.tsx';
 import { SuggestionList, useSuggestions } from './SuggestionList.tsx';
 import { NumberField } from './CompanionWorkSettings.tsx';
-import { draftToInput, dutyToDraft, missingSkillWhy, skillChoices, swapSkill, type DutyDraft, type DutyField } from './dutyEdit.ts';
+import { draftToInput, dutySchedules, dutyToDraft, missingSkillWhy, skillChoices, swapSkill, type DutyDraft, type DutyField } from './dutyEdit.ts';
 
 /** What a duty can be asked to do, as examples to click. */
 export const DUTY_EXAMPLES = [
@@ -640,6 +641,8 @@ function TryBox({ run }: { run: DutyRun }) {
         <div className="rounded-lg bg-text/5 px-3 py-2" data-companion-duty-try-card>
           <p className="text-ui font-semibold text-text">{run.card.title}</p>
           <p className="text-ui text-muted">{run.card.line}</p>
+          {run.card.answer && <p className="text-meta text-muted">With the session’s full answer.</p>}
+          {run.card.visual && <p className="text-meta text-muted">With the visual “{visualTitle(run.card.visual)}”.</p>}
         </div>
       ) : run.result === 'nothing' ? (
         <p className="text-ui text-muted" data-companion-duty-try-card>
@@ -696,6 +699,7 @@ function WhenField({ companion, value, onChange }: { companion: NamedCompanion; 
         </span>
       )}
       {value.kind === 'event' && <Select className={SELECT_FIELD} label="When" value={value.event} options={DUTY_EVENTS.map((e) => ({ value: e, label: EVENT_LABEL[e] }))} onChange={(event) => onChange({ kind: 'event', event: event as (typeof DUTY_EVENTS)[number] })} />}
+      {value.kind === 'event' && value.event === 'session-finished' && <ScheduleField companion={companion} value={value.schedule ?? null} onChange={(schedule) => onChange({ kind: 'event', event: 'session-finished', ...(schedule ? { schedule } : {}) })} />}
       {value.kind === 'brief' && companion.work.mode !== 'on-demand' && <span className="text-meta text-muted">{whenLine(value, companion.work.brief)}</span>}
       {value.kind === 'brief' && companion.work.mode === 'on-demand' && (
         <span className="flex flex-wrap items-center gap-1.5 text-meta text-warn" data-companion-duty-waits-for-brief>
@@ -707,6 +711,14 @@ function WhenField({ companion, value, onChange }: { companion: NamedCompanion; 
       )}
     </div>
   );
+}
+
+/** Which sessions "A session finishes" counts: any in its projects, or only the ones one schedule there starts. */
+function ScheduleField({ companion, value, onChange }: { companion: NamedCompanion; value: DutySchedule | null; onChange(next: DutySchedule | null): void }) {
+  const schedules = useSchedules((s) => s.schedules);
+  const choices = useMemo(() => dutySchedules(schedules, companion.projects, value), [schedules, companion.projects, value]);
+  if (!choices.length) return null;
+  return <Select className={SELECT_FIELD} label="Which session" value={value?.id ?? ''} options={[{ value: '', label: 'Any session' }, ...choices.map((s) => ({ value: s.id, label: s.name }))]} onChange={(id) => onChange(choices.find((s) => s.id === id) ?? null)} />;
 }
 
 /**

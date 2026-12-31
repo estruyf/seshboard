@@ -2404,6 +2404,133 @@ describe('Companions: duties', () => {
     expect(companions.infos()[0]!.newsAt).toBe(companions.cards(id)[0]!.at);
   });
 
+  it('waits for one schedule’s session, runs again until it found something there, and shows its visual on the card', async () => {
+    const prompts: string[] = [];
+    let ready = false;
+    const ctx = setup({
+      sources: sourcesDeps(),
+      scheduleOf: (id) => (id === 'briefing' ? 'daily' : id === 'other' ? 'else' : null),
+      latestOfSchedule: () => 'briefing',
+      visualOf: async (id) => (id === 'briefing' ? { kind: 'visual', code: '<svg><title>x</title></svg>', title: 'build_times' } : null),
+      runWork: async (companion, sessionId, prompt) => {
+        prompts.push(prompt);
+        const outside = await ctx.companions.run(companion.id, sessionId, 'duty_result', { found: true, summary: 'x', visual_from: 'elsewhere' }, 'work');
+        expect(outside.error).toBe(true);
+        await ctx.companions.run(companion.id, sessionId, 'duty_result', ready ? { found: true, summary: '2 of 2 passed', title: 'Briefing', line: 'All steps passed.', visual_from: 'briefing' } : { found: false, summary: 'not ready yet' }, 'work');
+        return { tokens: 1, error: null };
+      },
+    });
+    const { companions, store, sessions, block } = ctx;
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    for (const s of ['briefing', 'other']) sessions.set(s, { projectRoot: APP.root, title: `The ${s}`, profileId: null });
+    sessions.set('elsewhere', { projectRoot: '/not/its/project', title: 'Private', profileId: null });
+    companions.saveDuty(id, { name: 'Briefing', sentence: 'pass on the briefing', when: { kind: 'event', event: 'session-finished', schedule: { id: 'daily', name: 'Daily report' } }, sources: [], outcome: 'tell' });
+    const turn = async (session: string) => {
+      companions.turnEnded(session, 'clean', null);
+      await new Promise((r) => setTimeout(r, 10));
+    };
+    await turn('other');
+    expect(prompts).toHaveLength(0);
+    // Its first turn only asked you to sign in: no card, and its next turn runs the duty again.
+    await turn('briefing');
+    expect(prompts).toHaveLength(1);
+    expect(prompts[0]).toContain('briefing “The briefing”');
+    expect(companions.cards(id)).toHaveLength(0);
+    ready = true;
+    // Held: it waits, and runs once nothing holds it.
+    block({ dnd: true, limited: false });
+    await turn('briefing');
+    expect(prompts).toHaveLength(1);
+    block({ dnd: false, limited: false });
+    companions.tick(store.clock());
+    await new Promise((r) => setTimeout(r, 10));
+    expect(prompts).toHaveLength(2);
+    const [card] = companions.cards(id);
+    expect(card).toMatchObject({ title: 'Briefing', visual: { title: 'build_times' }, actions: [{ kind: 'open-session', arg: 'briefing' }, { kind: 'later' }] });
+    expect(JSON.stringify(card)).not.toContain('<svg>');
+    await companions.cardAction(id, card!.id, 'later');
+    expect(companions.cardParts(id, card!.id)).toEqual([{ kind: 'visual', code: '<svg><title>x</title></svg>', title: 'build_times' }]);
+    expect(companions.cardParts('someone-else', card!.id)).toEqual([]);
+    // Found: what you ask in that session afterwards doesn't run it again.
+    await turn('briefing');
+    expect(prompts).toHaveLength(2);
+  });
+
+  it('shows a session’s whole answer on the card, and tells the run which one it took', async () => {
+    const said: string[] = [];
+    const parts = [{ kind: 'visual' as const, code: '<svg></svg>', title: 'steps' }, { kind: 'text' as const, text: '### Report\n\nAll steps passed.' }];
+    const ctx = setup({
+      sources: sourcesDeps(),
+      answerOf: async (id, start) => (id === 'briefing' && (!start || start === '### Report') ? parts : null),
+      runWork: async (companion, sessionId, prompt) => {
+        expect(prompt).toContain('answer_from');
+        const report = (args: Record<string, unknown>) => ctx.companions.run(companion.id, sessionId, 'duty_result', { found: true, summary: 'passed', title: 'Report', line: 'All good.', ...args }, 'work');
+        expect((await report({ answer_from: 'elsewhere' })).error).toBe(true);
+        for (const answer_start of ['Nobody said this', '### Report']) said.push((await report({ answer_from: 'briefing', answer_start })).text);
+        return { tokens: 1, error: null };
+      },
+    });
+    const { companions, sessions } = ctx;
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    sessions.set('briefing', { projectRoot: APP.root, title: 'Daily report', profileId: null });
+    sessions.set('elsewhere', { projectRoot: '/not/its/project', title: 'Private', profileId: null });
+    const dutyId = companions.saveDuty(id, { name: 'Report', sentence: 'do the daily report', when: { kind: 'every', hours: 2 }, sources: [], outcome: 'tell' });
+    const run = await companions.runDuty(id, { ...companions.infos()[0]!.duties[0]!, id: dutyId }, 'run');
+    expect(said[0]).toContain('without the session’s answer');
+    expect(said[1]).toContain('begins “### Report All steps passed.”');
+    expect(run.card).toEqual({ title: 'Report', line: 'All good.', answer: true });
+    const [card] = companions.cards(id);
+    expect(card).toMatchObject({ answer: true, actions: [{ kind: 'open-session', arg: 'briefing' }, { kind: 'later' }] });
+    // The answer is kept apart: the cards are sent often.
+    expect(JSON.stringify(card)).not.toContain('All steps passed.');
+    expect(companions.cardParts(id, card!.id)).toEqual(parts);
+  });
+
+  it('says a session stopped without its result, sends it Try again from the card or the chat, and then brings the result, also for a duty at a time', async () => {
+    let answer: Record<string, unknown> = { found: true, summary: 'not ready', title: 'The report is not ready', line: 'Sign in first.', waiting_session: 'briefing', retry: 'Try again' };
+    let runs = 0;
+    const ctx = setup({
+      sources: sourcesDeps(),
+      runWork: async (companion, sessionId) => {
+        runs++;
+        const outside = await ctx.companions.run(companion.id, sessionId, 'duty_result', { ...answer, waiting_session: 'elsewhere' }, 'work');
+        expect(outside.error).toBe(true);
+        await ctx.companions.run(companion.id, sessionId, 'duty_result', answer, 'work');
+        return { tokens: 1, error: null };
+      },
+    });
+    const { companions, sessions, store, sent } = ctx;
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    const chat = store.get(id)!.sessionId!;
+    sessions.set('briefing', { projectRoot: APP.root, title: 'Daily report', profileId: null });
+    sessions.set('elsewhere', { projectRoot: '/not/its/project', title: 'Private', profileId: null });
+    const dutyId = companions.saveDuty(id, { name: 'Briefing', sentence: 'pass on the briefing', when: { kind: 'at', rule: { kind: 'daily', time: '09:00' } }, sources: [], outcome: 'tell' });
+    await companions.runDuty(id, { ...store.dutiesOf(id)[0]!, id: dutyId }, 'run');
+    const [first] = companions.cards(id);
+    expect(first).toMatchObject({ title: 'The report is not ready', state: 'open', actions: [{ kind: 'retry', label: 'Send “Try again”' }, { kind: 'open-session', arg: 'briefing' }, { kind: 'later' }] });
+    // In the chat: its next prompt knows of the card, once, and it may message that session though it didn't start it.
+    const prompt = companions.withRelayNote(chat, 'have it try again');
+    expect(prompt).toContain('session briefing');
+    expect(companions.withRelayNote(chat, 'and?')).toBe('and?');
+    companions.setRule(id, null, 'message_session', 'allow');
+    expect((await companions.run(id, chat, 'message_session', { session: 'briefing', text: 'Try again' }, 'companion')).text).toContain('Sent to "Daily report"');
+    // Still not ready: a new card, and the one before is done.
+    companions.turnEnded('briefing', 'clean', null);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(companions.cards(id).map((c) => c.state)).toEqual(['open', 'done']);
+    await companions.cardAction(id, companions.cards(id)[0]!.id, 'retry');
+    expect(sent.at(-1)).toMatchObject({ sessionId: 'briefing', text: 'Try again' });
+    answer = { found: true, summary: '2 of 2 passed', title: 'Briefing', line: 'All steps passed.' };
+    companions.turnEnded('briefing', 'clean', null);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(companions.cards(id).map((c) => [c.title, c.state])).toEqual([['Briefing', 'open'], ['The report is not ready', 'done'], ['The report is not ready', 'done']]);
+    // It has its result: later turns run nothing, and it can't message that session any more.
+    companions.turnEnded('briefing', 'clean', null);
+    await new Promise((r) => setTimeout(r, 10));
+    expect(runs).toBe(3);
+    expect((await companions.run(id, chat, 'message_session', { session: 'briefing', text: 'Try again' }, 'companion')).error).toBe(true);
+  });
+
   it('runs on its schedule every few hours, and on its event', async () => {
     const allowed: string[][] = [];
     const { companions, id, gmail, store } = await make(answering(false, allowed));

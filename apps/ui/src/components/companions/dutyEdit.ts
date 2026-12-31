@@ -1,4 +1,4 @@
-import type { CompanionDuty, DutyOutcome, DutyWhen } from '@seshboard/protocol/client';
+import { isSameOrInside, type CompanionDuty, type DutyOutcome, type DutySchedule, type DutyWhen } from '@seshboard/protocol/client';
 
 /*
  * Editing a duty from its card: the form's fields from a saved duty, which field a chip opens, putting another skill in
@@ -40,6 +40,13 @@ export const draftToInput = (draft: DutyDraft) => ({
   outcome: draft.outcome,
   on: draft.on,
 });
+
+/** The schedules a duty can wait for: those in the companion's projects (null: all), by name, and the one it has when that is gone. */
+export function dutySchedules(schedules: ReadonlyArray<{ id: string; name: string; draft: { cwd: string } }>, projects: readonly string[] | null, picked: DutySchedule | null): DutySchedule[] {
+  const own = schedules.filter((s) => !projects || projects.some((root) => isSameOrInside(s.draft.cwd, root))).map((s) => ({ id: s.id, name: s.name }));
+  if (picked && !own.some((s) => s.id === picked.id)) own.push(picked);
+  return own.sort((a, b) => a.name.localeCompare(b.name));
+}
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 

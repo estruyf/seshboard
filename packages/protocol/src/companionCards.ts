@@ -20,11 +20,18 @@ export const isCardIcon = (value: unknown): value is CardIcon => (CARD_ICONS as 
  * A button on a card. `open-session` opens a session (`arg`: its id), `open-url` a link, `message` sends `arg` to the
  * companion as your words, `later` puts the card away, `run-brief` runs the brief now, `undo`, `why` and `stop` are the
  * did-on-its-own card's, `discard` a draft's, `duty-off` turns a duty off (`arg`: its id), `review` and `once` answer a
- * proposed duty, `change` and `keep` a duty change.
+ * proposed duty, `change` and `keep` a duty change, `retry` sends a session that stopped without its result a message as
+ * your words (`arg`: `CardRetry` as JSON; its label shows the message).
  */
-export const CARD_ACTIONS = ['open-session', 'open-url', 'message', 'later', 'run-brief', 'undo', 'why', 'stop', 'discard', 'duty-off', 'review', 'once', 'change', 'keep', 'update', 'both'] as const;
+export const CARD_ACTIONS = ['open-session', 'open-url', 'message', 'later', 'run-brief', 'undo', 'why', 'stop', 'discard', 'duty-off', 'review', 'once', 'change', 'keep', 'update', 'both', 'retry'] as const;
 export type CardActionKind = (typeof CARD_ACTIONS)[number];
 export const isCardAction = (value: unknown): value is CardActionKind => (CARD_ACTIONS as readonly unknown[]).includes(value);
+
+/** What a `retry` button sends, and to which session. */
+export interface CardRetry {
+  session: string;
+  text: string;
+}
 
 export interface CardAction {
   kind: CardActionKind;
@@ -63,7 +70,14 @@ export interface CompanionCard {
   ref: string | null;
   /** The tokens it took (the brief's, a run's), or null. */
   tokens: number | null;
+  /** The visual (a chart a session drew) under its line, by its title; its code comes when it shows (`companions.cardParts`). */
+  visual?: { title: string };
+  /** It shows a session's whole answer under its line, its visuals included; it comes when it shows (`companions.cardParts`). */
+  answer?: true;
 }
+
+/** What a card shows under its line, in order: a session's text (Markdown), or a visual it drew (`show_widget`'s input). */
+export type CardPart = { kind: 'text'; text: string } | { kind: 'visual'; code: string; title: string };
 
 /** The most cards a companion keeps: older ones go. */
 export const MAX_CARDS = 200;

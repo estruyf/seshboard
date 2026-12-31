@@ -70,6 +70,7 @@ import {
   type DutyProposal,
   type ProposalSource,
   type CardActionKind,
+  type CardRetry,
   dutyStatusLine,
   MAX_DUTIES,
   MAX_DUTY_NAME,
@@ -104,6 +105,7 @@ import {
   type WakeEvent,
   type WakeFire,
   cardText,
+  type CardPart,
   briefDutiesLine,
   briefHeader,
   briefPrompt,
@@ -242,6 +244,13 @@ export interface CompanionsDeps {
   /** The pull request stored for a session, without asking gh. */
   pr(sessionId: string): { number: number; url: string; state: 'open' | 'merged' | 'closed' } | null;
   catchUp(sessionId: string): CatchUp | null;
+  /** The latest visual a session drew, with its code; null for none. */
+  visualOf?(sessionId: string): Promise<CardPart | null>;
+  /** A session's answer (`sessionAnswer`): its latest, or the one that has the words of `start`; null for none. */
+  answerOf?(sessionId: string, start: string | null): Promise<CardPart[] | null>;
+  /** The schedule that started a session, and the latest session a schedule started; null for none. */
+  scheduleOf?(sessionId: string): string | null;
+  latestOfSchedule?(scheduleId: string): string | null;
   /** A brief of a session, as session linking writes it for `from`. */
   brief(from: string, sessionId: string, label: string): Promise<string>;
   /** A project's sessions, newest first; with `query`, those whose conversation has it. */
@@ -428,7 +437,7 @@ interface WorkContext {
   reported: number;
   cards: CompanionCard[];
   /** A duty run's duty_result. */
-  result?: { found: boolean; summary: string; title: string; line: string; failed: string };
+  result?: { found: boolean; summary: string; title: string; line: string; failed: string; shows?: { sessionId: string; answer: boolean; parts: CardPart[] }; waits?: { session: string; retry: string } };
   /** The brief's cards (brief_card), and its duties' results by duty id. */
   items?: CompanionCard['items'];
   /** The brief's duties. */
@@ -500,6 +509,12 @@ export interface RemoteAskEnd {
  * sessions in their projects. Each start asks you on a card in the companion's session; it goes through the same holds
  * as any other (the focus and usage limits), and runs with the project's own mode, model and worktree base.
  */
+
+/** What a card says it shows: a session's answer, or a visual alone by its title (as the card or the run keeps it). */
+const shownOn = <T>(shows: { answer: boolean; parts: readonly CardPart[] }, title: (title: string) => T): { answer?: true; visual?: T } => {
+  const visual = shows.parts.find((p) => p.kind === 'visual');
+  return shows.answer ? { answer: true } : visual?.kind === 'visual' ? { visual: title(visual.title) } : {};
+};
 
 /** A skill's name as Claude Code writes it: letters, digits, dots, dashes and underscores, a plugin's with a colon. */
 const SKILL_REF = /^[\w.-]+(?::[\w.-]+)*$/;
@@ -853,6 +868,7 @@ export class Companions {
   withRelayNote(chatSessionId: string, text: string): string {
     const companion = this.ofSession(chatSessionId);
     if (!companion) return text;
+    text = this.withWaitingNote(companion, text);
     const all = this.relays(chatSessionId);
     const noted = this.relaysNoted.get(companion.id);
     const after = noted === undefined ? -1 : all.findIndex((r) => r.id === noted);
@@ -860,6 +876,18 @@ export class Companions {
     if (!fresh.length) return text;
     this.relaysNoted.set(companion.id, fresh.at(-1)!.id);
     return `${text}\n\n${writeRelayNote(fresh)}`;
+  }
+
+  /** The cards about a session that waits which its prompts already carried. */
+  private readonly waitingNoted = new Set<string>();
+
+  /** Your message with a note on its open cards about a session that stopped, once each: “try again” then means something in its chat, which never saw them. */
+  private withWaitingNote(companion: StoredCompanion, text: string): string {
+    const fresh = this.waitingCards(companion.id).filter(({ card }) => !this.waitingNoted.has(card.id));
+    if (!fresh.length) return text;
+    for (const { card } of fresh) this.waitingNoted.add(card.id);
+    const lines = fresh.map(({ card, retry }) => `- “${card.title}”: ${card.line} (session ${retry.session}; “${retry.text}” makes it try again)`);
+    return `${text}\n\n${['<system-reminder>', 'Your duties put these cards in this chat about a session that stopped before it had its result (for your context, not a request to you). Only when the user asks to try again, send it with message_session, without wait: when that session has its result, your duty puts it on a new card.', ...lines, '</system-reminder>'].join('\n')}`;
   }
 
   /** The replies sent from a companion's chat straight to its sessions, oldest first. */
@@ -1173,7 +1201,7 @@ export class Companions {
     if (!look && role !== 'work' && (WORK_ONLY_TOOLS as readonly string[]).includes(tool)) return fail(`${tool} is only for a run of your own (the brief, an event or a duty).`);
     try {
       if (work && tool === 'report_action') return this.reportAction(companion, work, args);
-      if (work && tool === 'duty_result') return this.dutyResult(work, args);
+      if (work && tool === 'duty_result') return await this.dutyResult(companion, work, args);
       if (work && tool === 'brief_card') return this.briefCard(work, args);
       if (work && tool === 'draft_card') return this.draftCard(companion, work, args);
       switch (tool) {
@@ -1917,9 +1945,10 @@ export class Companions {
   /**
    * Runs a duty once: its sources are tested first (one that doesn't work pauses it, with one card), then one turn with
    * only their tools. A run that finds nothing new sends nothing; one that finds something puts a card in its chat; a
-   * try only says what you would get. Its run is kept (the last 20).
+   * try only says what you would get. Its run is kept (the last 20). `finished`: the session it runs for; a try or Run
+   * now of a duty on a schedule takes that schedule's latest one.
    */
-  async runDuty(id: string, duty: Omit<CompanionDuty, 'id'> & { id: string | null }, kind: 'run' | 'try'): Promise<DutyRun> {
+  async runDuty(id: string, duty: Omit<CompanionDuty, 'id'> & { id: string | null }, kind: 'run' | 'try', finished: string | null = null): Promise<DutyRun> {
     const companion = this.deps.store.get(id);
     if (!companion) throw new Error('No such companion.');
     const started = Date.now();
@@ -1957,7 +1986,8 @@ export class Companions {
       }
       return run;
     }
-    const prompt = dutyPrompt({ companion: companion.name, duty: { ...duty, outcome: trying && duty.outcome === 'act' ? 'draft' : duty.outcome }, sources: sources.map((s) => ({ name: sourceName(s), level: s.level, notes: s.notes })), trying, github: scope.hint });
+    const about = finished ?? (duty.when.kind === 'event' && duty.when.schedule ? (this.deps.latestOfSchedule?.(duty.when.schedule.id) ?? null) : null);
+    const prompt = dutyPrompt({ companion: companion.name, duty: { ...duty, outcome: trying && duty.outcome === 'act' ? 'draft' : duty.outcome }, sources: sources.map((s) => ({ name: sourceName(s), level: s.level, notes: s.notes })), trying, github: scope.hint, session: about ? { id: about, title: this.deps.session(about)?.title || 'A session' } : null });
     const ran = await this.runOwn(companion, { kind: trying ? 'try' : 'duty', ref: duty.id, source: `duty:${duty.id ?? 'draft'}`, because: `“${duty.name}” is on Do it.`, allowed, scope }, trying ? `${prompt}\n\nThis is a try before the user saves the duty: report what you would do; act on nothing.` : prompt);
     const context = ran.result;
     const result = context?.found ? 'found' : ran.error || !context ? 'failed' : 'nothing';
@@ -1971,13 +2001,16 @@ export class Companions {
       tokens: ran.tokens,
       ...(ran.error || context?.failed ? { error: ran.error ?? context?.failed } : missed ? { error: missed } : {}),
       ms: Date.now() - started,
-      card: context?.found ? { title: context.title || duty.name, line: context.line || context.summary } : null,
+      card: context?.found ? { title: context.title || duty.name, line: context.line || context.summary, ...(context.shows ? shownOn(context.shows, (title) => title) : {}) } : null,
+      ...(context?.waits ? { session: context.waits.session, waits: true } : about ? { session: about } : {}),
     };
     if (stored && kind === 'run') {
       const fresh = this.deps.store.dutiesOf(id).find((d) => d.id === stored.id) ?? stored;
       this.deps.store.putDuty(id, { ...fresh, runs: withRun(fresh.runs, run), skip: null }, fresh.createdAt);
-      // Something new is a card; nothing new is nothing at all.
-      if (run.result === 'found' && duty.when.kind !== 'brief') this.addCard(companion, { kind: 'event', icon: 'duty', title: run.card!.title, line: run.card!.line, actions: [{ kind: 'later', label: 'Later' }], ref: `duty:${stored.id}`, tokens: ran.tokens });
+      // Something new is a card, also from Run now on a duty in the brief (the brief itself doesn't come here); nothing
+      // new is nothing at all.
+      if (run.result === 'found') this.closeWaitingCards(id, stored.id);
+      if (run.result === 'found') this.addCard(companion, { kind: 'event', icon: 'duty', title: run.card!.title, line: run.card!.line, actions: [...(context?.waits?.retry ? [{ kind: 'retry' as const, label: `Send “${context.waits.retry}”`, arg: JSON.stringify({ session: context.waits.session, text: context.waits.retry } satisfies CardRetry) }] : []), ...(context?.waits || context?.shows ? [{ kind: 'open-session' as const, label: 'Open session', arg: context.waits?.session ?? context.shows!.sessionId }] : []), { kind: 'later', label: 'Later' }], ref: `duty:${stored.id}`, tokens: ran.tokens, ...(context?.shows ? shownOn(context.shows, (title) => ({ title })) : {}) }, context?.shows?.parts);
       // A source failed in the run: it pauses once, until that source works again.
       if (context?.failed && !fresh.paused) {
         const named = sources.find((s) => context.failed.toLowerCase().includes(sourceName(s).replace(/^[/@]/, '').toLowerCase())) ?? sources[0];
@@ -1989,7 +2022,7 @@ export class Companions {
   }
 
   /** duty_result: ends a duty run with what it found. */
-  private dutyResult(work: WorkContext, args: Record<string, unknown>): OrchestratorToolResult {
+  private async dutyResult(companion: StoredCompanion, work: WorkContext, args: Record<string, unknown>): Promise<OrchestratorToolResult> {
     if (work.kind !== 'duty' && work.kind !== 'try' && work.kind !== 'brief') return fail('duty_result is only for a duty run.');
     const result = { found: args.found === true, summary: cardText(args.summary, 120), title: cardText(args.title, 200), line: cardText(args.line, 500), failed: cardText(args.failed, 300) };
     if (work.kind === 'brief') {
@@ -1999,8 +2032,50 @@ export class Companions {
       (work.dutyResults ??= new Map()).set(duty.id, result);
       return { text: 'Kept for the brief.' };
     }
-    work.result = result;
+    const from = typeof args.visual_from === 'string' ? args.visual_from.trim() : '';
+    const answerFrom = typeof args.answer_from === 'string' ? args.answer_from.trim() : '';
+    let shows: { sessionId: string; answer: boolean; parts: CardPart[] } | null = null;
+    if (result.found && answerFrom) {
+      // As read_session: only from a session in its projects.
+      if (!this.reachesSession(companion, answerFrom)) return fail('answer_from is no session in your projects. Call duty_result again with the right id, or without it.');
+      const start = typeof args.answer_start === 'string' && args.answer_start.trim() ? args.answer_start.trim() : null;
+      const parts = (await this.deps.answerOf?.(answerFrom, start).catch(() => null)) ?? null;
+      if (parts) shows = { sessionId: answerFrom, answer: true, parts };
+    }
+    if (result.found && from && !shows) {
+      if (!this.reachesSession(companion, from)) return fail('visual_from is no session in your projects. Call duty_result again with the right id, or without it.');
+      const visual = (await this.deps.visualOf?.(from).catch(() => null)) ?? null;
+      if (visual) shows = { sessionId: from, answer: false, parts: [visual] };
+    }
+    const waiting = result.found && typeof args.waiting_session === 'string' ? args.waiting_session.trim() : '';
+    if (waiting && !this.reachesSession(companion, waiting)) return fail('waiting_session is no session in your projects. Call duty_result again with the right id, or without it.');
+    work.result = { ...result, ...(shows ? { shows } : {}), ...(waiting ? { waits: { session: waiting, retry: cardText(args.retry, 60) } } : {}) };
+    if (shows?.answer) {
+      const first = shows.parts.find((p) => p.kind === 'text');
+      return { text: `Kept. The user gets your card with that session’s answer, which begins “${cardText(first?.kind === 'text' ? first.text : '', 120)}”. If that is not the answer you mean, call duty_result again with answer_start.` };
+    }
+    if (result.found && answerFrom) return { text: `Kept, without the session’s answer: ${args.answer_start ? 'none of its answers has the words of answer_start' : 'it has no answer yet'}. Call duty_result again if your line counted on it.` };
+    if (result.found && from && !shows) return { text: 'Kept. The user gets your card, but that session has no visual to show. Call duty_result again if your line counted on it.' };
     return { text: result.found ? 'Kept. The user gets your card.' : 'Kept. Nothing new: the user gets no message.' };
+  }
+
+  /** Whether a session on this computer is in its projects. */
+  private reachesSession(companion: StoredCompanion, sessionId: string): boolean {
+    const root = this.deps.session(sessionId)?.projectRoot ?? this.deps.store.starterOf(sessionId)?.projectRoot ?? null;
+    return root !== null && this.inScope(companion, root);
+  }
+
+  /** The open cards that say a session stopped without its result, with what makes it try again. */
+  private waitingCards(companionId: string): Array<{ card: CompanionCard; retry: CardRetry }> {
+    return this.deps.store.cardsOf(companionId).flatMap((card) => {
+      const arg = card.state === 'open' ? card.actions.find((a) => a.kind === 'retry')?.arg : undefined;
+      return arg ? [{ card, retry: JSON.parse(arg) as CardRetry }] : [];
+    });
+  }
+
+  /** A duty has something newer to say: its cards about a session that waited are done. */
+  private closeWaitingCards(companionId: string, dutyId: string): void {
+    for (const { card } of this.waitingCards(companionId)) if (card.ref === `duty:${dutyId}`) this.deps.store.updateCard(card.id, 'done');
   }
 
   /**
@@ -2009,7 +2084,7 @@ export class Companions {
    */
   private tickDuties(companion: StoredCompanion, now: number): void {
     this.tellDutiesRun(companion);
-    if (this.isWorking(companion.id)) return;
+    if (this.isWorking(companion.id) || this.runWaiting(companion, now)) return;
     for (const duty of this.deps.store.dutiesOf(companion.id)) {
       const due = nextDutyRun(duty, duty.createdAt);
       if (due === null || due > now) continue;
@@ -2064,11 +2139,50 @@ export class Companions {
     return told;
   }
 
+  /** By companion: its duties due for a finished session that couldn't run then (by duty, the session). */
+  private readonly waitingDuties = new Map<string, Map<string, string>>();
+
+  /** Runs one duty that waits for a finished session, once the companion is free and no hold is on. Whether it did. */
+  private runWaiting(companion: StoredCompanion, now = this.deps.store.clock()): boolean {
+    const waiting = this.waitingDuties.get(companion.id);
+    if (!waiting?.size || this.isWorking(companion.id) || this.workHoldOf(companion, 'duty', now)) return false;
+    for (const [dutyId, sessionId] of [...waiting]) {
+      waiting.delete(dutyId);
+      const duty = this.deps.store.dutiesOf(companion.id).find((d) => d.id === dutyId);
+      // Turned off, changed or gone meanwhile.
+      if (!duty?.on || duty.paused) continue;
+      void this.runDuty(companion.id, duty, 'run', sessionId).catch((error: Error) => this.deps.log('warn', `Companion ${companion.name}: “${duty.name}” failed: ${error.message}`));
+      return true;
+    }
+    return false;
+  }
+
+  /**
+   * A session finished a turn. Due are the duties on the schedule that started it, until one found its result there, and
+   * any duty whose last run said this session stopped without its result (`waits`): Try again brings the result, however
+   * the duty is timed. Your questions after that run nothing. They wait while the companion is busy or held, so a day's
+   * result is never missed.
+   */
+  private sessionFinished(companion: StoredCompanion, sessionId: string): boolean {
+    const schedule = this.deps.scheduleOf?.(sessionId);
+    const due = this.deps.store.dutiesOf(companion.id).filter((d) => {
+      if (!d.on || d.paused) return false;
+      const last = d.runs.find((r) => r.kind === 'run');
+      if (last?.waits && last.session === sessionId) return true;
+      return !!schedule && d.when.kind === 'event' && d.when.schedule?.id === schedule && !d.runs.some((r) => r.kind === 'run' && r.result === 'found' && !r.waits && r.session === sessionId);
+    });
+    if (!due.length) return false;
+    const waiting = this.waitingDuties.get(companion.id) ?? new Map<string, string>();
+    for (const duty of due) waiting.set(duty.id, sessionId);
+    this.waitingDuties.set(companion.id, waiting);
+    return this.runWaiting(companion);
+  }
+
   /** Something happened that event duties wait for: each of its duties on that event runs, unless a hold is on. */
   private dutyEvent(companion: StoredCompanion, event: DutyEvent): void {
     // The event that brought the notice runs nothing: you read it first.
     if (this.tellDutiesRun(companion) || this.isWorking(companion.id)) return;
-    const duty = this.deps.store.dutiesOf(companion.id).find((d) => d.on && !d.paused && d.when.kind === 'event' && d.when.event === event);
+    const duty = this.deps.store.dutiesOf(companion.id).find((d) => d.on && !d.paused && d.when.kind === 'event' && d.when.event === event && !d.when.schedule);
     if (!duty || this.workHoldOf(companion, 'duty')) return;
     void this.runDuty(companion.id, duty, 'run').catch((error: Error) => this.deps.log('warn', `Companion ${companion.name}: “${duty.name}” failed: ${error.message}`));
   }
@@ -2180,6 +2294,13 @@ export class Companions {
       this.cardsChanged(id);
     };
     switch (action) {
+      case 'retry': {
+        const { session, text } = JSON.parse(button!.arg ?? '{}') as CardRetry;
+        if (!this.reachesSession(companion, session)) throw new Error('That session is no longer in its projects.');
+        // You pressed it and its label showed the words: they go as yours. Its turn's end runs the duty again.
+        await this.deps.send(session, text);
+        return done();
+      }
       case 'later':
       case 'keep':
       case 'review':
@@ -2241,10 +2362,15 @@ export class Companions {
     return this.deps.store.cardsOf(id);
   }
 
+  /** What one of its cards shows of a session (`companions.cardParts`). */
+  cardParts(id: string, cardId: string): CardPart[] {
+    return this.deps.store.cardParts(id, cardId);
+  }
+
   /** Adds a card to its chat, and tells the windows and phones. */
-  addCard(companion: StoredCompanion, card: Omit<CompanionCard, 'id' | 'companionId' | 'at' | 'state' | 'items' | 'footer' | 'tokens'> & Partial<Pick<CompanionCard, 'items' | 'footer' | 'tokens' | 'state'>>): CompanionCard {
+  addCard(companion: StoredCompanion, card: Omit<CompanionCard, 'id' | 'companionId' | 'at' | 'state' | 'items' | 'footer' | 'tokens'> & Partial<Pick<CompanionCard, 'items' | 'footer' | 'tokens' | 'state'>>, parts: readonly CardPart[] = []): CompanionCard {
     const full: CompanionCard = { items: [], footer: null, tokens: null, state: 'open', ...card, id: randomUUID(), companionId: companion.id, at: this.deps.store.clock() };
-    this.deps.store.addCard(full);
+    this.deps.store.addCard(full, parts);
     this.cardsChanged(companion.id);
     return full;
   }
@@ -2937,13 +3063,16 @@ export class Companions {
   }
 
   private async message(companion: StoredCompanion, sessionId: string, args: Record<string, unknown>): Promise<OrchestratorToolResult> {
-    if (this.deps.links) return this.messageVia(companion, sessionId, args, this.deps.links);
-    const target = this.startedOf(companion, args.session);
+    // A session one of its open cards says waits: it may ask that one to try again too, though it didn't start it.
+    const waits = args.on_behalf_of_user === true ? undefined : this.waitingCards(companion.id).find((w) => w.retry.session === args.session)?.retry.session;
+    const waiting = waits && this.reachesSession(companion, waits) ? { id: waits, title: this.deps.session(waits)?.title || 'A session' } : null;
+    if (this.deps.links && !waiting) return this.messageVia(companion, sessionId, args, this.deps.links);
+    const target = waiting ?? this.startedOf(companion, args.session);
     if ('error' in target) return fail(target.error);
     const body = typeof args.text === 'string' ? args.text.trim() : '';
     if (!body) return fail('message_session needs a text.');
     if (claimsUserApproval(body)) return fail(CLAIMS_APPROVAL);
-    const projectRoot = this.deps.store.sessionsOf(companion.id).find((s) => s.sessionId === target.id)?.projectRoot ?? null;
+    const projectRoot = this.deps.store.sessionsOf(companion.id).find((s) => s.sessionId === target.id)?.projectRoot ?? this.deps.session(target.id)?.projectRoot ?? null;
     // A relayed approval: its own card (or rule) in place of the message's.
     let approval: AgentMessageApproval | undefined;
     if (args.on_behalf_of_user === true) {
@@ -3299,6 +3428,7 @@ export class Companions {
     if (ended !== 'stopped' && !this.ofSession(sessionId) && !this.deps.store.ownerOf(sessionId)) {
       const root = this.deps.session(sessionId)?.projectRoot ?? null;
       for (const companion of this.deps.store.list()) {
+        if (root && this.projectsOf(companion).some((p) => p.root === root) && this.sessionFinished(companion, sessionId)) continue;
         if (starter?.companionId === companion.id) this.dutyEvent(companion, 'job-finished');
         else if (root && this.projectsOf(companion).some((p) => p.root === root)) this.dutyEvent(companion, 'session-finished');
       }
