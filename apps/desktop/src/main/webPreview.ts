@@ -20,7 +20,20 @@ import { acceptsLocalCertificate, audibleHold, cookieOfSite, downloadFileName, f
 const keysToWindow = new Set<number>();
 
 /** What is typed while Chromium has given a page main pressed the keyboard, and the window hasn't given it back yet. */
-const heldKeys = new HeldKeys((contentsId) => Boolean(webContents.fromId(contentsId)?.focusedFrame));
+const heldKeys = new HeldKeys((contentsId, to) => {
+  const keeper = webContents.fromId(to);
+  return Boolean(webContents.fromId(contentsId)?.focusedFrame) || (keeper?.getType() === 'webview' && !keeper.focusedFrame);
+});
+/** Types this key in the page or window with that contents id, as the keyboard would. */
+const typeIn = (input: Electron.Input) => {
+  const key = keyForWindow(input);
+  return (to: number): void => {
+    const target = webContents.fromId(to);
+    if (!key || !target || target.isDestroyed()) return;
+    target.sendInputEvent({ type: key.type, keyCode: key.keyCode, modifiers: key.modifiers });
+    if (key.char) target.sendInputEvent({ type: 'char', keyCode: key.char, modifiers: key.modifiers });
+  };
+};
 /** The pages main pressed while someone was in the window. */
 const focusedPages = new FocusedPages(pageDebuggers);
 
@@ -396,6 +409,8 @@ export function installWebPreviewGuards(deps: WebPreviewGuardDeps): void {
     contents.on('did-navigate', () => addressFocus.delete(id));
     contents.on('before-input-event', (event, input) => {
       heldKeys.first(id);
+      // A shortcut is the window's, wherever it is typed.
+      if (!input.meta && !input.control && heldKeys.sendBetween((page) => guestOf(contents, page) !== null, typeIn(input))) return event.preventDefault();
       if (!addressFocus.has(id) || input.type !== 'keyDown' || !deps.browser()) return;
       const mod = process.platform === 'darwin' ? input.meta : input.control;
       if (!mod || input.shift || input.alt || input.key.toLowerCase() !== 'w') return;
@@ -702,13 +717,7 @@ function guardPage(host: WebContents, guest: WebContents, deps: WebPreviewGuardD
     // Meant for the page: in the window it would land in the message box, or run a shortcut.
     if (sentByMain()) return;
     heldKeys.first(guest.id);
-    const key = keyForWindow(input);
-    const pass = (to: number) => {
-      const target = webContents.fromId(to);
-      if (!key || !target || target.isDestroyed()) return;
-      target.sendInputEvent({ type: key.type, keyCode: key.keyCode, modifiers: key.modifiers });
-      if (key.char) target.sendInputEvent({ type: 'char', keyCode: key.char, modifiers: key.modifiers });
-    };
+    const pass = typeIn(input);
     if (heldKeys.send(guest.id, pass)) return event.preventDefault();
     // The window has the focus: what is typed here goes there, as the keyboard would if Chromium had moved it.
     if (keysToWindow.has(guest.id)) {

@@ -184,7 +184,9 @@ export async function runBrowserTypingStep(win: BrowserWindow, deps: BrowserAgen
       // Also right behind each press, while Chromium still has the keyboard with the page, and as soon as you have it again:
       // that key must not overtake the one before.
       const next = () => void ((yourPage ? !yourPage.focusedFrame : page.focusedFrame) && !done ? setImmediate(next) : type());
-      const pressed = (_event: unknown, mouse: Electron.MouseInputEvent) => mouse.type === 'mouseUp' && setImmediate(() => (type(), next()));
+      // On its way back to your page the keyboard is with neither page for a moment: a key typed then is yours too.
+      const between = () => void (page.focusedFrame && !done ? setImmediate(between) : (!yourPage!.focusedFrame && type(), next()));
+      const pressed = (_event: unknown, mouse: Electron.MouseInputEvent) => mouse.type === 'mouseUp' && setImmediate(() => (type(), yourPage ? between() : next()));
       page.on('before-mouse-event', pressed);
       const acting = (async () => {
         const said: BrowserToolResult[] = [await run('click', { ref: await refOf('button "Fruit"') })];

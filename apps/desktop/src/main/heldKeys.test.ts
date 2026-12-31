@@ -113,3 +113,27 @@ it('sends the keys of one page only, when the window hears of each on its way', 
   vi.advanceTimersByTime(600);
   expect(sent).toEqual(['a', 'a up', 'b', 'b up']);
 });
+
+it('keeps a key the window gets while the keyboard goes back to another page, behind the ones before it', () => {
+  const { has, held, sent, type } = setup();
+  const between = (key: string, pages = [7]) => held.sendBetween((page) => pages.includes(page), (to) => sent.push(`${key}>${to}`)) || void sent.push(key);
+  between('a');
+  held.hold(1, 7);
+  type(1, 'b');
+  between('c');
+  // Another window's key.
+  between('x', []);
+  expect(sent).toEqual(['a', 'x']);
+  has.keyboard = false;
+  held.first(7);
+  type(7, 'd');
+  expect(sent).toEqual(['a', 'x', 'b>7', 'c>7', 'd']);
+  // It has the keyboard back: the window's keys are its own again.
+  between('e');
+  // As they are for someone who goes there after a press.
+  has.keyboard = true;
+  held.hold(1, 7);
+  vi.advanceTimersByTime(100);
+  between('f');
+  expect(sent.slice(5)).toEqual(['e', 'f']);
+});

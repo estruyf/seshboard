@@ -2,6 +2,8 @@
 export const LOOK_MS = 500;
 /** How often a waiting key looks whether it can go. */
 const AGAIN_MS = 2;
+/** How long after a press a key in the window can still be meant for the page that gets the keyboard back. Nobody goes to the window and types there this fast. */
+const BETWEEN_MS = 100;
 
 /** Whose keyboard it is: another page of the window (its contents id), or null for the window's own document. */
 export type KeysFor = number | null;
@@ -14,15 +16,15 @@ export type KeysFor = number | null;
  * Telling them apart needs the window to say so; worth it once someone runs into it.
  */
 export class HeldKeys {
-  private readonly pages = new Map<number, { to: number; until: number; waiting: Array<(to: number) => void> }>();
+  private readonly pages = new Map<number, { to: number; at: number; until: number; waiting: Array<(to: number) => void> }>();
   private sending = false;
 
-  /** `holds`: the page still has the keyboard. */
-  constructor(private readonly holds: (contentsId: number) => boolean) {}
+  /** `away`: the pressed page still has the keyboard, or `to` is a page that doesn't have it back yet. */
+  constructor(private readonly away: (contentsId: number, to: number) => boolean) {}
 
   /** The page is pressed next. `to`: the contents id of the page or window that keeps the keyboard. */
   hold(contentsId: number, to: number): void {
-    this.pages.set(contentsId, { to, until: Date.now() + LOOK_MS, waiting: this.pages.get(contentsId)?.waiting ?? [] });
+    this.pages.set(contentsId, { to, at: Date.now(), until: Date.now() + LOOK_MS, waiting: this.pages.get(contentsId)?.waiting ?? [] });
   }
 
   /** Sends a key to who had the keyboard once they have it again, in the order typed. False when it is the page's own. */
@@ -32,11 +34,21 @@ export class HeldKeys {
     if (it.waiting.push(send) > 1) return true;
     const timer = setInterval(() => {
       const now = this.pages.get(contentsId);
-      if (now && this.holds(contentsId) && Date.now() <= now.until) return;
+      if (now && this.away(contentsId, now.to) && Date.now() <= now.until) return;
       clearInterval(timer);
       this.flush(contentsId);
     }, AGAIN_MS);
     return true;
+  }
+
+  /**
+   * The same for a key the window gets while the keyboard goes back to another of its pages (`inWindow`): Chromium takes
+   * it from the pressed page first, and for a moment (0.2 ms measured) neither has it. There the key would type nothing.
+   */
+  sendBetween(inWindow: (contentsId: number) => boolean, send: (to: number) => void): boolean {
+    if (this.sending) return false;
+    for (const [id, it] of this.pages) if (inWindow(it.to) && Date.now() - it.at < BETWEEN_MS && this.away(id, it.to)) return this.send(id, send);
+    return false;
   }
 
   /**
