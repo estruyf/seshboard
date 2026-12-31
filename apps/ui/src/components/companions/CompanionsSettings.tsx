@@ -24,7 +24,7 @@ import { basename, shortAge } from '../../lib/format.ts';
 import { Row } from './CompanionSettingsRow.tsx';
 import { SourcesRow } from './CompanionSources.tsx';
 import { DutiesSection } from './CompanionDuties.tsx';
-import { CompanionWorkSettings } from './CompanionWorkSettings.tsx';
+import { CompanionLimits, CompanionWorkSettings, useWork } from './CompanionWorkSettings.tsx';
 import { BodyPicker, ColorSelect, LookSegments, useOtherBodies, VoiceSelect, type LookChoice, SELECT_FIELD } from './CompanionLookFields.tsx';
 import { lookDraft, showsBody } from '../../state/companions.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
@@ -267,6 +267,7 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
   };
   const nameOf = (root: string) => projects.find((p) => p.root === root)?.name ?? basename(root);
   const index = useSectionIndex();
+  const work = useWork(companion);
 
   return (
     // Its own container: the rows stack their labels over the controls when the card is narrow (the panel).
@@ -380,16 +381,20 @@ function CompanionCard({ companion }: { companion: NamedCompanion }) {
         </SettingsSection>
 
         <SettingsSection id="how" index={index}>
-          <CompanionWorkSettings companion={companion} />
+          <CompanionWorkSettings companion={companion} state={work} />
         </SettingsSection>
 
         <SettingsSection id="duties" index={index}>
           <DutiesSection companion={companion} />
         </SettingsSection>
+
+        <SettingsSection id="limits" index={index}>
+          <CompanionLimits companion={companion} state={work} />
+        </SettingsSection>
       </div>
 
       {/* Its fields under Who it is and Projects save together: while one differs, a bar stays in view at the bottom of
-          the pane with Save, wherever you scrolled to. Reach, Rules and How it works apply at once. */}
+          the pane with Save, wherever you scrolled to. Reach, Rules, How it works and Limits apply at once. */}
       {(changed || error) && (
         <div className="overlay sticky bottom-3 z-10 mt-4 flex flex-wrap items-center gap-2 rounded-xl px-3 py-2" role="region" aria-label={`Unsaved changes to ${companion.name}`} data-companion-settings-unsaved>
           {error ? (
@@ -428,6 +433,8 @@ function useSectionIndex() {
   const bar = useRef<HTMLElement | null>(null);
   const sections = useRef(new Map<SettingsSectionId, HTMLElement>());
   const [active, setActive] = useState<SettingsSectionId>('who');
+  // The pill clicked last, until you scroll yourself: near the end of the page its section can't reach the top.
+  const jumped = useRef(-1);
   useEffect(() => {
     const scroller = scrollParent(bar.current);
     if (!scroller) return;
@@ -439,18 +446,25 @@ function useSectionIndex() {
       const stop = els[0] ? parseFloat(getComputedStyle(els[0]).scrollMarginTop) + 2 : 0;
       const line = Math.max((bar.current?.getBoundingClientRect().bottom ?? base) - base + 12, stop);
       const atEnd = scroller.scrollTop + scroller.clientHeight >= scroller.scrollHeight - 2;
-      const i = activeSectionOf(tops, line, atEnd && scroller.scrollTop > 0);
+      const i = activeSectionOf(tops, line, atEnd && scroller.scrollTop > 0, jumped.current);
       if (i >= 0) setActive(SETTINGS_SECTIONS[i]!.id);
     };
     update();
+    const own = () => (jumped.current = -1);
+    const byHand = ['wheel', 'pointerdown', 'keydown'] as const;
     scroller.addEventListener('scroll', update, { passive: true });
-    return () => scroller.removeEventListener('scroll', update);
+    for (const type of byHand) scroller.addEventListener(type, own, { passive: true });
+    return () => {
+      scroller.removeEventListener('scroll', update);
+      for (const type of byHand) scroller.removeEventListener(type, own);
+    };
   }, []);
   const register = (id: SettingsSectionId) => (el: HTMLElement | null) => {
     if (el) sections.current.set(id, el);
     else sections.current.delete(id);
   };
   const go = (id: SettingsSectionId) => {
+    jumped.current = SETTINGS_SECTIONS.findIndex((s) => s.id === id);
     setActive(id);
     sections.current.get(id)?.scrollIntoView({ block: 'start', behavior: 'smooth' });
   };
@@ -458,7 +472,7 @@ function useSectionIndex() {
 }
 type SectionIndexState = ReturnType<typeof useSectionIndex>;
 
-/** The sticky row of pills under the header: Profile · Reach · Rules · How it works · Duties. */
+/** The sticky row of pills under the header: Profile · Reach · Rules · How it works · Duties · Limits. */
 function SectionIndex({ index, counts }: { index: SectionIndexState; counts: { duties: number } }) {
   return (
     <nav ref={index.bar} aria-label="Sections" className="sticky top-0 z-20 -mx-1 flex flex-wrap gap-1.5 bg-bg px-1 py-2" data-companion-settings-index>

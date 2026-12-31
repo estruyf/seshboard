@@ -420,7 +420,7 @@ export async function runCompanionsStep(win: BrowserWindow, deps: CompanionsSmok
     await js(win, `document.querySelector('[role=menu] [data-companion-edit]').click()`);
     const settingsCard = `document.querySelector('[data-settings-page="companions"] [data-companion-settings]')`;
     if (!(await waitInPage(win, `!!${settingsCard}`, 5_000))) return 'Edit… did not open Settings › Companions';
-    if (!(await js(win, `${settingsCard}.querySelector('[data-companion-work]')?.dataset.companionWork === 'on-demand' && ${settingsCard}.querySelector('[data-companion-work-details]')?.dataset.companionWorkDetails === 'off'`))) return 'a new companion does not work On demand, with what is below greyed out, in Settings';
+    if (!(await js(win, `${settingsCard}.querySelector('[data-companion-work]')?.dataset.companionWork === 'on-demand' && ${settingsCard}.querySelector('[data-companion-work-details]')?.dataset.companionWorkDetails === 'off'`))) return 'a new companion does not work On demand, with the brief and events folded, in Settings';
     // Look: Plain initial and back, its header avatar following.
     await js(win, `${settingsCard}.querySelector('[data-companion-look-segments] [data-companion-appearance="initial"]').click()`);
     if (!(await waitInPage(win, `!!${settingsCard}.querySelector('[data-companion-avatar="initial"]') && !${settingsCard}.querySelector('[data-companion-body]')`, 3_000))) return 'Plain initial did not show the initial or still offers a body';
@@ -1570,7 +1570,7 @@ async function indexJumpChecks(win: BrowserWindow, deps: CompanionsSmoke, card: 
       win.setContentSize(w, h);
       await settle(win);
       const at = `${mode}, ${w}×${h}`;
-      for (const id of ['how', 'duties', 'who', 'duties']) {
+      for (const id of ['how', 'duties', 'who', 'limits', 'duties']) {
         await js(win, `${card}.querySelector('[data-companion-settings-index-pill="${id}"]').click()`);
         // The scroll is smooth: done once its place is the same on several frames in a row.
         await js(win, `new Promise((done) => { const s = ${scroller}; let last = -1, same = 0; const end = performance.now() + 3000; const tick = () => { same = s.scrollTop === last ? same + 1 : 0; last = s.scrollTop; if (same > 12 || performance.now() > end) done(); else requestAnimationFrame(tick); }; requestAnimationFrame(tick); })`);
@@ -1579,7 +1579,7 @@ async function indexJumpChecks(win: BrowserWindow, deps: CompanionsSmoke, card: 
         const seen = await js(win, `(() => { const s = ${scroller}.getBoundingClientRect(); const r = ${card}.querySelector('[data-companion-section="${id}"]').getBoundingClientRect(); return r.top >= s.top - 1 && r.top < s.bottom - 40; })()`);
         if (!seen) return `the ${id} pill did not bring its section into view (${at})`;
         const filled = await js(win, `${card}.querySelector('[data-companion-settings-index-pill][aria-current="true"]')?.dataset.companionSettingsIndexPill`);
-        if (id === 'duties' && filled !== id) return `the ${String(filled)} pill is filled once Duties is in view (${at})`;
+        if ((id === 'duties' || id === 'limits') && filled !== id) return `the ${String(filled)} pill is filled once ${id} is in view (${at})`;
       }
       await deps.shot(`companion-settings-duties-${mode}-${h}`);
       const back = await js(win, `(() => { const s = ${scroller}; s.scrollTop = 0; const r = ${card}.querySelector('[data-companion-settings-header]').getBoundingClientRect(); const box = s.getBoundingClientRect(); return s.scrollTop === 0 && r.top >= box.top && r.bottom <= box.bottom && Math.abs(box.bottom - innerHeight) < 2; })()`);
@@ -1597,8 +1597,8 @@ async function indexJumpChecks(win: BrowserWindow, deps: CompanionsSmoke, card: 
  * project) added through Add a source, with its status line; a duty from one sentence, its proposal's fields and
  * reasons, Try it now's card while the duty is not live yet, then Save; the brief through the stand-in agent, with its
  * card and the duty's line; an event on Do it (its rule allowed from its hint) with its did-on-its-own card and the log
- * entry; then each mode in turn: On demand greys out the brief and events only, its limits and duties still work, and
- * the duty in the brief says it waits and takes a time of its own.
+ * entry; then each mode in turn: On demand folds the brief and events to a line, its limits (a section under Duties) and duties still
+ * work, and the duty in the brief says it waits and takes a time of its own.
  */
 async function companionWorkChecks(win: BrowserWindow, deps: CompanionsSmoke, ctx: { name: string; row: string; ownId: string; projectPath: string }): Promise<string> {
   const skillDir = join(ctx.projectPath, '.claude', 'skills', 'smoke-notes');
@@ -1744,11 +1744,14 @@ async function companionWorkChecks(win: BrowserWindow, deps: CompanionsSmoke, ct
     if (!(await waitInPage(win, `${card}.querySelector('[data-companion-duty-status]')?.innerText.includes('1 overdue')`, 8_000))) return 'Run now on the duty left no result on its card';
 
     const duty = `${card}.querySelector('[data-companion-duty]')`;
-    // The three modes, each with its limits and duties to use. On demand greys out the brief and events alone.
+    // Limits in every mode: a section of its own under Duties, out of what the mode switches on, and usable.
+    const limitsPlaced = `(() => { const limits = ${card}.querySelector('[data-companion-section="limits"] [data-companion-limits]'); const duties = ${card}.querySelector('[data-companion-section="duties"]'); return !!limits && !limits.closest('[inert]') && !!limits.querySelector('[data-companion-limits-line]')?.innerText.includes('duties On demand') && !!(duties.compareDocumentPosition(limits) & Node.DOCUMENT_POSITION_FOLLOWING) && !${card}.querySelector('[data-companion-section="how"] [data-companion-limits]'); })()`;
+    // The three modes, each with its limits and duties to use. On demand folds the brief and events to a line.
     for (const mode of ['proactive', 'check-in'] as const) {
       await into('[data-companion-work]');
       await js(win, `${card}.querySelector('[data-companion-work-mode="${mode}"]').click()`);
       if (!(await waitInPage(win, `${card}.querySelector('[data-companion-work]')?.dataset.companionWork === '${mode}' && !${card}.querySelector('[data-companion-duty-own-time]')`, 5_000))) return `${mode} did not take, or its duty in the brief says it waits`;
+      if (!(await js(win, `${limitsPlaced} && !!${card}.querySelector('[data-companion-work-details="on"] [data-companion-brief]') && !!${card}.querySelector('[data-companion-work-details="on"] [data-companion-wakes-on]')`))) return `under ${mode}, Limits is not its own section under Duties, or Brief and Wakes on are not together`;
       await into('[data-companion-work-mode="proactive"]');
       await deps.shotBoth(`companion-mode-${mode}`);
       await into('[data-companion-duties]');
@@ -1756,8 +1759,10 @@ async function companionWorkChecks(win: BrowserWindow, deps: CompanionsSmoke, ct
     }
     await into('[data-companion-work]');
     await js(win, `${card}.querySelector('[data-companion-work-mode="on-demand"]').click()`);
-    if (!(await waitInPage(win, `${card}.querySelector('[data-companion-work]')?.dataset.companionWork === 'on-demand' && ${card}.querySelector('[data-companion-work-details]')?.dataset.companionWorkDetails === 'off' && ${card}.querySelector('[data-companion-work-details]').inert && !!${card}.querySelector('[data-companion-work-details] [data-companion-wakes-on]') && !!${card}.querySelector('[data-companion-work-off-line]')`, 5_000))) return 'On demand did not grey out the brief and events';
-    if (!(await js(win, `['[data-companion-limits]', '[data-companion-duties]', '[data-companion-duty-add]'].every((s) => ${card}.querySelector(s) && !${card}.querySelector(s).closest('[inert]'))`))) return 'On demand greyed out the limits or the duties';
+    if (!(await waitInPage(win, `${card}.querySelector('[data-companion-work]')?.dataset.companionWork === 'on-demand' && ${card}.querySelector('[data-companion-work-details]')?.dataset.companionWorkDetails === 'off' && !${card}.querySelector('[data-companion-brief]') && !${card}.querySelector('[data-companion-wakes-on]') && ${card}.querySelector('[data-companion-work-off-line]')?.innerText.startsWith('The brief and events are off')`, 5_000))) return 'On demand did not fold the brief and events to a line';
+    if (!(await js(win, limitsPlaced))) return 'On demand, Limits is not its own section under Duties, or can not be used';
+    await into('[data-companion-limits]');
+    await deps.shotBoth('companion-mode-on-demand-limits');
     await into('[data-companion-work-mode="proactive"]');
     await deps.shotBoth('companion-settings-how');
     await into('[data-companion-duties]');
@@ -1792,7 +1797,7 @@ async function companionWorkChecks(win: BrowserWindow, deps: CompanionsSmoke, ct
     await deps.shotBoth('companion-duty-answer');
     const did = `${chat}?.querySelector('[data-companion-card="did"]')`;
     if (!(await waitInPage(win, `(${scrollExpr(chat, 'end')}, !!${did} && !!${did}.querySelector('[data-companion-card-action="undo"]') && !!${did}.querySelector('[data-companion-card-action="stop"]'))`, 5_000))) return 'the did-on-its-own card with Undo and Stop doing this is not in its chat';
-    return `ok: Settings read Who it is, Where it works, What it may do, How it works for you and Duties with a sticky index; Proactive took and the header said it; its Limits were all off with used today, and Wake-ups went on and off; Add a source offered Reload skills and Add anyway for a skill it could not find, listed the skills for / all on screen as a combobox, ↓ and ↑ moved and wrapped, Escape closed only the list, Enter picked the made-up /smoke-notes for /smoke and its line said Works; one sentence proposed a duty In the brief with /smoke-notes and Tell me, each with why, Try it now showed its card while the duty was not live, and Save made it live; its card's Edit opened the form at What to do and its When chip at When, and with its skill gone, Pick another skill opened the picker with /smoke-notes and why; Do it on an event showed → push to dev and a hint whose Allow set the rule, and the event left a did-on-its-own card with Undo and an entry in the log; Run it now wrote the brief with its card and "Duties: ${dutyName}, nothing new"; On demand greyed out the brief and events only, its limits and duties still worked, and the duty in the brief said it waits and took a time of its own`;
+    return `ok: Settings read Who it is, Where it works, What it may do, How it works for you, Duties and Limits with a sticky index; Proactive took and the header said it; its Limits were all off with used today, and Wake-ups went on and off; Add a source offered Reload skills and Add anyway for a skill it could not find, listed the skills for / all on screen as a combobox, ↓ and ↑ moved and wrapped, Escape closed only the list, Enter picked the made-up /smoke-notes for /smoke and its line said Works; one sentence proposed a duty In the brief with /smoke-notes and Tell me, each with why, Try it now showed its card while the duty was not live, and Save made it live; its card's Edit opened the form at What to do and its When chip at When, and with its skill gone, Pick another skill opened the picker with /smoke-notes and why; Do it on an event showed → push to dev and a hint whose Allow set the rule, and the event left a did-on-its-own card with Undo and an entry in the log; Run it now wrote the brief with its card and "Duties: ${dutyName}, nothing new"; On demand folded the brief and events to a line, its limits stayed a section under Duties in each mode, and the duty in the brief said it waits and took a time of its own`;
   } finally {
     rmSync(join(ctx.projectPath, '.claude'), { recursive: true, force: true });
     await js(win, `document.querySelector('[data-close-settings]')?.click()`).catch(() => {});

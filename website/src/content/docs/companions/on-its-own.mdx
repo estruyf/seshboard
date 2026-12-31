@@ -10,7 +10,7 @@ import Related from '../../../components/Related.astro';
 
 A [companion](/companions/overview/) can do more than answer you. It can give you a brief in the morning, tell you when the same check fails twice, or go through your mail each day at nine. You choose how far it goes.
 
-Find all of this in **Settings › Companions**, on the companion's page, under **How it works for you** and **Duties**. Changes apply at once.
+Find all of this in **Settings › Companions**, on the companion's page, under **How it works for you**, **Duties** and **Limits**. Changes apply at once.
 
 ## How it works for you
 
@@ -20,7 +20,7 @@ Find all of this in **Settings › Companions**, on the companion's page, under 
 | **Check in** | Brings you a daily brief and tells you about events. Asks, never starts anything. |
 | **Proactive** | Like Check in, and acts on what it finds, within its [rules](/companions/overview/#what-it-may-do). |
 
-Under **On demand**, the brief and events are off. Duties run in every choice, each while its own switch is on, and the [limits](#limits) hold them. A paused companion runs nothing.
+Under **On demand**, the brief and events are off, and one line says what **Check in** or **Proactive** turns on. Duties run in every choice, each while its own switch is on, and the [limits](#limits) hold them. A paused companion runs nothing.
 
 **Check in** and **Proactive** work with a companion on Claude Code, GitHub Copilot, OpenAI Codex or Mistral Vibe. They are off for one on Google Antigravity, because its own settings can let tools run without asking. That companion works **On demand**, and can't run duties yet.
 
@@ -123,7 +123,7 @@ Reading a source sends what it reads to the model. Add only what the companion n
 
 ## Limits
 
-All limits are off at first. Turn on what you want:
+Limits count for the brief, wake-ups and duties, also for duties **On demand**. They are off at first. Turn on what you want:
 
 - **Quiet hours:** from 20:00 to 07:00, and weekends if you like. Nothing wakes it then.
 - **Wake-ups:** at most a number a day, for events and duties. The brief doesn't count.

@@ -6533,12 +6533,12 @@
     },
     {
       "id": "feature:companion-look",
-      "name": "How a companion works for you: On demand (when you message it, and on its duties), Check in (a daily brief and a card for each event; it asks, never starts anything) or Proactive (it also acts on what it finds, within its rules). The brief runs on the days and time you pick and is one message with cards for what needs you today and how each duty went; a skipped brief says why with Run it now. Wakes on: a job in To follow up too long, the same CI step failing twice, new pull requests from others, commits since the last beta, a failed trigger or schedule, an unanswered question, each Tell me or Do it (Check in is locked to Tell me; Do it shows the rule it needs with Allow). Limits: quiet hours, wake-ups and tokens a day; old background looks move over",
+      "name": "How a companion works for you: On demand (when you message it, and on its duties), Check in (a daily brief and a card for each event; it asks, never starts anything) or Proactive (it also acts on what it finds, within its rules). The brief runs on the days and time you pick and is one message with cards for what needs you today and how each duty went; a skipped brief says why with Run it now. Wakes on: a job in To follow up too long, the same CI step failing twice, new pull requests from others, commits since the last beta, a failed trigger or schedule, an unanswered question, each Tell me or Do it (Check in is locked to Tell me; Do it shows the rule it needs with Allow). On demand folds the brief and events to one line. Limits, a part of its own under Duties, count for the brief, wake-ups and duties in every mode: quiet hours, wake-ups and tokens a day; old background looks move over",
       "page": "companions/on-its-own"
     },
     {
       "id": "feature:companion-settings-sections",
-      "name": "Settings › Companions › <name> in five parts with a sticky index (Profile · Reach · Rules · How it works · Duties): its face, a status line (\"Working · 3 jobs · Proactive · next brief tomorrow 08:30\") and On/Off on top; labels stack over controls in a narrow panel",
+      "name": "Settings › Companions › <name> in six parts with a sticky index (Profile · Reach · Rules · How it works · Duties · Limits): its face, a status line (\"Working · 3 jobs · Proactive · next brief tomorrow 08:30\") and On/Off on top; labels stack over controls in a narrow panel",
       "page": "companions/overview"
     },
     {

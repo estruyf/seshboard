@@ -1,4 +1,4 @@
-import { panelStateLine, type AvatarState } from '@seshboard/protocol/client';
+import { panelStateLine, WAKE_EVENTS, whenLine, type AvatarState, type CompanionWork } from '@seshboard/protocol/client';
 
 /*
  * Settings › Companions › <name> (#424, boards 11, 12, 16): the page's sections and its sticky index, and the status
@@ -12,22 +12,34 @@ export const SETTINGS_SECTIONS = [
   { id: 'may', pill: 'Rules', title: 'What it may do' },
   { id: 'how', pill: 'How it works', title: 'How it works for you' },
   { id: 'duties', pill: 'Duties', title: 'Duties' },
+  { id: 'limits', pill: 'Limits', title: 'Limits' },
 ] as const;
 export type SettingsSectionId = (typeof SETTINGS_SECTIONS)[number]['id'];
 
 /**
  * The section whose pill is filled: the last one whose top has passed `line` (the index's bottom, plus a little), or
  * the last section once the page is scrolled to its end (a short last section never reaches the line). `tops` are the
- * sections' tops in the scroller's own coordinates, in order.
+ * sections' tops in the scroller's own coordinates, in order. `jumped` is the section whose pill you clicked last: at the
+ * end of the page, the short sections there can't reach the line, so the one you picked stays filled.
  */
-export function activeSectionOf(tops: readonly number[], line: number, atEnd: boolean): number {
+export function activeSectionOf(tops: readonly number[], line: number, atEnd: boolean, jumped = -1): number {
   if (!tops.length) return -1;
-  if (atEnd) return tops.length - 1;
   let active = 0;
   tops.forEach((top, i) => {
     if (top <= line) active = i;
   });
-  return active;
+  if (!atEnd) return active;
+  return jumped >= active && jumped < tops.length ? jumped : tops.length - 1;
+}
+
+/**
+ * What the mode leaves off under On demand, in one line, with what turns it on again: "The brief and events are off.
+ * Check in or Proactive turns them on: a brief weekdays at 08:30 and 4 events."
+ */
+export function offLine(work: Pick<CompanionWork, 'brief' | 'events'>): string {
+  const when = whenLine({ kind: 'at', rule: work.brief }, work.brief);
+  const events = WAKE_EVENTS.filter((e) => work.events[e].on).length;
+  return `The brief and events are off. Check in or Proactive turns them on: a brief ${when[0]!.toLowerCase()}${when.slice(1)} and ${events === 0 ? 'no events' : events === 1 ? '1 event' : `${events} events`}.`;
 }
 
 /**
