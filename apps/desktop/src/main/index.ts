@@ -9612,7 +9612,10 @@ async function syncSchedules(win: BrowserWindow): Promise<string> {
   if (!(await d.wait(row(theirs), 5_000))) return 'the schedule left Upcoming after the editor';
 
   if (!(await menu(theirs, '[data-schedule-menu-move]'))) return 'the row menu has no Run on this computer';
-  if (!(await d.wait(`${d.has('[data-schedule-moved-toast]')} && !${row(theirs)}.dataset.scheduleElsewhere && ${d.has(`[data-upcoming-run^="${theirs}@"]`)}`, 30_000))) return `Run on this computer did not move it here: ${String(await d.js(`${row(theirs)}?.innerText ?? ''`))}`;
+  // The toast shows at once and goes after five seconds; the move counts once the sync has it, which can take longer. So
+  // one after the other, and the toast by its name: the one for the question above can still be there.
+  if (!(await d.wait(`[...document.querySelectorAll('[data-schedule-moved-toast]')].some((t) => t.textContent.includes('Smoke: runs on the PC runs on this computer'))`, 5_000))) return 'Run on this computer did not say so in a toast';
+  if (!(await d.wait(`!${row(theirs)}.dataset.scheduleElsewhere && ${d.has(`[data-upcoming-run^="${theirs}@"]`)}`, 30_000))) return `Run on this computer did not move it here: ${String(await d.js(`${row(theirs)}?.innerText ?? ''`))}`;
   const shared = items().find((i) => i.id === `shared-schedule/${theirs}`);
   const to = (JSON.parse(shared?.files['shared.json'] ?? '{}') as { places?: Array<{ to: { id?: string } }> }).places;
   if (!to || to[0]?.to.id === 'smoke-other-device' || to[1]?.to.id !== 'smoke-other-device') return `the move is not in the repository: ${JSON.stringify(to)}`;
