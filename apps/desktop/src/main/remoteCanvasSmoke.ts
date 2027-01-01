@@ -76,6 +76,31 @@ export async function runRemoteCanvasStep(win: BrowserWindow, computerId: string
     if (!(await waitThere(`Number(document.getElementById('count').textContent) === ${before + 1}`))) return 'its button changed nothing on that computer';
     await deps.shotBoth('remote-canvas-panel');
 
+    // Its page has the app's own background: a line sets it apart from the chat over the full height, where you drag to
+    // resize, except at Full.
+    const edge = `(() => {
+      const aside = document.querySelector('${panel}');
+      const style = getComputedStyle(aside);
+      const box = aside.getBoundingClientRect();
+      const row = aside.parentElement.getBoundingClientRect();
+      const line = parseFloat(style.borderLeftWidth) > 0 && style.borderLeftStyle === 'solid' && style.borderLeftColor !== getComputedStyle(document.body).backgroundColor;
+      const inside = document.querySelector('${panel} [data-remote-canvas-slot]').getBoundingClientRect().left >= box.left + parseFloat(style.borderLeftWidth);
+      const handle = aside.querySelector('[data-panel-resize]')?.getBoundingClientRect();
+      return !line ? 'none' : !handle || handle.left > box.left || handle.right <= box.left ? 'not where you resize' : !inside ? 'under the page' : Math.abs(box.height - row.height) > 1 ? 'not the full height' : 'line';
+    })()`;
+    const resize = async (size: string) => {
+      const seen = (selector: string) => `[...document.querySelectorAll('${selector}')].find((b) => b.checkVisibility())`;
+      const option = seen(`${panel} [data-panel-size="${size}"], [role="menu"] [data-panel-size="${size}"]`);
+      if (!(await js(`!!${option}`))) await js(`${seen(`${panel} [data-panel-size-menu]`)}?.click()`);
+      if (!(await waitInPage(win, `!!${option}`, 2_000))) return false;
+      await js(`${option}.click()`);
+      return true;
+    };
+    for (const [size, want] of [['half', 'line'], ['full', 'none'], ['side', 'line']] as const) {
+      if (!(await resize(size))) return `the canvas's panel has no ${size} size`;
+      if (!(await waitInPage(win, `${edge} === '${want}'`, 3_000))) return `at ${size}, the edge between the chat and the canvas is: ${await js(edge)}, not: ${want}`;
+    }
+
     const out = (await there(tryOut(forbidden.port))) as Record<string, string>;
     const leaked = Object.entries(out).filter(([, how]) => how !== 'refused').map(([way]) => way);
     if (leaked.length || forbidden.hits()) return `the canvas reached another server of this computer (${leaked.join(', ')}, ${forbidden.hits()} requests)`;
