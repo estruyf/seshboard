@@ -5,6 +5,7 @@ import { useEngineConnection } from '../../engine/useEngine.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
 import { useSessions } from '../../state/sessionsStore.ts';
 import { useWhy } from '../../state/whyStore.ts';
+import { PANEL_EDGE } from '../transcript/PanelSize.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Notice } from '../ui/Notice.tsx';
 import { SectionHeader } from '../ui/SectionHeader.tsx';
@@ -48,7 +49,7 @@ export function WhyPanel({ request, cwd }: { request: PermissionRequest; cwd: st
   const why = result?.status === 'done' ? result.why : null;
   const agent = useAgentName(request.sessionId);
   return (
-    <aside aria-label={`Why ${midSentence(agent)} asks`} className="flex w-80 max-w-[85%] min-w-0 shrink-0 flex-col bg-sidebar forced-colors:border-l" data-why-panel>
+    <aside aria-label={`Why ${midSentence(agent)} asks`} className={`flex w-80 max-w-[85%] min-w-0 shrink-0 flex-col bg-sidebar ${PANEL_EDGE}`} data-why-panel>
       <div className="edge-b flex h-10 shrink-0 items-center gap-2 px-3" data-scrolled={!edge.atTop || undefined}>
         <h2 className="min-w-0 flex-1 truncate text-ui font-semibold">Why {midSentence(agent)} asks</h2>
         <Button variant="quiet" size="sm" iconOnly icon={<X size={14} aria-hidden />} kbd="Esc" aria-label="Close" onClick={() => useWhy.getState().close()} data-why-close />

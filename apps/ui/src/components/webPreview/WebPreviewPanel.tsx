@@ -5,6 +5,7 @@ import { popOutBrowser } from '../../state/browserWindow.ts';
 import { usePreferences } from '../../state/preferencesStore.ts';
 import { useWebPreview, type PanelWeb } from '../../state/webPreviewStore.ts';
 import { ASK_MAX_SHARE, ASK_MIN_WIDTH, askWidthForKey } from '../ask/askWidth.ts';
+import { sidePanelClass } from '../transcript/PanelSize.tsx';
 import { Button } from '../ui/Button.tsx';
 import { BackToConversation, BrowserPane, NARROW_HIDDEN, PanelSize } from './BrowserPane.tsx';
 import type { ServerOffer } from './serverOffers.ts';
@@ -74,7 +75,7 @@ export function WebPreviewPanel({ sessionId, web, offers, width, onWidth, tabs }
       aria-label={browser ? 'Browser' : 'Web preview'}
       tabIndex={-1}
       onKeyDown={onKey}
-      className={full ? 'relative flex min-w-0 flex-1 flex-col bg-sidebar outline-none' : 'relative flex max-w-[min(85%,calc(100%-27.5rem))] min-w-0 shrink-0 flex-col bg-sidebar outline-none forced-colors:border-l'}
+      className={sidePanelClass(full)}
       style={full ? undefined : { width }}
       data-web-preview=""
       data-web-preview-full={full ? '' : undefined}

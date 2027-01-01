@@ -1,5 +1,5 @@
 import { trashName } from '../../lib/platform.ts';
-import { PanelSize } from '../transcript/PanelSize.tsx';
+import { PanelSize, sidePanelClass } from '../transcript/PanelSize.tsx';
 import { useThemes } from '../../state/themeStore.ts';
 import { languageFromPath } from '../../lib/highlight.ts';
 import { useHighlightedLines } from '../transcript/useHighlightedLines.ts';
@@ -486,9 +486,8 @@ export const ChangesPanel = memo(function ChangesPanel({
     <aside
       aria-label="Changes"
       // Expanded, it fills the session view; otherwise its own width, leaving the conversation some room in a narrow pane.
-      // The sidebar's darker surface sets it apart from the conversation, without a line (it comes back in high contrast).
       // `code-pane`: the diffs sit on their own surface, apart from the panel around them.
-      className={`code-pane relative flex min-w-0 flex-col bg-sidebar forced-colors:border-l ${expanded ? 'flex-1' : 'max-w-[min(85%,calc(100%-27.5rem))] shrink-0'}`}
+      className={`code-pane ${sidePanelClass(expanded)}`}
       style={expanded ? undefined : { width }}
       data-changes-panel
       data-changes-expanded={expanded}

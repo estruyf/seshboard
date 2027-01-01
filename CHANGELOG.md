@@ -85,6 +85,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **You can see where the chat ends and a panel begins.** A canvas in the same colour as the chat, here or from another computer, ran straight into it. Every panel beside the chat now has a thin line along its full height, where you drag to resize it: canvases, the browser, Files, Changes, Ask, the terminal, a thread and the others. At Full the line is gone.
 - **A message on your phone no longer covers what you opened.** Mark a session as done and open **Canvases**, and "Done" with **Undo** now sits above the list, not over it. The same goes for every other sheet, the menu, a canvas and the message box in a chat, also in a companion's own app. **Undo** stays there for its full time, and a sheet's close button is now on the same line as its title.
 - **Simple chat's bubbles line up.** A companion's question was wider than its messages. Every bubble now has the same largest width, also in its own window, on another computer and on your phone. When your answer isn't right under a question, the question now shows it with a check mark, or says it was closed without one.
 - **The top stays put in the remote app and in a companion's own app.** The header of a chat or a canvas no longer scrolls away with a long conversation behind it, and no scrollbar shows beside it. On iOS 27, every screen now has the solid bar at the top that keeps the iPhone's blur away. A canvas also stays above the keyboard while you type in it.

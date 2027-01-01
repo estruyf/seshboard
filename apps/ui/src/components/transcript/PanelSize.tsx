@@ -140,6 +140,13 @@ export function PanelResizeEdge({ width, onWidth, label }: { width: number; onWi
   );
 }
 
-/** A panel on the right: its own width beside the conversation, or the whole session area at Full. */
+/**
+ * The line where a panel on the right meets the conversation, over its full height. Its surface alone doesn't set it
+ * apart: what a panel shows can cover it in the conversation's own colour (a canvas, a web page, a thread). Every such
+ * panel takes it from here, only while it is beside the conversation (never at Full, or as a sheet: styles.css).
+ */
+export const PANEL_EDGE = 'border-l border-border';
+
+/** A panel on the right: its own width beside the conversation, with its edge, or the whole session area at Full. */
 export const sidePanelClass = (full: boolean): string =>
-  full ? 'relative flex min-w-0 flex-1 flex-col bg-sidebar outline-none' : 'relative flex max-w-[min(85%,calc(100%-27.5rem))] min-w-0 shrink-0 flex-col bg-sidebar outline-none forced-colors:border-l';
+  full ? 'relative flex min-w-0 flex-1 flex-col bg-sidebar outline-none' : `relative flex max-w-[min(85%,calc(100%-27.5rem))] min-w-0 shrink-0 flex-col bg-sidebar outline-none ${PANEL_EDGE}`;

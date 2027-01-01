@@ -1111,6 +1111,8 @@ html[data-keyboard-nav] [data-prompt-mark]:focus-visible {
 [data-narrow-panel] > aside {
   width: 100% !important;
   max-width: 100%;
+  /* Nothing beside it to be set apart from (PANEL_EDGE). */
+  border-left-width: 0;
 }
 
 /*
