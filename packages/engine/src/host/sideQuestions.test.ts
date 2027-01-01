@@ -9,14 +9,16 @@ import { ASK_THREADS_KEPT, threadTitle, type AskEvent } from '@seshboard/protoco
 import { openCacheDatabase, type CacheDatabase } from '../db/database.ts';
 import { migrations } from '../db/migrations.ts';
 import { breakdown } from '../usage/usageQuery.ts';
+import { removeDir } from '../util/removeDir.ts';
 import { Asker, askPrompt, AskStore, GIT_CONFIG_REASON, isReadGit, isReadOnlyTool, READ_ONLY_REASON, repoConfigRunsPrograms, refusalFor, readUsage, stubAnswer, sumByModel, type AskResult, type AskText } from './sideQuestions.ts';
 
 const dirs: string[] = [];
 const caches: CacheDatabase[] = [];
-afterEach(() => {
+afterEach(async () => {
   // Closed first: Windows won't delete a folder with an open database in it.
   caches.splice(0).forEach((c) => c.close());
-  dirs.splice(0).forEach((d) => rmSync(d, { recursive: true, force: true }));
+  // Nor one a git still runs in: the check answers at the first git that fails, while the one next to it is still ending.
+  await Promise.all(dirs.splice(0).map((d) => removeDir(d)));
 });
 const cachePath = () => {
   const dir = mkdtempSync(join(tmpdir(), 'seshboard-ask-'));
