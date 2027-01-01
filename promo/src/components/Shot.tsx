@@ -6,8 +6,8 @@ import { fit, Framed, Rect } from './Framed';
 
 /// Where the window's own traffic lights sit, in points. They aren't in a capture (macOS draws them over the page),
 /// so a crop that includes the window's top-left corner draws them back where the app leaves room for them, as the
-/// README's framed screenshots do. Seshboard puts them at (16, 18); VS Code centres them in its 35pt title bar.
-export const LIGHTS = { switchboard: { x: 16, y: 18 }, code: { x: 13, y: 12 } } as const;
+/// README's framed screenshots do. Seshboard centres them in its 40pt title bar, at (16, 13); VS Code centres them in its 35pt title bar.
+export const LIGHTS = { seshboard: { x: 16, y: 13 }, code: { x: 13, y: 12 } } as const;
 
 const Lights: React.FC<{ at: { x: number; y: number } }> = ({ at }) => (
   <>
@@ -50,7 +50,7 @@ export const Window: React.FC<{
   scale?: number;
   dim?: number;
   children: React.ReactNode;
-}> = ({ box, rect, lights = LIGHTS.switchboard, enter = 0, from = 1, scale = 1, dim = 0, children }) => {
+}> = ({ box, rect, lights = LIGHTS.seshboard, enter = 0, from = 1, scale = 1, dim = 0, children }) => {
   const p = useEntrance(enter ?? -100);
   const tilt = 1 - p;
   // The corner radius of a macOS window, at the scale the window is shown.
@@ -114,6 +114,13 @@ export const lengthOf = (name: string): number => {
   const entry = (MANIFEST as Record<string, { frames: number } | undefined>)[name];
   if (!entry) throw new Error(`no clip "${name}" in public/clips.json: run npm run capture`);
   return entry.frames;
+};
+
+/// The recording frame something happened on, written down by the capture (`mark` in scripts/capture.mjs).
+export const markOf = (name: string, mark: string): number => {
+  const at = (MANIFEST as unknown as Record<string, { marks?: Record<string, number> } | undefined>)[name]?.marks?.[mark];
+  if (at === undefined) throw new Error(`no mark "${mark}" on clip "${name}" in public/clips.json: run npm run capture`);
+  return at;
 };
 
 /// The composition frame (within the shot) on which recording frame `at` shows, for a beat cut this way. Caption

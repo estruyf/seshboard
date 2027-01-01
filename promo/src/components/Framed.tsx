@@ -27,6 +27,12 @@ export const move =
   (frame: number): Rect =>
     between(a, b, interpolate(frame, [from, to], [0, 1], { extrapolateLeft: 'clamp', extrapolateRight: 'clamp', easing: Easing.bezier(0.65, 0, 0.35, 1) }));
 
+/// A camera that goes through several crops of one aspect: each leg eases to `to` over [start, end].
+export const path =
+  (first: Rect, legs: Array<{ to: Rect; start: number; end: number }>) =>
+  (frame: number): Rect =>
+    legs.reduce((at, leg) => (frame <= leg.start ? at : move(at, leg.to, leg.start, leg.end)(frame)), first);
+
 /// The largest box of this aspect inside `maxW` x `maxH`.
 export const fit = (ratio: number, maxW: number, maxH: number) => {
   const byHeight = { w: maxH * ratio, h: maxH };
