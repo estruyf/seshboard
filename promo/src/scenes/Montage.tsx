@@ -51,7 +51,8 @@ export const Montage: React.FC = () => {
       {MONTAGE.map((item, i) => {
         const start = i * MONTAGE_STEP;
         // How many windows have landed on top of this one since: each pushes it back a step.
-        const above = interpolate(frame, [start + MONTAGE_STEP, start + MONTAGE_STEP + 16, start + 2 * MONTAGE_STEP, start + 2 * MONTAGE_STEP + 16], [0, 1, 1, 2], ease);
+        // Nothing lands on the last one.
+        const above = i === MONTAGE.length - 1 ? 0 : interpolate(frame, [start + MONTAGE_STEP, start + MONTAGE_STEP + 16, start + 2 * MONTAGE_STEP, start + 2 * MONTAGE_STEP + 16], [0, 1, 1, 2], ease);
         if (above >= 2) return null;
         return (
           <Sequence key={item.shot} from={start} layout="none">

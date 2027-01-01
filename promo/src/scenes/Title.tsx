@@ -43,7 +43,7 @@ export const Title: React.FC = () => {
         </div>
         <div style={{ ...line(22), marginTop: 34, fontSize: 132, fontWeight: 800, letterSpacing: -4.5, color: T.bright }}>Seshboard</div>
         <div style={{ ...line(34), marginTop: 6, fontSize: 40, fontWeight: 500, letterSpacing: -0.6, color: T.text }}>
-          All your Claude Code sessions, in one window.
+          All your AI sessions and tools, in one window.
         </div>
       </div>
     </AbsoluteFill>

@@ -121,18 +121,15 @@ export async function sizeWindow(app, size = VIEWPORT) {
   }, size);
 }
 
-/// Where the demo home is built. Seshboard shortens paths to `~/…` only under
-/// `/Users/<name>`, so a home in the temporary folder shows every project as
-/// `/private/var/folders/2d/…/Developer/acme-store`. `/Users/Shared` is the one
-/// folder of that shape anyone can write to; the demo only adds these entries to
-/// it, refuses to start if one is already there, and takes them away again.
-export const DEMO_HOME = '/Users/Shared';
-/// What the demo puts in it: the world itself, and what VS Code writes to a home folder on its first start.
-const DEMO_ENTRIES = ['.claude', '.claude-work', '.local', 'Developer', '.vscode', '.vscode-shared'];
+/// Where the demo home is built: one folder of its own, made for the run and removed after it. In `/Users/Shared`
+/// because a project's Worktrees tab only shortens paths to `~/…` under `/Users/<name>`: in the temporary folder, its
+/// main checkout would read `/private/var/folders/…`.
+const DEMO_HOME = '/Users/Shared/demo';
 
-function removeDemoHome() {
-  for (const name of DEMO_ENTRIES) rmSync(join(DEMO_HOME, name), { recursive: true, force: true });
-}
+/// The environment of everything the capture starts: what a program needs to run, and nothing else. The shell this is
+/// started from can carry tokens, and a Claude Code session's own variables.
+const KEPT_ENV = ['PATH', 'TMPDIR', 'LANG', 'LC_ALL', 'SHELL', 'TERM', '__CF_USER_TEXT_ENCODING'];
+const demoEnv = (home) => ({ ...Object.fromEntries(KEPT_ENV.filter((k) => process.env[k]).map((k) => [k, process.env[k]])), HOME: home, USER: 'you', LOGNAME: 'you' });
 
 const git = (cwd, args, env = {}) =>
   execFileSync('git', ['-c', 'user.name=Demo', '-c', 'user.email=demo@example.com', '-c', 'commit.gpgsign=false', ...args], { cwd, stdio: 'ignore', env: { ...process.env, ...env } });
@@ -178,9 +175,11 @@ function addWorktrees(repo) {
 
 /** Builds the demo world and opens Seshboard in it. `stop()` closes both. */
 export async function openApp({ scheme = 'dark' } = {}) {
-  const taken = DEMO_ENTRIES.filter((name) => existsSync(join(DEMO_HOME, name)));
-  if (taken.length) {
-    throw new Error(`${taken.map((n) => join(DEMO_HOME, n)).join(', ')} already exist${taken.length === 1 ? 's' : ''}. Remove ${taken.length === 1 ? 'it' : 'them'} if a capture left ${taken.length === 1 ? 'it' : 'them'} behind.`);
+  // Fails when the folder is there already, so the run never writes into, or removes, one it didn't make.
+  try {
+    mkdirSync(DEMO_HOME);
+  } catch {
+    throw new Error(`${DEMO_HOME} already exists. If a capture left it behind, move it to the Trash first.`);
   }
   const world = createDemoWorld(DEMO_HOME);
   addWorktrees(join(world.home, 'Developer', 'acme-store'));
@@ -196,15 +195,14 @@ export async function openApp({ scheme = 'dark' } = {}) {
 
   const electronPath = createRequire(join(APP_DIR, 'package.json'))('electron');
   // Set inside VS Code's terminal, where it would start Electron as plain Node.
-  const { ELECTRON_RUN_AS_NODE: _, ...env } = process.env;
   let app = null;
   const stop = async () => {
     await app?.close().catch(() => {});
     world.stop();
-    removeDemoHome();
+    rmSync(world.home, { recursive: true, force: true });
     rmSync(dataDir, { recursive: true, force: true });
   };
-  // Ctrl-C mid-capture still takes the demo folders out of /Users/Shared.
+  // Ctrl-C mid-capture still takes the demo folders away.
   process.once('SIGINT', () => void stop().then(() => process.exit(130)));
   try {
     app = await electron.launch({
@@ -212,10 +210,22 @@ export async function openApp({ scheme = 'dark' } = {}) {
       // --use-mock-keychain: HOME is the demo folder, where macOS finds no login keychain; never ask it for one.
       args: [APP_DIR, '--force-device-scale-factor=2', '--force-color-profile=srgb', '--use-mock-keychain', ...KEEP_PAINTING],
       env: {
-        ...env,
-        HOME: world.home,
+        ...demoEnv(world.home),
         CLAUDE_CONFIG_DIR: join(world.home, '.claude'),
+        // A driven run, as the website's screenshots are: it keeps its data in the folder named here, opens without
+        // taking the focus, leaves login items and links alone, and answers every model question with a stub.
+        SESHBOARD_DRIVEN: '1',
+        SESHBOARD_DRIVEN_PROFILE: dataDir,
         SESHBOARD_DATA_DIR: dataDir,
+        SESHBOARD_HOME: join(world.home, '.seshboard'),
+        // The other agents are the demo's too, never this Mac's own Copilot, Codex, Antigravity or Vibe.
+        COPILOT_HOME: join(world.home, '.copilot'),
+        CODEX_HOME: join(world.home, '.codex'),
+        VIBE_HOME: join(world.home, '.vibe'),
+        SESHBOARD_STUB_COPILOT: '1',
+        SESHBOARD_STUB_CODEX: '1',
+        SESHBOARD_STUB_AGY: '1',
+        SESHBOARD_STUB_VIBE: '1',
         // The Claude Code check reads a registry with nothing newer, and an update is refused anyway.
         SESHBOARD_CLAUDE_REGISTRY: `data:application/json,${encodeURIComponent(JSON.stringify({ latest: '0.0.1', stable: '0.0.1' }))}`,
         SESHBOARD_NO_CLAUDE_UPDATE: '1',
@@ -228,8 +238,10 @@ export async function openApp({ scheme = 'dark' } = {}) {
       timeout: 60_000,
     });
     const page = await app.firstWindow();
-    await sizeWindow(app);
     await page.locator('[data-session-id]').first().waitFor({ state: 'visible', timeout: 30_000 });
+    // Once it is up: a driven run gives its window a size of its own (1280x820) when it first shows.
+    await sizeWindow(app);
+    await page.waitForFunction((v) => innerWidth === v.width && innerHeight === v.height, VIEWPORT, { timeout: 5_000 });
     await page.evaluate(POINTER, '#ffd43b');
     await settle(page);
     return { app, page, world, dataDir, stop };
@@ -258,7 +270,7 @@ const CODE_PORT = 9339;
  *  `seshboard.appDataFolder` points at that app's data folder, which replaces
  *  the usual places it looks rather than adding to them, and HOME is the demo
  *  home, where no other Seshboard keeps its data either. */
-export async function openCode({ dataDir, folder, file }) {
+export async function openCode({ home, dataDir, folder, file }) {
   // Installed from its package, as people get it: loaded as a development extension, the title bar says so.
   const { version } = JSON.parse(readFileSync(join(EXTENSION_DIR, 'package.json'), 'utf8'));
   const vsix = join(EXTENSION_DIR, `switchboard-companion-${version}.vsix`);
@@ -267,9 +279,9 @@ export async function openCode({ dataDir, folder, file }) {
   const dir = realpathSync(mkdtempSync('/tmp/sbcode-'));
   mkdirSync(join(dir, 'user', 'User'), { recursive: true });
   writeFileSync(join(dir, 'user', 'User', 'settings.json'), `${JSON.stringify(CODE_SETTINGS(dataDir), null, 2)}\n`);
-  const { ELECTRON_RUN_AS_NODE: _, ...env } = process.env;
+  const env = demoEnv(home);
   const profile = [`--user-data-dir=${join(dir, 'user')}`, `--extensions-dir=${join(dir, 'extensions')}`];
-  execFileSync(CODE_CLI, [...profile, '--install-extension', vsix], { stdio: 'ignore', env: { ...env, HOME: DEMO_HOME } });
+  execFileSync(CODE_CLI, [...profile, '--install-extension', vsix], { stdio: 'ignore', env });
   const child = spawn(
     CODE_APP,
     [
@@ -284,11 +296,13 @@ export async function openCode({ dataDir, folder, file }) {
       '--skip-welcome',
       '--skip-release-notes',
       '--disable-telemetry',
+      // Its recent files are macOS's list for VS Code, which your own VS Code shows in the Dock.
+      '--skip-add-to-recently-opened',
       '--new-window',
       folder,
       file,
     ],
-    { stdio: ['ignore', 'pipe', 'pipe'], env: { ...env, HOME: DEMO_HOME } },
+    { stdio: ['ignore', 'pipe', 'pipe'], env },
   );
   // Kept for when it doesn't come up: the reason is in its own output.
   let log = '';

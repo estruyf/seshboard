@@ -52,6 +52,7 @@ export async function sessionId(page, title) {
 
 /** Opens a session from the sidebar, without the pointer (setup, not a shot). */
 export async function openSession(page, title) {
+  await showSessions(page);
   const id = await sessionId(page, title);
   await page.locator(`[data-session-id="${id}"]`).first().click();
   await need(page, `[data-current-session="${id}"] [data-transcript-item]`);
@@ -68,20 +69,28 @@ export async function reset(page) {
   if (await page.evaluate(() => !!document.querySelector('[data-close-settings]'))) await page.locator('[data-close-settings]').first().click();
   await page.locator('[data-go-home]').first().click();
   await need(page, '[data-home]');
+  await showSessions(page);
   await park(page);
   await settle(page, 300);
 }
 
-/** Opens the Projects view (its sidebar button toggles, so only when it isn't open). */
+/** The sessions in the panel beside the rail (the rail's buttons toggle, so only when they aren't there). */
+export async function showSessions(page) {
+  if (!(await page.locator('[data-session-id]').locator('visible=true').count())) await page.locator('[data-nav-button][aria-label^="Sessions"]').first().click();
+  await need(page, '[data-session-id]');
+}
+
+/** Opens the Projects panel (its button on the rail toggles, so only when it isn't open). */
 export async function openProjects(page) {
-  if (!(await page.evaluate(() => !!document.querySelector('[data-project-manager]')))) await page.locator('[data-open-projects]').first().click();
-  await need(page, '[data-project-manager]');
+  if (!(await page.locator('[data-panel-projects]').locator('visible=true').count())) await page.locator('[data-open-projects]').first().click();
+  await need(page, '[data-panel-projects]');
 }
 
 /** Adds the demo folders as projects, as someone would on first launch. */
 export async function addProjects(page) {
   await openProjects(page);
-  await page.locator('[data-manager-add]').first().click();
+  // With no projects yet, the view has only its own Add a project folder.
+  await page.locator('[data-empty-add-project], [data-manager-add]').locator('visible=true').first().click();
   await need(page, '[data-add-project-dialog] [data-known-project]');
   for (let i = 0; i < 8; i++) {
     const added = await page.evaluate(() => {
