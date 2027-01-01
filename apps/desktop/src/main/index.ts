@@ -8073,8 +8073,11 @@ async function remoteCompanionRailChecks(win: BrowserWindow, computerId: string,
   const itsThread = `${chat}?.querySelector('[data-companion-thread="${root}"]')`;
   if (!(await waitInPage(win, `${chat}?.querySelector('[data-companion-tab="messages"]')?.getAttribute('aria-selected') === 'true' && ${itsThread}?.innerText.includes('Friday')`, 5_000))) return `Go to thread did not open the thread of Nova’s question on Smoke Mac (${String(await js(`${chat}?.innerText.slice(0, 400)`))})`;
   await js(`${itsThread}.querySelector('[data-companion-thread-close], [data-companion-thread-back]').click()`);
-  await waitInPage(win, `!${itsThread}`, 3_000);
   const scroller = `${chat}.querySelector('[data-transcript]')`;
+  // Back in Messages the chat goes to that message, a frame after the thread closed. Scrolled down before that, it came
+  // back up, and the pill was gone again before the press on it.
+  await settle(win);
+  if (!(await waitInPage(win, `!${itsThread} && (() => { const r = ${foot}?.getBoundingClientRect(); const v = ${scroller}.getBoundingClientRect(); return !!r && v.height > 0 && r.bottom > v.top && r.top < v.bottom; })()`, 3_000))) return 'closing the thread of Nova’s question on Smoke Mac did not go back to its message';
   const pill = `${chat}?.querySelector('[data-news-pill="above"]')`;
   await js(`${scroller}.style.maxHeight = '96px'`);
   try {
