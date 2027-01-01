@@ -25,7 +25,7 @@ import { TriggerBolt } from './TriggerOrigin.tsx';
 import { promptShort } from '../lib/prompts.ts';
 import { PullToRefresh } from './PullToRefresh.tsx';
 import { SwipeRow } from './SwipeRow.tsx';
-import { toast } from './Toasts.tsx';
+import { toast, ToastHost } from './Toasts.tsx';
 import { useLeaving } from './useLeaving.ts';
 import { Button, ComputerTag, Kbd, Logo, PROFILE_RAIL, RoundButton, SectionHeader, STATUS_RAIL, StatusDot } from './ui.tsx';
 
@@ -622,6 +622,7 @@ export function SessionList({
           {offline && <p className="pt-1 text-center text-meta text-faint">New session needs the connection.</p>}
         </footer>
       )}
+      {drawer && <ToastHost level="drawer" />}
       {drawer && footer}
       {mode === 'phone' && (
         <div className="pointer-events-none fixed inset-x-0 bottom-0 z-20 flex justify-center pb-[max(1rem,calc(env(safe-area-inset-bottom)+0.5rem))]">

@@ -8,7 +8,7 @@ import { modeNow, subscribeMode } from '../lib/themeApply.ts';
 import type { Client } from './Connected.tsx';
 import { useOverlayHistory } from './overlayHistory.ts';
 import { Sheet } from './Sheet.tsx';
-import { toast } from './Toasts.tsx';
+import { toast, ToastHost } from './Toasts.tsx';
 import { useVisualViewport } from './useVisualViewport.ts';
 import { Button, RoundButton } from './ui.tsx';
 
@@ -479,6 +479,7 @@ function PhoneCanvas({ canvas, there, client, sessionId, computer, chat, onClose
           </div>
         )}
       </div>
+      <ToastHost level="overlay" />
       {link && (
         <div className="flex shrink-0 items-center gap-2 border-t border-border bg-card px-3 py-2" role="status" data-remote-canvas-link={link.url}>
           <span className="min-w-0 flex-1">

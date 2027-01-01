@@ -1,5 +1,6 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState, type CSSProperties, type ReactNode, type Ref } from 'react';
 import { MoreHorizontal } from 'lucide-react';
+import { useHoldToasts } from './Toasts.tsx';
 import { Button } from './ui.tsx';
 
 export type MenuItem =
@@ -174,6 +175,7 @@ function MenuList({
   const list = useRef<HTMLDivElement | null>(null);
   const latestClose = useRef(onClose);
   latestClose.current = onClose;
+  useHoldToasts();
 
   useEffect(() => {
     list.current?.querySelector<HTMLElement>(ITEMS)?.focus();

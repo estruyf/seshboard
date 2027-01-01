@@ -17,7 +17,7 @@ import { AttachButton, AttachmentTray, useAttachments } from './Attachments.tsx'
 import type { Client } from './Connected.tsx';
 import { BaseChip, BranchChip, EffortChip, ModeChip, ModelChip, ProfileChip, ProviderModeChip, ProviderModelChip, WorkspaceChip } from './OptionChips.tsx';
 import { Sheet } from './Sheet.tsx';
-import { toast } from './Toasts.tsx';
+import { toast, ToastHost } from './Toasts.tsx';
 import { Button, Kbd, RoundButton } from './ui.tsx';
 import { withNewSessionPrompt } from '../lib/quote.ts';
 
@@ -697,6 +697,7 @@ export function NewSession({ computers, computer, onComputer, banner, onBack, le
           </button>
         </Sheet>
       )}
+      {!phone && <ToastHost level="page" />}
       <footer className={`border-t border-border px-4 pt-2 sm:px-6 ${typing ? 'pb-2' : 'safe-bottom'} ${phone ? 'hidden' : ''}`}>
         <div className="mx-auto flex w-full max-w-3xl items-center gap-2">
           {typing && (

@@ -307,6 +307,70 @@ export function runPhoneDoneStep(): Promise<string> {
 }
 
 /**
+ * A message never lies over what is on top: Done on "Upgrade to Node 24" leaves one with Undo, which is above the message
+ * box in a chat, and above the sheet once Canvases opens there. The sheet's close button is on its title's line. Undo in
+ * the message over the sheet puts the session back.
+ */
+export function runPhoneMessageOverSheetStep(shotBoth: (win: BrowserWindow, name: string) => Promise<void>): Promise<string> {
+  return onPhone(async (js, win) => {
+    const row = (title: string) => `[...document.querySelectorAll('[data-remote-list] [data-remote-session]')].find((r) => r.innerText.includes(${JSON.stringify(title)}))`;
+    const doneItem = "[...document.querySelectorAll('[role=menu] [role=menuitem]')].find((item) => item.innerText.trim() === 'Done')";
+    const title = 'Upgrade to Node 24';
+    const undo = "document.querySelector('[data-remote-toast] [data-remote-toast-action]')";
+    // The step before this one marks the same session done: its message goes first.
+    if (!(await waitInPage(win, "!document.querySelector('[data-remote-toast]')", 10_000))) return 'a message of an earlier step stays on screen';
+    if (!(await waitInPage(win, `Boolean(${row(title)} && ${row('Tidy up the release notes')})`, 10_000))) return 'the list lacks the sessions for this';
+    await js(`${row(title)}.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, cancelable: true, clientX: 100, clientY: 300 }))`);
+    if (!(await waitInPage(win, `Boolean(${doneItem})`, 3_000))) return "the row's menu has no Done";
+    await js(`${doneItem}.click()`);
+    if (!(await waitInPage(win, `Boolean(${undo})`, 5_000))) return 'Done left no message with Undo';
+    let undone = false;
+    try {
+      /** Null when every message is on screen and clear of `part`; else where both are. */
+      const over = async (part: string) =>
+        (await js(`(() => {
+          const box = (el) => { const { top, bottom } = el.getBoundingClientRect(); return { top: Math.round(top), bottom: Math.round(bottom) }; };
+          const part = box(${part}), messages = [...document.querySelectorAll('[data-remote-toast]')].map(box);
+          const clear = messages.length > 0 && messages.every((m) => m.top >= 0 && m.bottom <= innerHeight && (m.bottom <= part.top || m.top >= part.bottom));
+          return clear ? null : JSON.stringify({ part, messages });
+        })()`)) as string | null;
+      await js(`${row('Tidy up the release notes')}.click()`);
+      if (!(await waitInPage(win, "document.querySelector('[data-remote-session-view] [data-remote-canvases]') && document.querySelector('[data-remote-composer]')", 5_000))) return 'the session has no Canvases button';
+      const box = await over("document.querySelector('[data-remote-composer]')");
+      if (box) return `in the chat, the message is over the message box: ${box}`;
+      await js("document.querySelector('[data-remote-canvases]').click()");
+      const sheet = '[data-remote-sheet="canvases"]';
+      const panel = `(document.querySelector('${sheet} [data-remote-sheet-panel]') ?? document.querySelector('${sheet} [role=dialog]'))`;
+      // At rest: it slides in from the bottom.
+      if (!(await waitInPage(win, `Boolean(document.querySelector('${sheet} [data-remote-canvas-row]')) && ${panel}.getAnimations().length === 0`, 3_000))) return 'the Canvases sheet did not open';
+      const covered = await over(panel);
+      if (covered) return `the message is over the Canvases sheet: ${covered}`;
+      if (!(await js(`Boolean(${undo}?.closest('[aria-modal=true]'))`))) return 'the message is outside the dialog, where a screen reader can’t reach Undo';
+      const off = (await js(`(() => {
+        const middle = (r) => r.top + r.height / 2;
+        const title = document.createRange();
+        title.selectNodeContents(document.querySelector('${sheet} h2'));
+        return middle(title.getClientRects()[0]) - middle(document.querySelector('${sheet} button[aria-label=Close]').getBoundingClientRect());
+      })()`)) as number;
+      await js(`${undo}.click()`);
+      undone = true;
+      if (Math.abs(off) > 2) return `the close button is ${Math.round(Math.abs(off))}px off its title's line`;
+      if (!(await waitInPage(win, "!document.querySelector('[data-remote-toast]')", 2_000))) return 'Undo left the message';
+      if (!(await js(`Boolean(document.querySelector('${sheet}'))`))) return 'Undo closed the sheet';
+      await shotBoth(win, 'phone-canvases-sheet');
+      await js(`document.querySelector('${sheet} button[aria-label=Close]').click()`);
+      if (!(await waitInPage(win, `!document.querySelector('${sheet}') && !history.state?.sheet`, 3_000))) return 'the sheet did not close';
+      await js("history.replaceState({ kind: 'list' }, ''); location.reload()");
+      if (!(await waitInPage(win, `Boolean(${row(title)})`, 15_000))) return `Undo over the sheet did not put "${title}" back in the list`;
+      return 'ok: the message was above the message box in the chat and above the Canvases sheet, its Undo put the session back, and the close button is on the title’s line';
+    } finally {
+      // The steps after this one have the session in the list.
+      if (!undone) await js(`${undo}?.click()`).catch(() => {});
+    }
+  });
+}
+
+/**
  * What a trigger started on the computer (the demo's: failing CI started "Fix the flaky upload test", a new issue the
  * webhook run): the bolt on both rows, and "Started by …" with the link under the run's header.
  */
