@@ -10113,9 +10113,10 @@ async function runChangesStep(win: BrowserWindow): Promise<string> {
 
 /**
  * Read-only: fewer lines in a session. The header always has its line (it marks where the page starts under the title bar);
- * Changes sits on the sidebar's surface without an edge, its file rows have no lines between them, and the composer
- * area has a fade instead of a line over it. The sidebar has no edge and its bottom is one block. Takes the window in
- * light and dark for the pull request (fewer-lines-light.png, fewer-lines-dark.png).
+ * Changes sits on the sidebar's surface with the one line every panel beside the conversation has at its edge
+ * (PANEL_EDGE), its header and file rows have no lines, and the composer area has a fade instead of a line over it.
+ * The sidebar has no edge and its bottom is one block. Takes the window in light and dark for the pull request
+ * (fewer-lines-light.png, fewer-lines-dark.png).
  */
 async function runFewerLinesStep(win: BrowserWindow): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
@@ -10160,7 +10161,7 @@ async function runFewerLinesStep(win: BrowserWindow): Promise<string> {
       notes.push('the last line clears the fade');
     }
 
-    // Changes: the sidebar's surface, no edge, no lines between files, the header's and footer's lines from the list.
+    // Changes: the sidebar's surface, a line at its edge (PANEL_EDGE), no lines between files, the header's and footer's lines from the list.
     if (await waitInPage(win, `!!document.querySelector('${view} [data-toggle-changes]')`, 3_000)) {
       if (!(await js(`!!document.querySelector('${view} [data-changes-panel]')`))) {
         await js(`document.querySelector('${view} [data-toggle-changes]').click()`);
@@ -10186,9 +10187,10 @@ async function runFewerLinesStep(win: BrowserWindow): Promise<string> {
       })()`)) as { bg: string; sidebar: string; conversation: string | null; edge: string; header: string; rows: number; lined: number };
       if (panel.bg !== panel.sidebar) return `the Changes panel is ${panel.bg}, not the sidebar's ${panel.sidebar}`;
       if (panel.bg === panel.conversation) return `the Changes panel and the conversation are both ${panel.bg}`;
-      if (panel.edge !== '0px' || panel.header !== '0px') return `the Changes panel still has an edge (${panel.edge}) or a header line (${panel.header})`;
+      if (panel.edge !== '1px') return `the line between the conversation and the Changes panel is ${panel.edge}, not 1px`;
+      if (panel.header !== '0px') return `the Changes panel still has a header line (${panel.header})`;
       if (panel.lined) return `${panel.lined} of ${panel.rows} file rows still have a line`;
-      notes.push(`Changes on the sidebar's surface, ${panel.rows} file rows without lines`);
+      notes.push(`Changes on the sidebar's surface with a line at its edge, ${panel.rows} file rows without lines`);
     } else notes.push('no Changes (not a git checkout)');
 
     // The window in light and dark, for the pull request; the two surfaces stay apart in both.
