@@ -9548,6 +9548,13 @@ async function syncSchedules(win: BrowserWindow): Promise<string> {
   initSyncRepo(repo);
   const failed = await d.setUpPlain(repo);
   if (failed) return failed;
+  // Sync now is off while a sync runs, and that one may have read the repository before the PC's push: a click then does
+  // nothing, and the next sync is minutes away.
+  const syncNow = async () => {
+    if (!(await d.wait("document.querySelector('[data-sync-now]')?.disabled === false", 30_000))) return false;
+    await d.click('[data-sync-now]');
+    return true;
+  };
   const show = (path: string) => JSON.parse(execFileSync('git', ['--git-dir', repo, 'show', `HEAD:${path}`], { encoding: 'utf8' })) as { id: string; files: Record<string, string> };
   const cwd = `seshboard-project:${encodeURIComponent('github.com/smoke-owner/schedules-repo')}`;
   const items = () => execFileSync('git', ['--git-dir', repo, 'ls-tree', '-r', '--name-only', 'HEAD'], { encoding: 'utf8' }).trim().split('\n').filter((f) => f.startsWith('items/')).map(show);
@@ -9569,7 +9576,7 @@ async function syncSchedules(win: BrowserWindow): Promise<string> {
     // With an earlier version the history doesn't have, so nobody knows who made it.
     { ...entry(unclear, 'Smoke: nobody knows', {}), parent: 'smoke-earlier' },
   ]);
-  await d.click('[data-sync-now]');
+  if (!(await syncNow())) return 'Sync now stayed off';
   await d.click('[data-close-settings]');
   await d.click('[data-upcoming-nav]');
   if (!(await d.wait(d.has('[data-upcoming]'), 3_000))) return 'Upcoming did not open';
@@ -9583,7 +9590,7 @@ async function syncSchedules(win: BrowserWindow): Promise<string> {
   // Asked by the next sync: the first one only brought it in.
   if (!(await d.openSync())) return 'Settings has no Sync section';
   if (!(await d.wait(d.has('[data-sync-schedules]'), 3_000))) return 'Settings › Sync and backup does not say where schedules run';
-  await d.click('[data-sync-now]');
+  if (!(await syncNow())) return 'Sync now stayed off';
   await d.click('[data-close-settings]');
   await d.click('[data-upcoming-nav]');
   if (!(await d.wait(`document.querySelector('[data-schedules-where]')?.innerText.includes('runs on 2 computers. Where should it run?')`, 30_000))) return `the undecided schedule is not asked about: ${String(await d.js("document.querySelector('[data-schedules-where]')?.innerText ?? 'no question'"))}`;
