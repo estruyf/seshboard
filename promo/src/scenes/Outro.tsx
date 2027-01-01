@@ -42,11 +42,12 @@ export const Outro: React.FC = () => {
         <span style={{ color: T.faint }}>$ </span>brew install --cask <span style={{ color: T.accent }}>estruyf/tap/seshboard</span>
       </div>
       <div style={{ ...line(24), marginTop: 30, fontSize: 26, color: T.muted }}>
-        github.com/estruyf/seshboard
+        <span style={{ color: T.text }}>seshboard.app</span>
         <span style={{ color: T.faint }}> &middot; </span>
-        Free and open source, for macOS
+        Free and open source, for Mac, Windows and Linux
       </div>
-      <div style={{ ...line(30), marginTop: 12, fontSize: 22, color: T.faint }}>Seshboard Companion for VS Code on the Visual Studio Marketplace and Open VSX</div>
+      <div style={{ ...line(28), marginTop: 12, fontSize: 24, color: T.muted }}>Runs Claude Code, GitHub Copilot, Codex, Antigravity and Mistral Vibe</div>
+      <div style={{ ...line(32), marginTop: 12, fontSize: 22, color: T.faint }}>Seshboard Companion for VS Code on the Visual Studio Marketplace and Open VSX</div>
       <JackRow y={870} start={20} gap={72} />
     </AbsoluteFill>
   );

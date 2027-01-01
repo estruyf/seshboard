@@ -22,9 +22,9 @@ import { existsSync, linkSync, mkdirSync, readdirSync, readFileSync, rmSync, wri
 import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { CLIP_FPS } from './clips.mjs';
-import { addProjects, clickOn, need, openProjects, openSession, openSettings, park, pause, reset, sessionId, typeText, until, workSessionsListed } from './drive.mjs';
+import { addProjects, clickOn, need, openProjects, openSession, openSettings, park, pause, reset, sessionId, until, workSessionsListed } from './drive.mjs';
 import { ffmpeg } from './ffmpeg.mjs';
-import { DEMO_HOME, hidePointer, openApp, openCode, settle, showPointer } from './harness.mjs';
+import { hidePointer, openApp, openCode, settle, showPointer } from './harness.mjs';
 
 const HERE = dirname(fileURLToPath(import.meta.url));
 const PUBLIC = resolve(HERE, '../public');
@@ -37,7 +37,6 @@ const argv = process.argv.slice(2);
 const wants = (kind, name) => argv.length === 0 || argv.includes(kind) || argv.includes(name) || argv.includes(name.split('-')[0]);
 
 const HERO = 'Add dark mode toggle';
-const ACME = join(DEMO_HOME, 'Developer', 'acme-store');
 
 // ---- stills ------------------------------------------------------------------
 
@@ -125,19 +124,21 @@ async function record(pages, ...rest) {
   // `pointerless`: windows nobody points at in this beat, where a parked dot would only be in the way.
   const { pointerless = [] } = rest[0] ?? {};
   if (!Object.keys(pages).some((name) => wants('clips', name))) {
-    await run();
+    await run(() => {});
     return;
   }
   for (const [name, page] of Object.entries(pages)) await (pointerless.includes(name) ? hidePointer(page) : showPointer(page));
   const stops = await Promise.all(Object.values(pages).map(startScreencast));
   await pause(Object.values(pages)[0], 300);
   const t0 = Date.now() / 1000;
-  await run();
+  const marks = {};
+  // `mark('click')` writes down the recording frame something happens on, for the composition to cut to.
+  await run((name) => void (marks[name] = Math.round((Date.now() / 1000 - t0) * CLIP_FPS)));
   await pause(Object.values(pages)[0], 400);
   const t1 = Date.now() / 1000;
   const streams = await Promise.all(stops.map((stop) => stop()));
   Object.keys(pages).forEach((name, i) => {
-    if (wants('clips', name)) manifest[name] = encode(name, streams[i], t0, t1);
+    if (wants('clips', name)) manifest[name] = { ...encode(name, streams[i], t0, t1), marks };
   });
   writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`);
 }
@@ -170,59 +171,67 @@ async function addActions(page) {
 // ---- the run -----------------------------------------------------------------
 
 mkdirSync(TMP, { recursive: true });
-const { page, dataDir, stop } = await openApp();
+const { page, world, dataDir, stop } = await openApp();
+const ACME = join(world.home, 'Developer', 'acme-store');
 let code = null;
 try {
   console.log('setting up');
   await addProjects(page);
 
-  // Beat: a second Claude account. Its sessions join the list as it's added.
+  // Beat: a second Claude account, and back to the sessions, where its own have joined the list.
   console.log('profile');
   await reset(page);
   await openSettings(page, 'profiles');
   await park(page);
   await settle(page, 400);
-  await record({ profile: page }, async () => {
+  await record({ profile: page }, async (mark) => {
     await pause(page, 500);
-    await clickOn(page, '[data-add-profile]', { after: 600 });
-    await clickOn(page, '[data-new-profile-name]', { after: 200 });
-    await page.keyboard.press('Meta+A');
-    await typeText(page, 'Work', { delay: 90 });
-    await pause(page, 500);
+    await clickOn(page, '[data-add-profile]', { after: 700 });
+    await clickOn(page, '[data-add-profile-next]', { after: 600 });
+    // The demo's folder is signed in already; off, so no Claude Code opens in the terminal.
+    await clickOn(page, '[data-new-profile-sign-in]', { after: 300 });
     await clickOn(page, '[data-add-profile-submit]', { after: 300 });
     await until(page, () => document.querySelectorAll('[data-profiles] [data-profile]').length === 2);
+    await pause(page, 500);
+    await clickOn(page, '[data-close-settings]', { after: 0 });
+    mark('added');
     await workSessionsListed(page);
-    await pause(page, 1600);
+    await pause(page, 1800);
   });
 
   // The work project is in the list once its login is.
   await addProjects(page);
   await addActions(page);
+  // The demo's long session says so above its message box, which has nothing to do with what the video shows there.
+  const notice = page.locator('[data-large-context] button[aria-label]').locator('visible=true').last();
+  if (await notice.count()) await notice.click();
 
   // Beat: open payments-api from Projects and, on its Settings tab, put it on the work login with its own defaults.
   console.log('project');
   await reset(page);
   await openProjects(page);
-  const row = (name) => `[data-project-row="${join(DEMO_HOME, 'Developer', name)}"]`;
+  const row = (name) => `[data-project-row="${join(world.home, 'Developer', name)}"]`;
   await park(page);
   await settle(page, 400);
   const choose = async (select, option) => {
     await clickOn(page, select, { after: 450 });
     await clickOn(page, page.getByRole('option', { name: option }).first(), { after: 650 });
   };
-  await record({ project: page }, async () => {
+  await record({ project: page }, async (mark) => {
     await pause(page, 400);
-    await clickOn(page, `${row('payments-api')} [data-project-open]`, { after: 600 });
+    await clickOn(page, row('payments-api'), { after: 600 });
+    mark('open');
     await clickOn(page, '[data-project-tab="settings"]', { after: 500 });
     await choose('[data-project-profile]', /Work/);
     await choose('[data-default-effort]', /High effort/);
+    mark('workspace');
     await choose('[data-default-workspace]', /New worktree/);
     await pause(page, 900);
   });
 
   await openProjects(page);
   await still(page, 'projects');
-  await page.locator(`${row('acme-store')} [data-project-open]`).click();
+  await page.locator(row('acme-store')).first().click();
   await need(page, '[data-project-page]');
   await page.locator('[data-project-tab="worktrees"]').first().click();
   await need(page, '[data-worktree-row]');
@@ -249,7 +258,7 @@ try {
   await page.locator(`[data-session-id="${working}"]`).first().click({ modifiers: ['Alt'] });
   await until(page, (id) => document.querySelectorAll('[data-pane]').length === 2 && document.querySelector(`[data-current-session="${id}"] [data-transcript-item]`), 10_000, working).catch(() => {});
   await still(page, 'split');
-  await page.locator('[data-pane="split"] [data-close-pane]').first().click();
+  await page.locator(`[data-pane="${working}"] [data-close-pane]`).first().click();
 
   await page.keyboard.press('Meta+Shift+F');
   await need(page, '[data-search] input');
@@ -269,7 +278,7 @@ try {
     await reset(page);
     await openSession(page, HERO);
     await park(page);
-    code = await openCode({ dataDir, folder: ACME, file: join(ACME, 'src', 'lib', 'theme.ts') });
+    code = await openCode({ home: world.home, dataDir, folder: ACME, file: join(ACME, 'src', 'lib', 'theme.ts') });
     const editor = code.page;
     await editor.locator('.monaco-editor .view-lines').first().waitFor({ state: 'visible', timeout: 30_000 });
     // Connected to this Seshboard, or nothing is clicked: the companion opens Seshboard itself (`open -b`) when it
@@ -289,7 +298,7 @@ try {
     await settle(editor, 800);
     const line = async (n) => editor.locator('.margin-view-overlays .line-numbers').filter({ hasText: new RegExp(`^${n}$`) }).first().boundingBox();
     const lines = await editor.locator('.monaco-editor .view-lines').first().boundingBox();
-    await record({ 'companion-code': editor, companion: page }, { pointerless: ['companion'] }, async () => {
+    await record({ 'companion-code': editor, companion: page }, { pointerless: ['companion'] }, async (mark) => {
       await pause(editor, 600);
       const from = await line(13);
       const to = await line(17);
@@ -299,14 +308,20 @@ try {
       await editor.mouse.move(lines.x + 640, to.y + to.height / 2, { steps: 30 });
       await editor.mouse.up();
       await pause(editor, 600);
-      await clickOn(editor, button, { after: 200 });
+      await clickOn(editor, button, { after: 0 });
+      // The companion asks where the lines go, with the session open in Seshboard first: Enter takes it.
+      await editor.locator('.quick-input-widget .monaco-list-row').first().waitFor({ state: 'visible', timeout: 10_000 });
+      await pause(editor, 1300);
+      await editor.keyboard.press('Enter');
       await need(page, '[data-context-chip]', 10_000);
+      mark('chip');
       await pause(editor, 2200);
     });
   }
 } catch (error) {
   console.error(error);
   await page.screenshot({ path: join(PUBLIC, 'failed.png') }).catch(() => {});
+  await code?.page.screenshot({ path: join(PUBLIC, 'failed-code.png') }).catch(() => {});
   process.exitCode = 1;
 } finally {
   await code?.stop();
