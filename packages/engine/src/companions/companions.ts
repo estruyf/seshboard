@@ -71,6 +71,7 @@ import {
   type ProposalSource,
   type CardActionKind,
   type CardRetry,
+  BUSY_REASON,
   dutyStatusLine,
   MAX_DUTIES,
   MAX_DUTY_NAME,
@@ -435,6 +436,8 @@ interface WorkContext {
   /** The end of a did-on-its-own card's line: why it was allowed to act. */
   because: string;
   allowed: Set<string>;
+  /** The only session read_session reads in this run: the one a duty is about, when its sources don't give it any. */
+  readOnly?: string;
   /** The folders it may read and the repositories gh may use. */
   scope: RunScope;
   reported: number;
@@ -1201,6 +1204,7 @@ export class Companions {
     if (look && !(LOOK_TOOLS as readonly string[]).includes(tool)) return fail(`${tool} is not available in a background look. Suggest it with suggest instead.`);
     // A run of its own gets only what it allows (`sourceTools` and what its event or duty needs), here too.
     if (role === 'work' && (!work || !work.allowed.has(tool))) return fail(`${tool} is not available in this run. Say what you would do instead, or report that you could not.`);
+    if (work?.readOnly && tool === 'read_session' && (args.session !== work.readOnly || args.computer)) return fail(`This run may only read the session it is about: ${work.readOnly}.`);
     if (!look && role !== 'work' && (WORK_ONLY_TOOLS as readonly string[]).includes(tool)) return fail(`${tool} is only for a run of your own (the brief, an event or a duty).`);
     try {
       if (work && tool === 'report_action') return this.reportAction(companion, work, args);
@@ -1882,6 +1886,10 @@ export class Companions {
       const agent = this.agent(companion.profileId);
       if (!agent.look) return `Can’t run with ${agent.name} yet`;
       if (waitsForBrief(duty, companion.work.mode)) return WAITS_FOR_BRIEF;
+      // One every few hours waits for a hold to end.
+      const due = duty.when.kind === 'every' ? nextDutyRun(duty, now) : null;
+      const held = due !== null && due <= now && !this.isWorking(companion.id) ? this.workHoldOf(companion, 'duty', now) : null;
+      if (held) return `Waits since ${whenWords(due!, now)}: ${held}`;
     }
     return dutyStatusLine(duty, (at) => whenWords(at, now), tokenWords);
   }
@@ -1917,7 +1925,7 @@ export class Companions {
     const changedWhen = !existing || JSON.stringify(existing.when) !== JSON.stringify(checked.when);
     // Paused on a source it no longer uses (another skill picked in its place): it runs again, unless its new sources pause it below.
     const paused = existing?.paused && !checked.sources.includes(existing.paused.sourceId) ? null : (existing?.paused ?? null);
-    const duty: CompanionDuty = { ...(existing ?? { runs: [] }), ...checked, paused, id: existing?.id ?? randomUUID(), runs: [...tries, ...(existing?.runs ?? [])].slice(0, 20), ...(changedWhen ? { since: now, skip: null } : {}) };
+    const duty: CompanionDuty = { ...(existing ?? { runs: [] }), ...checked, paused, id: existing?.id ?? randomUUID(), runs: [...tries, ...(existing?.runs ?? [])].slice(0, 20), ...(changedWhen ? { since: now, skip: null, waiting: null } : {}) };
     this.deps.store.putDuty(id, duty, existing?.createdAt ?? now);
     // A source that doesn't work now pauses it at once, with its card.
     for (const sourceId of duty.sources) this.sourceChanged(id, sourceId);
@@ -1928,7 +1936,7 @@ export class Companions {
   setDutyOn(id: string, dutyId: string, on: boolean): void {
     const duty = this.deps.store.dutiesOf(id).find((d) => d.id === dutyId);
     if (!duty) throw new Error('That duty is gone.');
-    this.deps.store.putDuty(id, { ...duty, on, ...(on ? { since: this.deps.store.clock(), skip: null } : {}) }, duty.createdAt);
+    this.deps.store.putDuty(id, { ...duty, on, waiting: null, ...(on ? { since: this.deps.store.clock(), skip: null } : {}) }, duty.createdAt);
     this.deps.changed();
   }
 
@@ -1990,8 +1998,11 @@ export class Companions {
       return run;
     }
     const about = finished ?? (duty.when.kind === 'event' && duty.when.schedule ? (this.deps.latestOfSchedule?.(duty.when.schedule.id) ?? null) : null);
+    // The session it is about: its run reads that one, also without Seshboard sessions among its sources.
+    const readOnly = about && !allowed.has('read_session') ? about : null;
+    if (readOnly) allowed.add('read_session');
     const prompt = dutyPrompt({ companion: companion.name, duty: { ...duty, outcome: trying && duty.outcome === 'act' ? 'draft' : duty.outcome }, sources: sources.map((s) => ({ name: sourceName(s), level: s.level, notes: s.notes })), trying, github: scope.hint, session: about ? { id: about, title: this.deps.session(about)?.title || 'A session' } : null });
-    const ran = await this.runOwn(companion, { kind: trying ? 'try' : 'duty', ref: duty.id, source: `duty:${duty.id ?? 'draft'}`, because: `“${duty.name}” is on Do it.`, allowed, scope }, trying ? `${prompt}\n\nThis is a try before the user saves the duty: report what you would do; act on nothing.` : prompt);
+    const ran = await this.runOwn(companion, { kind: trying ? 'try' : 'duty', ref: duty.id, source: `duty:${duty.id ?? 'draft'}`, because: `“${duty.name}” is on Do it.`, allowed, scope, ...(readOnly ? { readOnly } : {}) }, trying ? `${prompt}\n\nThis is a try before the user saves the duty: report what you would do; act on nothing.` : prompt);
     const context = ran.result;
     const result = context?.found ? 'found' : ran.error || !context ? 'failed' : 'nothing';
     // No duty_result: say why (a refused tool, or it stopped), and the last thing it tried.
@@ -2011,9 +2022,9 @@ export class Companions {
       const fresh = this.deps.store.dutiesOf(id).find((d) => d.id === stored.id) ?? stored;
       this.deps.store.putDuty(id, { ...fresh, runs: withRun(fresh.runs, run), skip: null }, fresh.createdAt);
       // Something new is a card, also from Run now on a duty in the brief (the brief itself doesn't come here); nothing
-      // new is nothing at all.
-      if (run.result === 'found') this.closeWaitingCards(id, stored.id);
-      if (run.result === 'found') this.addCard(companion, { kind: 'event', icon: 'duty', title: run.card!.title, line: run.card!.line, actions: [...(context?.waits?.retry ? [{ kind: 'retry' as const, label: `Send “${context.waits.retry}”`, arg: JSON.stringify({ session: context.waits.session, text: context.waits.retry } satisfies CardRetry) }] : []), ...(context?.waits || context?.shows ? [{ kind: 'open-session' as const, label: 'Open session', arg: context.waits?.session ?? context.shows!.sessionId }] : []), { kind: 'later', label: 'Later' }], ref: `duty:${stored.id}`, tokens: ran.tokens, ...(context?.shows ? shownOn(context.shows, (title) => ({ title })) : {}) }, context?.shows?.parts);
+      // new is nothing at all. What it found goes to you too when something failed along the way, as duty_result told it.
+      if (run.card) this.closeWaitingCards(id, stored.id);
+      if (run.card) this.addCard(companion, { kind: 'event', icon: 'duty', title: run.card.title, line: run.card.line, actions: [...(context?.waits?.retry ? [{ kind: 'retry' as const, label: `Send “${context.waits.retry}”`, arg: JSON.stringify({ session: context.waits.session, text: context.waits.retry } satisfies CardRetry) }] : []), ...(context?.waits || context?.shows ? [{ kind: 'open-session' as const, label: 'Open session', arg: context.waits?.session ?? context.shows!.sessionId }] : []), { kind: 'later', label: 'Later' }], ref: `duty:${stored.id}`, tokens: ran.tokens, ...(context?.shows ? shownOn(context.shows, (title) => ({ title })) : {}) }, context?.shows?.parts);
       // A source failed in the run: it pauses once, until that source works again.
       if (context?.failed && !fresh.paused) {
         const named = sources.find((s) => context.failed.toLowerCase().includes(sourceName(s).replace(/^[/@]/, '').toLowerCase())) ?? sources[0];
@@ -2087,7 +2098,7 @@ export class Companions {
    */
   private tickDuties(companion: StoredCompanion, now: number): void {
     this.tellDutiesRun(companion);
-    if (this.isWorking(companion.id) || this.runWaiting(companion, now)) return;
+    if (this.isWorking(companion.id) || this.startingWaiting.has(companion.id) || this.runWaiting(companion, now)) return;
     for (const duty of this.deps.store.dutiesOf(companion.id)) {
       const due = nextDutyRun(duty, duty.createdAt);
       if (due === null || due > now) continue;
@@ -2142,29 +2153,52 @@ export class Companions {
     return told;
   }
 
-  /** By companion: its duties due for a finished session that couldn't run then (by duty, the session). */
-  private readonly waitingDuties = new Map<string, Map<string, string>>();
+  /** The companions whose duty for a finished session is starting: its sources are tested before `isWorking` says so. */
+  private readonly startingWaiting = new Set<string>();
 
-  /** Runs one duty that waits for a finished session, once the companion is free and no hold is on. Whether it did. */
+  /**
+   * Runs one duty that waits for a finished session (`waiting`), once the companion is free and no hold is on; a hold is
+   * kept for its status line. Whether it did. It waits until its run is over, so a restart in between runs it again.
+   */
   private runWaiting(companion: StoredCompanion, now = this.deps.store.clock()): boolean {
-    const waiting = this.waitingDuties.get(companion.id);
-    if (!waiting?.size || this.isWorking(companion.id) || this.workHoldOf(companion, 'duty', now)) return false;
-    for (const [dutyId, sessionId] of [...waiting]) {
-      waiting.delete(dutyId);
-      const duty = this.deps.store.dutiesOf(companion.id).find((d) => d.id === dutyId);
-      // Turned off, changed or gone meanwhile.
-      if (!duty?.on || duty.paused) continue;
-      void this.runDuty(companion.id, duty, 'run', sessionId).catch((error: Error) => this.deps.log('warn', `Companion ${companion.name}: “${duty.name}” failed: ${error.message}`));
-      return true;
+    if (this.startingWaiting.has(companion.id) || this.isWorking(companion.id)) return false;
+    const waiting = this.deps.store.dutiesOf(companion.id).filter((d) => d.waiting);
+    // Turned off or paused meanwhile.
+    for (const duty of waiting) if (!duty.on || duty.paused) this.deps.store.putDuty(companion.id, { ...duty, waiting: null }, duty.createdAt);
+    const ready = waiting.filter((d) => d.on && !d.paused);
+    if (!ready.length) return false;
+    const held = this.workHoldOf(companion, 'duty', now);
+    if (held) {
+      if (held === TOKENS_REASON) this.limitCard(companion, now);
+      const told = ready.filter((d) => d.waiting!.reason !== held);
+      for (const duty of told) {
+        this.deps.store.putDuty(companion.id, { ...duty, waiting: { ...duty.waiting!, reason: held } }, duty.createdAt);
+        this.deps.log('info', `Companion ${companion.name}: “${duty.name}” waits for its finished session's run: ${held}`);
+      }
+      if (told.length) this.deps.changed();
+      return false;
     }
-    return false;
+    const duty = ready[0]!;
+    const { session, at } = duty.waiting!;
+    this.startingWaiting.add(companion.id);
+    void this.runDuty(companion.id, duty, 'run', session)
+      .catch((error: Error) => this.deps.log('warn', `Companion ${companion.name}: “${duty.name}” failed: ${error.message}`))
+      .finally(() => {
+        this.startingWaiting.delete(companion.id);
+        // A turn that finished during the run waits for a run of its own.
+        const fresh = this.deps.store.dutiesOf(companion.id).find((d) => d.id === duty.id);
+        if (fresh?.waiting?.session !== session || fresh.waiting.at !== at) return;
+        this.deps.store.putDuty(companion.id, { ...fresh, waiting: null }, fresh.createdAt);
+        this.deps.changed();
+      });
+    return true;
   }
 
   /**
    * A session finished a turn. Due are the duties on the schedule that started it, until one found its result there, and
    * any duty whose last run said this session stopped without its result (`waits`): Try again brings the result, however
    * the duty is timed. Your questions after that run nothing. They wait while the companion is busy or held, so a day's
-   * result is never missed.
+   * result is never missed, also over a restart.
    */
   private sessionFinished(companion: StoredCompanion, sessionId: string): boolean {
     const schedule = this.deps.scheduleOf?.(sessionId);
@@ -2175,18 +2209,25 @@ export class Companions {
       return !!schedule && d.when.kind === 'event' && d.when.schedule?.id === schedule && !d.runs.some((r) => r.kind === 'run' && r.result === 'found' && !r.waits && r.session === sessionId);
     });
     if (!due.length) return false;
-    const waiting = this.waitingDuties.get(companion.id) ?? new Map<string, string>();
-    for (const duty of due) waiting.set(duty.id, sessionId);
-    this.waitingDuties.set(companion.id, waiting);
+    const at = this.deps.store.clock();
+    for (const duty of due) this.deps.store.putDuty(companion.id, { ...duty, waiting: { session: sessionId, at, reason: null } }, duty.createdAt);
+    this.deps.changed();
     return this.runWaiting(companion);
   }
 
   /** Something happened that event duties wait for: each of its duties on that event runs, unless a hold is on. */
   private dutyEvent(companion: StoredCompanion, event: DutyEvent): void {
     // The event that brought the notice runs nothing: you read it first.
-    if (this.tellDutiesRun(companion) || this.isWorking(companion.id)) return;
+    if (this.tellDutiesRun(companion)) return;
     const duty = this.deps.store.dutiesOf(companion.id).find((d) => d.on && !d.paused && d.when.kind === 'event' && d.when.event === event && !d.when.schedule);
-    if (!duty || this.workHoldOf(companion, 'duty')) return;
+    if (!duty) return;
+    const held = this.isWorking(companion.id) || this.startingWaiting.has(companion.id) ? BUSY_REASON : this.workHoldOf(companion, 'duty');
+    if (held) {
+      this.deps.store.putDuty(companion.id, { ...duty, skip: { at: this.deps.store.clock(), reason: held } }, duty.createdAt);
+      this.deps.log('info', `Companion ${companion.name}: “${duty.name}” was skipped: ${held}`);
+      this.deps.changed();
+      return;
+    }
     void this.runDuty(companion.id, duty, 'run').catch((error: Error) => this.deps.log('warn', `Companion ${companion.name}: “${duty.name}” failed: ${error.message}`));
   }
 
