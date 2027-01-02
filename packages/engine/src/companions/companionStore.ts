@@ -255,9 +255,9 @@ export class CompanionStore {
       setSourceStatus: db.prepare('UPDATE companion_sources SET status_json = ?, server_tools_json = COALESCE(?, server_tools_json) WHERE id = ?'),
       removeSource: db.prepare('DELETE FROM companion_sources WHERE id = ?'),
       removeSources: db.prepare('DELETE FROM companion_sources WHERE companion_id = ?'),
-      duties: db.prepare('SELECT id, name, sentence, when_json AS whenJson, sources_json AS sourcesJson, outcome, on_ AS isOn, runs_json AS runsJson, paused_json AS pausedJson, skip_json AS skipJson, since, created_at AS createdAt FROM companion_duties WHERE companion_id = ? ORDER BY created_at, rowid'),
-      putDuty: db.prepare(`INSERT INTO companion_duties (id, companion_id, name, sentence, when_json, sources_json, outcome, on_, runs_json, paused_json, skip_json, since, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT (id) DO UPDATE SET name = excluded.name, sentence = excluded.sentence, when_json = excluded.when_json, sources_json = excluded.sources_json, outcome = excluded.outcome, on_ = excluded.on_, runs_json = excluded.runs_json, paused_json = excluded.paused_json, skip_json = excluded.skip_json, since = excluded.since`),
+      duties: db.prepare('SELECT id, name, sentence, when_json AS whenJson, sources_json AS sourcesJson, outcome, on_ AS isOn, runs_json AS runsJson, paused_json AS pausedJson, skip_json AS skipJson, waiting_json AS waitingJson, since, created_at AS createdAt FROM companion_duties WHERE companion_id = ? ORDER BY created_at, rowid'),
+      putDuty: db.prepare(`INSERT INTO companion_duties (id, companion_id, name, sentence, when_json, sources_json, outcome, on_, runs_json, paused_json, skip_json, waiting_json, since, created_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (id) DO UPDATE SET name = excluded.name, sentence = excluded.sentence, when_json = excluded.when_json, sources_json = excluded.sources_json, outcome = excluded.outcome, on_ = excluded.on_, runs_json = excluded.runs_json, paused_json = excluded.paused_json, skip_json = excluded.skip_json, waiting_json = excluded.waiting_json, since = excluded.since`),
       removeDuty: db.prepare('DELETE FROM companion_duties WHERE id = ?'),
       removeDuties: db.prepare('DELETE FROM companion_duties WHERE companion_id = ?'),
       rename: db.prepare('UPDATE companions SET name = ? WHERE id = ?'),
@@ -452,7 +452,7 @@ export class CompanionStore {
 
   /** Its duties, in the order you made them, with when each was made. */
   dutiesOf(companionId: string): Array<CompanionDuty & { createdAt: number }> {
-    type Row = { id: string; name: string; sentence: string; whenJson: string; sourcesJson: string; outcome: string; isOn: number; runsJson: string; pausedJson: string | null; skipJson: string | null; since: number | null; createdAt: number };
+    type Row = { id: string; name: string; sentence: string; whenJson: string; sourcesJson: string; outcome: string; isOn: number; runsJson: string; pausedJson: string | null; skipJson: string | null; waitingJson: string | null; since: number | null; createdAt: number };
     const json = <T>(text: string | null, fallback: T): T => {
       try {
         return text ? (JSON.parse(text) as T) : fallback;
@@ -464,13 +464,13 @@ export class CompanionStore {
       const when = readDutyWhen(json<unknown>(r.whenJson, null));
       if (!when) return [];
       const outcome = r.outcome === 'draft' || r.outcome === 'act' ? r.outcome : 'tell';
-      return [{ id: r.id, name: r.name, sentence: r.sentence, when, sources: json<string[]>(r.sourcesJson, []).filter((s) => typeof s === 'string'), outcome, on: r.isOn === 1, runs: json<CompanionDuty['runs']>(r.runsJson, []), paused: json<CompanionDuty['paused']>(r.pausedJson, null), skip: json<CompanionDuty['skip']>(r.skipJson, null), ...(r.since !== null ? { since: r.since } : {}), createdAt: r.createdAt }];
+      return [{ id: r.id, name: r.name, sentence: r.sentence, when, sources: json<string[]>(r.sourcesJson, []).filter((s) => typeof s === 'string'), outcome, on: r.isOn === 1, runs: json<CompanionDuty['runs']>(r.runsJson, []), paused: json<CompanionDuty['paused']>(r.pausedJson, null), skip: json<CompanionDuty['skip']>(r.skipJson, null), waiting: json<CompanionDuty['waiting']>(r.waitingJson, null), ...(r.since !== null ? { since: r.since } : {}), createdAt: r.createdAt }];
     });
   }
 
   /** Saves a duty: a new one, or the changes to one (its runs and pause with it). */
   putDuty(companionId: string, duty: CompanionDuty, createdAt = this.now()): void {
-    this.statements.putDuty.run(duty.id, companionId, duty.name, duty.sentence, JSON.stringify(duty.when), JSON.stringify(duty.sources), duty.outcome, duty.on ? 1 : 0, JSON.stringify(duty.runs), duty.paused ? JSON.stringify(duty.paused) : null, duty.skip ? JSON.stringify(duty.skip) : null, duty.since ?? null, createdAt);
+    this.statements.putDuty.run(duty.id, companionId, duty.name, duty.sentence, JSON.stringify(duty.when), JSON.stringify(duty.sources), duty.outcome, duty.on ? 1 : 0, JSON.stringify(duty.runs), duty.paused ? JSON.stringify(duty.paused) : null, duty.skip ? JSON.stringify(duty.skip) : null, duty.waiting ? JSON.stringify(duty.waiting) : null, duty.since ?? null, createdAt);
   }
 
   /** The upgrade's notice about its duties is done with (`Companions.tellDutiesRun`). */

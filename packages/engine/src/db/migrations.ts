@@ -1858,4 +1858,8 @@ export const migrations: readonly string[] = [
     PRIMARY KEY (project_root, canvas_id)
   );
   `,
+  // v137: the finished session a duty still has to run for, so a restart before its run doesn't lose it.
+  `
+  ALTER TABLE companion_duties ADD COLUMN waiting_json TEXT;
+  `,
 ];

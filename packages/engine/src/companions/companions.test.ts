@@ -2725,6 +2725,114 @@ describe('Companions: duties On demand', () => {
     expect(ran).toEqual(['Tasks', 'Replies', 'Jobs']);
   });
 
+  const REPORT = { name: 'Report', sentence: 'pass on the daily report', when: { kind: 'event', event: 'session-finished', schedule: { id: 'daily', name: 'Daily report' } }, sources: [], outcome: 'tell' } as const;
+
+  /** An On demand companion with a duty on a schedule, whose runs do what a real one does: only its allowed tools work. */
+  async function withSchedule(report: Record<string, unknown> = { found: true, summary: 'passed', title: 'Report', line: 'All good.' }) {
+    const reads: Array<{ session: string; error: boolean }> = [];
+    let gate: Promise<void> = Promise.resolve();
+    const live: { companions: Companions | null } = { companions: null };
+    const ctx = await make({
+      scheduleOf: (sid) => (sid === 'daily-1' ? 'daily' : null),
+      latestOfSchedule: () => 'daily-1',
+      runWork: async (companion, sessionId, _prompt, allowed) => {
+        await gate;
+        for (const session of ['daily-1', 's-1']) {
+          const read = allowed.includes('read_session') ? await live.companions!.run(companion.id, sessionId, 'read_session', { session }, 'work') : { error: true };
+          reads.push({ session, error: read.error === true });
+        }
+        await live.companions!.run(companion.id, sessionId, 'duty_result', report, 'work');
+        return { tokens: 1, error: null };
+      },
+    });
+    live.companions = ctx.companions;
+    ctx.limits({});
+    ctx.sessions.set('daily-1', { projectRoot: APP.root, title: 'Daily report', profileId: null });
+    ctx.companions.saveDuty(ctx.id, REPORT);
+    /** Seshboard starts again: the same store, nothing in memory. */
+    const restart = () => (live.companions = new Companions((ctx.companions as unknown as { deps: CompanionsDeps }).deps));
+    return { ...ctx, live, reads, restart, hold: (until: Promise<void>) => void (gate = until) };
+  }
+
+  it('reads the schedule’s session without a source, only that one, and posts its result once, On demand', async () => {
+    const { companions, id, reads } = await withSchedule();
+    companions.turnEnded('daily-1', 'clean', null);
+    await settle();
+    expect(reads).toEqual([{ session: 'daily-1', error: false }, { session: 's-1', error: true }]);
+    expect(companions.cards(id).map((c) => c.title)).toEqual(['Report']);
+    companions.turnEnded('daily-1', 'clean', null);
+    await settle();
+    expect(reads).toHaveLength(2);
+    expect(companions.cards(id)).toHaveLength(1);
+  });
+
+  it('runs for a schedule’s session that finished before a restart, once, and says why it waited', async () => {
+    const { companions, id, reads, block, restart, store } = await withSchedule();
+    block({ dnd: true, limited: false });
+    companions.turnEnded('daily-1', 'clean', null);
+    await settle();
+    expect(companions.infos()[0]!.duties[0]!.status).toBe('Waits since today 07:00: Do not disturb is on.');
+    const again = restart();
+    expect(again.infos()[0]!.duties[0]!.status).toContain('Waits since');
+    block({ dnd: false, limited: false });
+    again.tick(START + 60_000);
+    await settle();
+    again.tick(START + 120_000);
+    await settle();
+    expect(reads.filter((r) => r.session === 'daily-1')).toHaveLength(1);
+    expect(again.cards(id)).toHaveLength(1);
+    expect(store.dutiesOf(id)[0]!.waiting).toBeNull();
+  });
+
+  it('runs for a schedule’s session that finished while the companion was busy, and again after a restart in the middle of its run', async () => {
+    const { companions, id, reads, hold, restart, tick } = await withSchedule();
+    let free = () => {};
+    hold(new Promise((r) => (free = r)));
+    const busyId = companions.saveDuty(id, DAILY);
+    const busy = companions.runDuty(id, companions.infos()[0]!.duties.find((d) => d.id === busyId)!, 'run');
+    await settle();
+    companions.turnEnded('daily-1', 'clean', null);
+    await settle();
+    expect(companions.infos()[0]!.duties[0]!.status).toBe('Waits since today 07:00: another of its runs is on.');
+    free();
+    await busy;
+    expect(companions.cards(id)).toHaveLength(1);
+    // Its run is on when Seshboard stops: it is still due.
+    hold(new Promise(() => {}));
+    await tick(START + 60_000);
+    hold(Promise.resolve());
+    const again = restart();
+    again.tick(START + 120_000);
+    await settle();
+    expect(again.cards(id)).toHaveLength(2);
+    expect(reads.filter((r) => r.session === 'daily-1' && !r.error)).toHaveLength(1);
+  });
+
+  it('shows what a run found also when something failed along the way', async () => {
+    const { companions, id } = await withSchedule({ found: true, summary: 'not ready', title: 'The report is not ready', line: 'It stopped.', failed: 'Could not read all of it', waiting_session: 'daily-1', retry: 'Try again' });
+    companions.turnEnded('daily-1', 'clean', null);
+    await settle();
+    expect(companions.infos()[0]!.duties[0]!.status).toContain('failed: Could not read all of it');
+    expect(companions.cards(id)).toMatchObject([{ title: 'The report is not ready', actions: [{ kind: 'retry' }, { kind: 'open-session', arg: 'daily-1' }, { kind: 'later' }] }]);
+  });
+
+  it('says why a run was skipped: at a time, and on an event', async () => {
+    const { companions, id, ran, tick, block } = await make();
+    companions.saveDuty(id, DAILY);
+    companions.saveDuty(id, FINISHED);
+    block({ dnd: true, limited: false });
+    await tick(START + 2 * H);
+    companions.turnEnded('s-1', 'clean', null);
+    await settle();
+    expect(ran).toEqual([]);
+    expect(companions.infos()[0]!.duties.map((d) => d.status)).toEqual(['Skipped today 09:00: Do not disturb was on.', 'Skipped today 09:00: Do not disturb was on.']);
+    block({ dnd: false, limited: false });
+    companions.turnEnded('s-1', 'clean', null);
+    await settle();
+    expect(ran).toEqual(['Jobs']);
+    expect(companions.infos()[0]!.duties[1]!.status).not.toContain('Skipped');
+  });
+
   it('runs none that is switched off, and none while the companion is paused', async () => {
     const { companions, id, ran, tick } = await make();
     for (const duty of [DAILY, EVERY, FINISHED]) companions.saveDuty(id, { ...duty, on: false });

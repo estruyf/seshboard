@@ -61,6 +61,8 @@ export interface CompanionDuty {
   since?: number;
   /** A due run that couldn't go, and why (held: Do not disturb, quiet hours, a limit). */
   skip?: { at: number; reason: string } | null;
+  /** The finished session it still has to run for, since when, and the hold it waits for (null: another run of its companion). Kept over a restart. */
+  waiting?: { session: string; at: number; reason: string | null } | null;
 }
 
 /** A duty as the windows show it: with its next run and its status line. */
@@ -156,10 +158,19 @@ export function nextDutyRun(duty: Pick<CompanionDuty, 'when' | 'on' | 'paused' |
   return null;
 }
 
-/** "Last run today 08:30 · 2 overdue · 9k tokens", "Last run today 08:30 · nothing new", "Paused: Gmail is signed out", "Not run yet". */
-export function dutyStatusLine(duty: Pick<CompanionDuty, 'runs' | 'paused' | 'on'>, when: (at: number) => string, tokens: (n: number) => string): string {
+/** Why an event duty didn't run while another of its companion's runs was on. */
+export const BUSY_REASON = 'Another of its runs was on.';
+
+/**
+ * "Last run today 08:30 · 2 overdue · 9k tokens", "Last run today 08:30 · nothing new", "Paused: Gmail is signed out",
+ * "Not run yet". A due run that didn't go comes first: "Skipped today 08:45: Do not disturb was on.", or "Waits since
+ * today 08:45: Do not disturb is on." when it still runs once it can.
+ */
+export function dutyStatusLine(duty: Pick<CompanionDuty, 'runs' | 'paused' | 'on' | 'skip' | 'waiting'>, when: (at: number) => string, tokens: (n: number) => string): string {
   if (duty.paused) return `Paused: ${duty.paused.reason}`;
   const last = duty.runs.find((r) => r.kind === 'run');
+  if (duty.on && duty.waiting) return `Waits since ${when(duty.waiting.at)}: ${duty.waiting.reason ?? 'another of its runs is on.'}`;
+  if (duty.on && duty.skip && (!last || duty.skip.at > last.at)) return `Skipped ${when(duty.skip.at)}: ${duty.skip.reason.replace(/ is on\.$/, ' was on.').replace(/ are on\.$/, ' were on.')}`;
   if (!last) return duty.on ? 'Not run yet' : 'Off';
   const parts = [`Last run ${when(last.at)}`];
   parts.push(last.result === 'nothing' ? 'nothing new' : last.result === 'failed' ? `failed${last.error ? `: ${last.error}` : ''}` : last.summary || 'found something');
@@ -184,7 +195,7 @@ export function dutyPrompt(input: { companion: string; duty: Pick<CompanionDuty,
     `${input.trying ? 'Try run' : 'Duty run'} (from Seshboard, not from the user): ${input.companion}, do your duty “${input.duty.name}”: ${input.duty.sentence}`,
     `Use only these sources (everything else is refused):\n${input.sources.map((s) => `- ${s.name} (${s.level})${s.notes.trim() ? `: ${s.notes.trim()}` : ''}`).join('\n') || '- none: your notes and its projects only'}`,
     input.sources.some((s) => s.name === GITHUB_NAME) ? githubHint(input.github ?? { repos: [], readAll: false }) : '',
-    input.session ? `It is about this session, which finished: ${input.session.id} “${input.session.title}”. Read it with read_session.` : '',
+    input.session ? `It is about this session, which finished: ${input.session.id} “${input.session.title}”. Read it with read_session, which you may use for this session.` : '',
     outcome[input.duty.outcome],
     'When a session already did what this duty asks for, or you pass on what a session said, the user wants that answer itself, not a summary: give its id as answer_from in duty_result. The card shows its whole last answer, chart included, so keep line to one short sentence. If it went on since, add answer_start. For only a chart it drew, use visual_from instead.',
     'When a session you should report on stopped before it had its result (it waits for the user, or it failed), that is news, never “nothing new”: report found true, say in the card what it waits for or what went wrong and what the user does first, and give its id as waiting_session. With retry, the short message that makes it try again (such as “Try again”, or the word it asked for), the card gets a button that sends it. You run again after its next turn.',
