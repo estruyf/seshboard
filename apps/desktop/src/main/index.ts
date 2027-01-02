@@ -12260,6 +12260,11 @@ async function runMarkdownRepliesStep(win: BrowserWindow): Promise<string> {
     if (!quote.querySelector('strong') || !quote.querySelector('ol li') || !quote.querySelector('code')) return 'the quote lost its bold text, list or code';
     if (!md.querySelector('td br')) return 'the break in the table cell is not a break';
     if (md.innerText.includes('<br>')) return 'the break shows as source';
+    const names = [...md.querySelectorAll('td code')];
+    if (names.length < 2) return 'the table has no names in code';
+    const broken = names.find((code) => code.getClientRects().length > 1);
+    if (broken) return broken.innerText + ' breaks in the middle in its table cell';
+    if (md.scrollWidth > md.clientWidth + 1) return 'the table makes the reply wider than the conversation';
     const alert = md.querySelector('blockquote[data-alert=note]');
     if (!alert || !alert.querySelector('[data-alert-title]') || alert.innerText.includes('[!NOTE]')) return 'the alert is a plain quote';
     if (parseFloat(getComputedStyle(alert).borderLeftWidth) < 3) return 'the alert has no bar';
@@ -12293,7 +12298,7 @@ async function runMarkdownRepliesStep(win: BrowserWindow): Promise<string> {
       pressKey(win, 'Escape');
       if (!(await waitInPage(win, "!document.querySelector('[data-read-mode]')", 3_000))) return 'failed: Esc did not close reading mode';
     }
-    return 'ok: the quote has a bar in the text colour with its list and code, the table cell breaks, the alert and the task list show, in dark, light and reading mode (both)';
+    return 'ok: the quote has a bar in the text colour with its list and code, the table cell breaks and keeps its names in code whole, the alert and the task list show, in dark, light and reading mode (both)';
   } finally {
     updatePreferences({ colorScheme: scheme });
     if (back && back !== id) await open(back);

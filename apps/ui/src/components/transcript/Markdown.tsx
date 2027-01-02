@@ -32,6 +32,13 @@ export function useSessionNames(base: Options['rehypePlugins']): Options['rehype
 /** Fenced-block languages that get a Preview | Source switch. */
 const MARKDOWN = new Set(['markdown', 'md']);
 
+/**
+ * A table in an answer, also in another computer's. Words and names in code stay whole in its cells: with
+ * `overflow-wrap: anywhere` a column beside a long text shrinks to a few letters. A table too wide scrolls in its box.
+ */
+export const TABLE =
+  'border-collapse wrap-break-word [&_code]:wrap-break-word [&_td]:border [&_td]:border-border [&_td]:px-2 [&_td]:py-1 [&_th]:border [&_th]:border-border [&_th]:px-2 [&_th]:py-1 [&_th]:text-left';
+
 /** How an answer's Markdown renders; a previewed file's (`components/filePreview/FileMarkdown.tsx`) builds on it. */
 export const markdownComponents: Components = {
   // The name of a session, in a companion's chat (`rehypeSessionNames`).
@@ -66,7 +73,7 @@ export const markdownComponents: Components = {
   blockquote: HighlightQuote,
   table: ({ children }) => (
     <div className="my-2 overflow-x-auto">
-      <table className="border-collapse text-ui [&_td]:border [&_td]:border-border [&_td]:px-2 [&_td]:py-1 [&_th]:border [&_th]:border-border [&_th]:px-2 [&_th]:py-1 [&_th]:text-left">
+      <table className={`${TABLE} text-ui`}>
         {children}
       </table>
     </div>
