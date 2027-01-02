@@ -291,6 +291,12 @@ export function runPhoneDoneStep(): Promise<string> {
     if (!(await waitInPage(win, `Boolean(${doneItem})`, 3_000))) return "the row's menu has no Done";
     await js(`${doneItem}.click()`);
     if (!(await waitInPage(win, `!${row}`, 5_000))) return `Done did not take "${title}" out of the list`;
+    // Opened from its entry in the history, as from a companion's chat: it shows its conversation, and stays in Done.
+    await js("history.replaceState({ kind: 'session', sessionId: 'a0000000-0000-4000-8000-000000000008' }, ''); location.reload()");
+    if (!(await waitInPage(win, "document.querySelector('[data-remote-session-view] [data-remote-in-done]') && document.querySelector('[data-remote-session-view] [data-remote-item]')", 15_000))) return `opened in Done, it shows ${(await js("document.body.innerText.replace(/\\s+/g, ' ').slice(0, 300)")) as string}`;
+    await js("history.replaceState({ kind: 'list' }, ''); location.reload()");
+    if (!(await waitInPage(win, "document.querySelector('[data-remote-computer-title][data-remote-connection=\"connected\"]') && document.querySelector('[data-remote-list] [data-remote-session]')", 15_000))) return 'the phone did not come back to its list';
+    if (await js(`Boolean(${row})`)) return `opening "${title}" took it out of Done`;
     await js("document.querySelector('[data-remote-more]').click()");
     if (!(await waitInPage(win, "document.querySelector('[role=menu] [data-remote-menu-item=\"done\"]')", 3_000))) return '⋯ has no Done sessions';
     await js("document.querySelector('[data-remote-menu-item=\"done\"]').click()");
@@ -302,7 +308,7 @@ export function runPhoneDoneStep(): Promise<string> {
     if (!(await waitInPage(win, `!${listed}`, 5_000))) return 'Reopen left it on the Done page';
     await js('history.back()');
     if (!(await waitInPage(win, `Boolean(${row})`, 5_000))) return `Reopen did not put "${title}" back in the list`;
-    return `ok: Done on a working session asked first and Cancel kept it; Done took "${title}" out of the list, the Done page listed it ("${line}"), Reopen put it back`;
+    return `ok: Done on a working session asked first and Cancel kept it; Done took "${title}" out of the list, opened there it showed its conversation and stayed, the Done page listed it ("${line}"), Reopen put it back`;
   });
 }
 

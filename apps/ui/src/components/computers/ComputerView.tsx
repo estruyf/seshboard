@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Monitor, Plus, RefreshCw } from 'lucide-react';
+import { LoaderCircle, Monitor, Plus, RefreshCw } from 'lucide-react';
 import type { Computer } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { useComputers } from '../../state/computersStore.ts';
@@ -12,7 +12,8 @@ import { computerTint } from './computerColor.ts';
 import { ComputerOverviewBody } from './ComputerOverviewBody.tsx';
 import { companionChatLine, versionText, type CompanionChatState } from './computerOverview.ts';
 import { computerLine } from './computerSessions.ts';
-import { newSessionOn } from './remoteActions.ts';
+import { newSessionOn, reopenRemote } from './remoteActions.ts';
+import { elsewhereLine, type Elsewhere } from './sessionElsewhere.ts';
 
 /** Ticks while a computer is offline, so "Trying again in 30s" counts down. */
 function useNow(active: boolean): number {
@@ -59,17 +60,24 @@ export function paneHandle(pane: PaneProps | undefined) {
  * A paired computer's page (docs/remote-access.md, Other computers), opened from Settings › Remote and, when its
  * sessions can't be in the sidebar, its chip in the Computers strip: what needs you there, what is working and its
  * recent sessions (`ComputerOverviewBody`), or why there are none (offline, connecting, to pair again). In a pane
- * (`pane`), it stands in for a session of it: `missing`, the session is no
- * longer listed there; `starting`, New session just started it there, and its list doesn't have it yet;
+ * (`pane`), it stands in for a session of it (`sessionId`): `elsewhere`, its list doesn't have it, and where that computer
+ * says it is; `starting`, New session just started it there, and its list doesn't have it yet;
  * `companionChat`, it is a companion's chat that list doesn't have yet (`useCompanionChat`).
  */
-export function ComputerView({ computerId, missing = false, starting = false, companionChat = null, pane }: { computerId: string | null; missing?: boolean; starting?: boolean; companionChat?: CompanionChatState | null; pane?: PaneProps }) {
+export function ComputerView({ computerId, elsewhere = null, sessionId = null, starting = false, companionChat = null, pane }: { computerId: string | null; elsewhere?: Elsewhere | null; sessionId?: string | null; starting?: boolean; companionChat?: CompanionChatState | null; pane?: PaneProps }) {
   const handle = paneHandle(pane);
   const connection = useEngineConnection();
   const client = connection.status === 'connected' ? connection.client : null;
   const computer = useComputers((s) => s.status?.computers.find((c) => c.id === computerId) ?? null);
   const list = useComputers((s) => (computerId ? (s.lists.get(computerId) ?? null) : null));
   const now = useNow(computer?.state === 'offline');
+  const [reopening, setReopening] = useState(false);
+  const reopen = async (id: string) => {
+    if (reopening || !computerId) return;
+    setReopening(true);
+    await reopenRemote(client, { computerId, sessionId: id });
+    setReopening(false);
+  };
 
   if (!computer) {
     return (
@@ -124,18 +132,26 @@ export function ComputerView({ computerId, missing = false, starting = false, co
         <ComputerOverviewBody client={client} computer={computer} list={list} />
       ) : (
         <div className="flex flex-1 items-center justify-center p-6">
-          <p className="max-w-sm text-center text-ui text-muted" data-computer-empty data-companion-chat={companionChat?.state}>
-            {starting ? `Starting the session on ${computer.name}…` : companionChat ? companionChatLine(computer, companionChat) : emptyLine(computer, list !== null && list.sessions.length > 0, missing)}
-          </p>
+          <div className="grid max-w-sm justify-items-center gap-3">
+            <p className="text-center text-ui text-muted" role={elsewhere ? 'status' : undefined} data-computer-empty data-session-elsewhere={elsewhere?.kind} data-companion-chat={companionChat?.state}>
+              {starting ? `Starting the session on ${computer.name}…` : companionChat ? companionChatLine(computer, companionChat) : emptyLine(computer, list !== null && list.sessions.length > 0, elsewhere)}
+            </p>
+            {/* An older Seshboard there reads a session only once it is back in its list. */}
+            {elsewhere?.kind === 'older' && elsewhere.inDone && sessionId && computer.state === 'connected' && (
+              <Button disabled={reopening} aria-busy={reopening || undefined} icon={reopening ? <LoaderCircle size={13} aria-hidden className="animate-spin" /> : undefined} onClick={() => void reopen(sessionId)} data-session-elsewhere-reopen>
+                {reopening ? 'Reopening…' : `Reopen on ${computer.name}`}
+              </Button>
+            )}
+          </div>
         </div>
       )}
     </div>
   );
 }
 
-function emptyLine(computer: Computer, hasSessions: boolean, missing: boolean): string {
-  if (missing) return `This session is no longer listed on ${computer.name}. It may be in Done there.`;
+function emptyLine(computer: Computer, hasSessions: boolean, elsewhere: Elsewhere | null): string {
   if (computer.state === 'unpaired') return `${computer.name} no longer knows this computer. Pair it again in Settings › Remote.`;
+  if (elsewhere) return computer.state === 'connected' ? elsewhereLine(computer.name, elsewhere) : `This session opens once ${computer.name} is connected.`;
   if (computer.state !== 'connected') return `Its sessions show in the sidebar once ${computer.name} is connected.`;
   if (hasSessions) return `Its sessions are in the sidebar, marked with ${computer.name}. Claude keeps running there.`;
   return `No sessions on ${computer.name} yet. Start one here, and Claude runs there.`;

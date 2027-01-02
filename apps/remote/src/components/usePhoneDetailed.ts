@@ -4,6 +4,7 @@ import { threadJobs, type Results } from '../lib/chatItems.ts';
 import type { ListedCompanion } from '../lib/companions.ts';
 import { companionJobs, companionWaiting, type CompanionJob } from '../lib/companionWork.ts';
 import { CHAT_SEEN, detailedChat, firstLineOf, newInChat, newInThread, threadSeen, THREADS_SEEN, threadSeenKey, type DetailedChat, type PhoneRow } from '../lib/detailedChat.ts';
+import { opensJob } from '../lib/inDone.ts';
 import type { Client } from './Connected.tsx';
 import { dismissLater, useDismissed } from './dismissals.ts';
 import { afterOverlays } from './overlayHistory.ts';
@@ -261,8 +262,8 @@ export function usePhoneDetailed({ client, features, companion, sessions, rows, 
   };
   const openSession = (id: string) => {
     const job = jobs.get(id);
-    if (!job?.listed || !onOpenSession) {
-      if (!isQueuedJob(id)) toast(job?.where ? `That session is on ${job.where}.` : 'That session is no longer in this list.');
+    if (!job || !opensJob(job, features) || !onOpenSession) {
+      if (!isQueuedJob(id)) toast(job?.where ? `That session is on ${job.where}.` : job?.cantSend === 'gone' ? 'That session was deleted.' : 'That session is no longer in this list.');
       return;
     }
     if (root === null) return onOpenSession(id);

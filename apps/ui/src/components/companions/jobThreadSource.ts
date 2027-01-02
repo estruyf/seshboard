@@ -1,4 +1,5 @@
 import type { Computer, RemoteSession } from '@seshboard/protocol/client';
+import { elsewhereLine, type Elsewhere } from '../computers/sessionElsewhere.ts';
 import { parseRemoteRowId } from '../../state/remoteSelection.ts';
 
 /*
@@ -40,17 +41,22 @@ export function threadSource(job: string, computers: ReadonlyArray<Pick<Computer
 
 /**
  * The line in place of a remote job's conversation when its computer refused to give it. That computer answers "No such
- * session" (NOT_FOUND) for a session outside what it shares with this one, and FORBIDDEN when its Settings › Remote
- * keeps it from this computer: both mean reading it from here is off there. Anything else is its own message.
+ * session" (NOT_FOUND) for one outside what it shares with this one, for a deleted one and, before
+ * `REMOTE_FEATURE_READ_DONE`, for one in Done: `elsewhere` says which. FORBIDDEN is its Settings › Remote, which keeps
+ * it from this computer. Anything else is its own message. Null: not known yet.
  */
-export function remoteReadRefusal(computerName: string, error: { code?: unknown; message?: unknown }): string {
+export function remoteReadRefusal(computerName: string, error: { code?: unknown; message?: unknown }, elsewhere: Elsewhere | null = null): string | null {
+  if (error.code === 'NOT_FOUND') {
+    if (elsewhere?.kind === 'asking') return null;
+    if (elsewhere && elsewhere.kind !== 'hidden' && elsewhere.kind !== 'done') return elsewhereLine(computerName, elsewhere);
+  }
   if (error.code === 'NOT_FOUND' || error.code === 'FORBIDDEN') return `Reading this session on ${computerName} is off · ${SETTINGS} on ${computerName}`;
   if (error.code === 'UNAVAILABLE') return `${computerName} is offline`;
   const message = typeof error.message === 'string' && error.message.trim() ? error.message.trim() : 'it gave no reason';
   return `Couldn’t read this session on ${computerName}: ${message}`;
 }
 
-/** A remote job's session as its computer lists it, or null (not listed yet, or not shared with this computer). */
+/** A remote job's session as its computer lists it, or null: not listed yet, not shared with this computer, or in Done (`useSessionElsewhere`). */
 export function remoteSessionOf(source: ThreadSource, lists: ReadonlyMap<string, { sessions: readonly RemoteSession[] }>): RemoteSession | null {
   if (source.kind === 'local') return null;
   return lists.get(source.computerId)?.sessions.find((s) => s.id === source.sessionId) ?? null;

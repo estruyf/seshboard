@@ -48,7 +48,7 @@ export interface RemoteRowInfo {
   /** The name of the trigger that started it there (the bolt on its row); null when none did. */
   trigger?: string | null;
   /**
-   * In Done on that computer (`sessions.archived`): it can't be read from here, only reopened (with `steps`, the
+   * In Done on that computer (`sessions.archived`): its row only reopens it (with `steps`, the
    * sessions its pipeline runs started, which come back with it). `inactive`: it went there by itself.
    */
   done?: { inactive: boolean; steps: number } | null;
@@ -271,7 +271,7 @@ export const doneKey = (list: Pick<RemoteSessions, 'sessions'>): string =>
 
 /**
  * A session in Done on another computer as a sidebar row, under this computer's Done. Reopen is all it offers: that
- * computer doesn't let anything else reach a session in Done. Never under a parent, never a tree's head (the computer
+ * computer doesn't let anything change a session in Done. Never under a parent, never a tree's head (the computer
  * reopens a pipeline's parent with its run's tree itself).
  */
 export function remoteDoneRow(computer: RowComputer, session: RemoteArchivedSession): SessionRowData {
