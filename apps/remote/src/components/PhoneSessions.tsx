@@ -3,6 +3,7 @@ import { ArrowUpRight, Check, ChevronRight, CornerDownRight, GitPullRequest, Mes
 import { isQueuedJob, jobPrLabel, laneColor, liveLine, phoneCardLine, repliesLabel, startedLine, threadLine, threadLineName, threadState, THREAD_STATE_WORD, type ChatThread, type PermissionDecision, type RemotePrompt, type ThreadState } from '@seshboard/protocol/remote-client';
 import type { CompanionJob } from '../lib/companionWork.ts';
 import { age } from '../lib/groups.ts';
+import { opensJob } from '../lib/inDone.ts';
 import { answer } from './answer.ts';
 import { BoxFace, useDark } from './CompanionParts.tsx';
 import { approvalTextFrom, PromptBody, promptTitle } from './PermissionCard.tsx';
@@ -84,7 +85,7 @@ function SessionChip({ job, children }: { job: string; children: ReactNode }) {
 /** The one way from a session's line to the session itself, where the rest of the line opens its thread. None for one this phone can't open. */
 function OpenSession({ job, className = '' }: { job: CompanionJob; className?: string }) {
   const chat = useDetailedChat();
-  if (!job.listed) return null;
+  if (!opensJob(job, chat.features)) return null;
   return (
     <button type="button" onClick={() => chat.openSession(job.id)} aria-label={`Open session: ${job.title}, ${wordOf(job)}`} className={`grid shrink-0 place-items-center rounded-lg text-muted active:bg-selected pointer-fine:hover:bg-border/45 ${className}`} data-remote-open-session={job.id}>
       <ArrowUpRight className="size-4" aria-hidden />

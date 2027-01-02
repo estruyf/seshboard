@@ -105,6 +105,8 @@ export interface ListOptions {
   readOnlyProviders?: ReadonlyMap<string, string>;
   /** The agent links (#419 phase 3), each with the name of the computer its peer runs on: "Linked with …" on the phone. */
   links?: readonly LinkWithComputer[];
+  /** Sessions to list although they are in Done: the one `session.lookup` is asked for. */
+  also?: ReadonlySet<string>;
   now?: number;
 }
 
@@ -139,7 +141,7 @@ export function remoteSessions(sources: SessionSources, options: ListOptions): R
   // A companion's chat is listed however long it was idle (`REMOTE_FEATURE_COMPANION_CHATS`): a paired computer or a
   // phone opens it from the companion, and this computer reads or sends to nothing it doesn't list (`checkSession`).
   const chats = companionChatIds(options.companions);
-  const all = companionSessions(sources, { scope: options.scope, archiveAfterDays: options.archiveAfterDays, keepAll: chats, ...(options.now ? { now: options.now } : {}) });
+  const all = companionSessions(sources, { scope: options.scope, archiveAfterDays: options.archiveAfterDays, keepAll: options.also ? new Set([...chats, ...options.also]) : chats, ...(options.now ? { now: options.now } : {}) });
   const listed = [...sessionsFor(all.filter((s) => !chats.has(s.id)), [], REMOTE_SESSION_LIMIT), ...all.filter((s) => chats.has(s.id))];
   const flags = new Map(sources.summaries.map((s) => [s.id, s]));
   const hosts = new Map(sources.hosts.map((h) => [h.sessionId, h]));
@@ -427,6 +429,16 @@ export function remoteArchived(sources: SessionSources, options: Pick<ListOption
       profile: profiles?.get(d.summary.profileId) ?? null,
       steps: steps.get(d.summary.id)?.size ?? 0,
     }));
+}
+
+/**
+ * A session in Done as a list entry, for reading it without a reopen (`session.lookup`). Made from that session alone, so
+ * nothing else in Done comes along, and never part of `sessions.list`.
+ */
+export function remoteDoneSession(sources: SessionSources, options: ListOptions, sessionId: string): RemoteSession | null {
+  const only: SessionSources = { ...sources, summaries: sources.summaries.filter((s) => s.id === sessionId), live: sources.live.filter((l) => l.sessionId === sessionId), hosts: sources.hosts.filter((h) => h.sessionId === sessionId), permissions: [] };
+  const { companions: _companions, orchestrators: _orchestrators, ...rest } = options;
+  return remoteSessions(only, { ...rest, also: new Set([sessionId]) }).sessions.find((s) => s.id === sessionId) ?? null;
 }
 
 /** The most runs a phone gets. */

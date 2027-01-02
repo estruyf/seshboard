@@ -18,8 +18,8 @@ export interface DoneComputer {
 
 /**
  * The Done page: the sessions in Done (the sidebar's Archived) on every connected computer, most recently done first,
- * each with Reopen, which puts it back in the list (with a pipeline's sessions, as on the computer). A session in Done
- * can't be read from here: reopen it, then open it. A route of its own, as Settings is, so the back gesture returns.
+ * each with Reopen, which puts it back in the list (with a pipeline's sessions, as on the computer). Opening
+ * one from here reopens it too. A route of its own, as Settings is, so the back gesture returns.
  */
 export function DoneView({ computers, labels, onOpen, onBack, banner }: { computers: readonly DoneComputer[]; labels: boolean; onOpen: (computer: string, sessionId: string) => void; onBack: () => void; banner: ReactNode }) {
   const now = useNow();

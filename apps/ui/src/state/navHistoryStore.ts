@@ -6,6 +6,7 @@ import { panelsOf, showPanels, subscribePanels } from './navPanels.ts';
 import { useComputers } from './computersStore.ts';
 import { useDrafts } from './draftsStore.ts';
 import { remoteSessionDraftKey } from './remoteDrafts.ts';
+import { openedInDone } from './remoteElsewhereStore.ts';
 import { parseRemoteRowId } from './remoteSelection.ts';
 import { shownElsewhere, usePopouts } from './popoutsStore.ts';
 import { useProjectPage } from './projectPageStore.ts';
@@ -48,13 +49,13 @@ function currentPlace(): NavPlace {
   }
 }
 
-/** A pane's session is still there: a local one this computer knows, or one its computer still lists. */
+/** A pane's session is still there: a local one this computer knows, or one its computer still lists or has in Done (`openedInDone`). */
 function sessionExists(id: string): boolean {
   const remote = parseRemoteRowId(id);
   if (!remote) return useSessions.getState().sessions.has(id) || useSessions.getState().live.has(id);
   const { status, lists } = useComputers.getState();
   if (!status?.computers.some((c) => c.id === remote.computerId)) return false;
-  return lists.get(remote.computerId)?.sessions.some((session) => session.id === remote.sessionId) ?? false;
+  return lists.get(remote.computerId)?.sessions.some((session) => session.id === remote.sessionId) || openedInDone(id) !== null;
 }
 
 function usable(place: NavPlace): boolean {

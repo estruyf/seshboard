@@ -30,6 +30,14 @@ describe('where a job’s thread reads its session (#424, board 16)', () => {
     expect(remoteReadRefusal('mystic', { code: 'TIMEOUT', message: 'transcript.get timed out' })).toBe('Couldn’t read this session on mystic: transcript.get timed out');
   });
 
+  it('says why a session is not listed there, and does not call a deleted one off', () => {
+    const missing = { code: 'NOT_FOUND', message: 'No such session' };
+    expect(remoteReadRefusal('mystic', missing, { kind: 'asking' })).toBeNull();
+    expect(remoteReadRefusal('mystic', missing, { kind: 'gone' })).toBe('This session is no longer on mystic. It was deleted there.');
+    expect(remoteReadRefusal('mystic', missing, { kind: 'older', inDone: true })).toContain('is in Done on mystic. Update Seshboard there');
+    expect(remoteReadRefusal('mystic', missing, { kind: 'hidden' })).toBe('Reading this session on mystic is off · Settings › Remote on mystic');
+  });
+
   it('finds a remote job’s session in its computer’s list', () => {
     const session = { id: '5b1f0c2e-0000-4000-8000-000000000001', title: 'Companion settings' } as RemoteSession;
     const lists = new Map([['c-mystic', { sessions: [session] }]]);
