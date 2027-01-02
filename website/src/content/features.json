@@ -2493,7 +2493,7 @@
     },
     {
       "id": "feature:computers-done",
-      "name": "Other computers: their sessions in Done show under this sidebar's Done with the computer's chip; a click reopens one there and opens it, and its menu has Reopen",
+      "name": "Other computers: their sessions in Done show under this sidebar's Done with the computer's chip; a click reopens one there and opens it, and its menu has Reopen; one opened from a companion's chat shows its conversation and stays in Done",
       "page": "other-computers"
     },
     {

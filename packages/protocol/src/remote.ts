@@ -515,8 +515,9 @@ export const RemoteSessions = z.object({
 export type RemoteSessions = z.infer<typeof RemoteSessions>;
 
 /**
- * A session in Done (the sidebar's Archived): archived by hand or after the archive days. A phone only lists these
- * and reopens them (`session.setFlags` with `archived: false`); it can't read them. With `REMOTE_FEATURE_ARCHIVED`.
+ * A session in Done (the sidebar's Archived): archived by hand or after the archive days. A phone lists these, reopens
+ * them (`session.setFlags` with `archived: false`) and, with `REMOTE_FEATURE_READ_DONE`, reads them (`session.lookup`).
+ * With `REMOTE_FEATURE_ARCHIVED`.
  */
 export const RemoteArchivedSession = z.object({
   id: z.string(),
@@ -535,6 +536,17 @@ export const RemoteArchivedSession = z.object({
   steps: z.number().int().nonnegative(),
 });
 export type RemoteArchivedSession = z.infer<typeof RemoteArchivedSession>;
+
+/**
+ * Where one session is (`session.lookup`), for a caller that holds its id (a companion's job) and doesn't find it listed:
+ * - `listed`: the list has it (again);
+ * - `done`: in Done, and it can be read. `session` is null for a pipeline run's own row, which has no conversation;
+ * - `hidden`: on the computer, but not shared with this device (out of the sidebar's scope, or too far back in Done);
+ * - `gone`: not on the computer any more.
+ * `session` comes with `listed` and `done` only.
+ */
+export const RemoteSessionLookup = z.object({ state: z.enum(['listed', 'done', 'hidden', 'gone']), session: RemoteSession.nullable() });
+export type RemoteSessionLookup = z.infer<typeof RemoteSessionLookup>;
 
 /**
  * A project you added. `repo` is the GitHub repository its folder's remote points at (`owner/name`, lowercased), so
@@ -979,6 +991,8 @@ export const remoteContract = {
     'sessions.list': { params: z.object({}), result: RemoteSessions },
     /** The sessions in Done, most recently done first. With `REMOTE_FEATURE_ARCHIVED`. */
     'sessions.archived': { params: z.object({}), result: z.object({ sessions: z.array(RemoteArchivedSession) }) },
+    /** Where a session is that the list doesn't have: in Done, to read without a reopen, or deleted. With `REMOTE_FEATURE_READ_DONE`. */
+    'session.lookup': { params: z.object({ sessionId: SessionId }), result: RemoteSessionLookup },
     'projects.list': { params: z.object({}), result: z.object({ projects: z.array(RemoteProject) }) },
     /**
      * The icons of the projects you added and of the sessions listed, that differ from the ones the caller has (`known`,

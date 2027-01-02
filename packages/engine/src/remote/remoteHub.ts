@@ -57,6 +57,7 @@ import {
   type RemoteSession,
   type RemoteSessions,
   type RemoteArchivedSession,
+  type RemoteSessionLookup,
   type RemoteStatus,
   type Contract,
   type ParamsOf,
@@ -128,7 +129,7 @@ import {
 } from '@seshboard/protocol';
 import type { Duplex } from 'node:stream';
 import type { AppStateStore } from '../db/appState.ts';
-import type { SessionSources } from '../companion/companionSessions.ts';
+import { doneSessions, type SessionSources } from '../companion/companionSessions.ts';
 import { parseRemoteKey } from '../orchestrator/remoteStart.ts';
 import { appCanvases, appEvents, appHandlers, appScope, notInApp, type AppScope } from './appAccess.ts';
 import { CANVAS_SEND_ASK_MS, type CanvasActor, type CanvasSendAnswer } from '../canvas/canvasSend.ts';
@@ -156,7 +157,7 @@ import { agentPageStream, type NextAgentPage } from './agentPageStream.ts';
 import { noTerminal, terminalStream, type SharedTerminals } from './terminalStream.ts';
 import { computerName } from './computerName.ts';
 import { AgentAccess } from './agentAccess.ts';
-import { canvasKey, remoteCanvas, type SharedCanvas, capDiff, changedSince, lastSegment, leaveOutVisuals, projectIdOf, promptsForClient, remoteCatchUp, remoteRun, REMOTE_VISUALS_MAX, remoteUsage, remoteDefaults, remoteMessage, remoteArchived, remoteSessions, NO_GLOBAL_MODEL, sessionChoice, thatFit, transcriptPage, type GlobalModel, type LinkWithComputer, type RemoteStarted, type SessionChoice } from './remoteView.ts';
+import { canvasKey, remoteCanvas, type SharedCanvas, capDiff, changedSince, lastSegment, leaveOutVisuals, projectIdOf, promptsForClient, remoteCatchUp, remoteRun, REMOTE_VISUALS_MAX, remoteUsage, remoteDefaults, remoteMessage, remoteArchived, remoteDoneSession, remoteSessions, NO_GLOBAL_MODEL, sessionChoice, thatFit, transcriptPage, type GlobalModel, type LinkWithComputer, type ListOptions, type RemoteStarted, type SessionChoice } from './remoteView.ts';
 
 const SETTINGS_KEY = 'remote.settings';
 /** The app's theme, kept so a phone that connects before a window opened gets it too. */
@@ -567,6 +568,8 @@ interface Watch {
   deviceId: string;
   sessionId: string;
   job?: string | null;
+  /** It started while the session was in Done: it goes on for as long as that one may be read there. */
+  done?: boolean;
   stop(): void;
 }
 
@@ -1019,11 +1022,11 @@ export class RemoteHub {
       this.idleUpdate.check();
       const snapshot = this.list();
       // A session that left the list (archived, out of scope) is no longer a phone's to follow: its watch ends, so
-      // nothing more of it is sent.
+      // nothing more of it is sent. Only one opened in Done, to read it there, keeps its watch.
       const listed = new Set(snapshot.sessions.map((s) => s.id));
       this.announceMoves(listed);
       for (const [phone, watch] of this.watches) {
-        if (listed.has(watch.sessionId)) continue;
+        if (listed.has(watch.sessionId) || (watch.done && this.readableInDone(watch.deviceId, watch.sessionId))) continue;
         watch.stop();
         this.watches.delete(phone);
       }
@@ -1506,6 +1509,10 @@ export class RemoteHub {
   }
 
   private list(projectNames = this.projectNames()): RemoteSessions {
+    return remoteSessions(this.options.sources(), this.listOptions(projectNames));
+  }
+
+  private listOptions(projectNames: ReadonlyMap<string, string>): ListOptions {
     const runs = this.options.pipelines?.runs();
     const starters = this.origins.starters(new Map(this.devices.list().map((d) => [d.id, d.name])));
     const assignees = this.origins.assignees();
@@ -1515,10 +1522,10 @@ export class RemoteHub {
     const companions = this.options.companions?.list();
     const links = this.options.links?.();
     const looseEnds = this.options.looseEnds?.();
-    return remoteSessions(this.options.sources(), { archiveAfterDays: this.options.archiveAfterDays(), scope: this.options.scope(), projectNames, profiles: this.options.profiles().profiles, starters, assignees, ...(runs ? { runs } : {}), ...(triggers ? { triggers } : {}), ...(orchestrators ? { orchestrators } : {}), ...(companions ? { companions, catchUp: (id: string) => this.options.catchUp(id), ...(this.options.companions?.seen ? { companionSeen: (id: string) => this.options.companions!.seen!(id) } : {}) } : {}), ...(this.options.companions?.remoteStarted ? { remoteStarted: (key: string) => this.options.companions!.remoteStarted!(key) } : {}), ...(started ? { started } : {}), ...(links ? { links } : {}), ...(looseEnds ? { looseEnds } : {}), ...(this.options.readOnlyProviders ? { readOnlyProviders: this.options.readOnlyProviders() } : {}) });
+    return { archiveAfterDays: this.options.archiveAfterDays(), scope: this.options.scope(), projectNames, profiles: this.options.profiles().profiles, starters, assignees, ...(runs ? { runs } : {}), ...(triggers ? { triggers } : {}), ...(orchestrators ? { orchestrators } : {}), ...(companions ? { companions, catchUp: (id: string) => this.options.catchUp(id), ...(this.options.companions?.seen ? { companionSeen: (id: string) => this.options.companions!.seen!(id) } : {}) } : {}), ...(this.options.companions?.remoteStarted ? { remoteStarted: (key: string) => this.options.companions!.remoteStarted!(key) } : {}), ...(started ? { started } : {}), ...(links ? { links } : {}), ...(looseEnds ? { looseEnds } : {}), ...(this.options.readOnlyProviders ? { readOnlyProviders: this.options.readOnlyProviders() } : {}) };
   }
 
-  /** The sessions in Done, which a phone may list and reopen (nothing else). */
+  /** The sessions in Done, which a phone may list, reopen and read (nothing else). */
   private archived(projectNames = this.projectNames()): RemoteArchivedSession[] {
     const runs = this.options.pipelines?.runs();
     const companions = this.options.companions?.list();
@@ -1929,7 +1936,41 @@ export class RemoteHub {
     };
   }
 
-  /** A phone may only touch the sessions it can see in its list. */
+  /**
+   * Whether `deviceId` may read a session in Done: one it could reopen and then read anyway, so this opens nothing new.
+   * Those `sessions.archived` lists (with a step whose parent is in it, which comes back with that parent), and past the
+   * most it lists, a session that device or a companion here started: finished jobs are what people go back to.
+   * Never one out of the sidebar's scope, nor one that is neither listed nor in Done.
+   */
+  private readableInDone(deviceId: string, sessionId: string): boolean {
+    const done = doneSessions(this.options.sources(), { scope: this.options.scope(), archiveAfterDays: this.options.archiveAfterDays() }).find((d) => d.summary.id === sessionId);
+    if (!done) return false;
+    const archived = new Set(this.archived().map((s) => s.id));
+    const parent = done.summary.parentId ?? this.options.pipelines?.runs().find((r) => r.steps.some((s) => s.sessionId === sessionId))?.run.parentSessionId;
+    if (archived.has(sessionId) || (parent && archived.has(parent))) return true;
+    return this.origins.agentOf(sessionId)?.deviceId === deviceId || (this.options.companions?.list().some((c) => c.started.some((s) => s.sessionId === sessionId)) ?? false);
+  }
+
+  /** As `checkSession`, for what only reads the conversation: a session in Done is read too, without a reopen. */
+  private checkReadable(device: { id: string }, sessionId: string): void {
+    if (!this.list().sessions.some((s) => s.id === sessionId) && !this.readableInDone(device.id, sessionId)) throw new RpcError('NOT_FOUND', 'No such session');
+  }
+
+  /**
+   * Where a session is that the caller's list doesn't have. `hidden` only says that an id the caller already holds is
+   * still here, so its view doesn't call it deleted.
+   */
+  private lookup(device: { id: string }, sessionId: string): RemoteSessionLookup {
+    const listed = this.list().sessions.find((s) => s.id === sessionId);
+    if (listed) return { state: 'listed', session: listed };
+    const sources = this.options.sources();
+    if (this.readableInDone(device.id, sessionId)) return { state: 'done', session: remoteDoneSession(sources, this.listOptions(this.projectNames()), sessionId) };
+    if (this.options.pipelines?.runs().some((r) => r.run.id === sessionId)) return { state: 'done', session: null };
+    const here = sources.summaries.some((s) => s.id === sessionId) || sources.live.some((l) => l.sessionId === sessionId) || sources.hosts.some((h) => h.sessionId === sessionId);
+    return { state: here ? 'hidden' : 'gone', session: null };
+  }
+
+  /** A phone may only act on the sessions it can see in its list. */
   private checkSession(sessionId: string): void {
     if (!this.list().sessions.some((s) => s.id === sessionId)) throw new RpcError('NOT_FOUND', 'No such session');
   }
@@ -2202,6 +2243,7 @@ export class RemoteHub {
     return {
       'sessions.list': () => this.forClient(this.list(), features(), device.id),
       'sessions.archived': () => ({ sessions: this.archived() }),
+      'session.lookup': ({ sessionId }) => this.lookup(device, sessionId),
       'projects.list': async () => ({
         projects: await Promise.all(this.yourProjects().map(async (p) => ({ id: projectIdOf(p.root), name: p.name, repo: (await this.options.repoOf?.(p.root).catch(() => null)) ?? null }))),
       }),
@@ -2211,7 +2253,7 @@ export class RemoteHub {
       },
       'projects.branches': ({ projectId }) => this.options.branches(this.project(projectId).root),
       'transcript.get': async ({ sessionId, before, after, limit }) => {
-        this.checkSession(sessionId);
+        this.checkReadable(device, sessionId);
         const page = transcriptPage(await this.options.readTranscript(sessionId), { before, after, limit });
         const all = toRemote(sessionId, page.messages);
         // A page after a message goes on from it, so it keeps its oldest: the rest comes with the next one.
@@ -2219,7 +2261,7 @@ export class RemoteHub {
         return { ...page, messages, hasMore: page.hasMore || messages.length < all.length };
       },
       'transcript.watch': ({ sessionId }, phone) => {
-        this.checkSession(sessionId);
+        this.checkReadable(device, sessionId);
         if (this.watches.has(phone)) unwatch(phone);
         else phone.onDispose(() => unwatch(phone));
         // What this connection was sent: phones and other computers know no `splice`, and a long conversation is too much
@@ -2239,7 +2281,7 @@ export class RemoteHub {
           const cut = messages.length < all.length;
           phone.emit('transcript.updated', { sessionId, mode: added && !cut ? 'append' : 'replace', messages, ...(cut ? { hasMore: true } : {}) });
         });
-        this.watches.set(phone, { deviceId: device.id, sessionId, stop });
+        this.watches.set(phone, { deviceId: device.id, sessionId, done: !this.list().sessions.some((s) => s.id === sessionId), stop });
         phone.emit('upNext.changed', { sessionId, queue: this.options.upNext(sessionId) });
         phone.emit('midTurnReplies.changed', { sessionId, replies: this.options.midTurnReplies?.(sessionId) ?? [] });
         phone.emit('limits.changed', { sessionId, limit: this.options.limit(sessionId) });
@@ -2250,7 +2292,7 @@ export class RemoteHub {
         return {};
       },
       'session.visual': async ({ sessionId, toolUseId }) => {
-        this.checkSession(sessionId);
+        this.checkReadable(device, sessionId);
         for (const message of await this.options.readTranscript(sessionId))
           for (const block of message.blocks) if (block.type === 'tool_use' && block.id === toolUseId && block.name === VISUAL_TOOL) return { input: block.input, truncated: block.truncated };
         throw new RpcError('NOT_FOUND', 'That visual is no longer in the conversation');
@@ -2280,7 +2322,7 @@ export class RemoteHub {
         // A session in Done takes a message too, as on the computer: the send wakes it, so one that fails leaves it in
         // Done. A phone may reopen it anyway (`sessions.archived`).
         if (!this.list().sessions.some((s) => s.id === sessionId)) {
-          if (!this.archived().some((s) => s.id === sessionId)) throw new RpcError('NOT_FOUND', 'No such session');
+          if (!this.readableInDone(device.id, sessionId)) throw new RpcError('NOT_FOUND', 'No such session');
           this.archivedFromPhone.delete(sessionId);
         }
         const prompt = promptWithFiles(text, saveRemoteFiles(this.options.filesDir, files));
@@ -2485,8 +2527,8 @@ export class RemoteHub {
       },
       'session.setFlags': async ({ sessionId, pinned, archived }) => {
         const undo = archived === false && pinned === undefined && this.mayUndoArchive(sessionId, device);
-        // Reopen from Done: the only thing a phone may do with a session that left its list.
-        if (!undo && archived === false && pinned === undefined && this.archived().some((s) => s.id === sessionId)) {
+        // Reopen from Done: the only flag a phone may set on a session that left its list.
+        if (!undo && archived === false && pinned === undefined && !this.list().sessions.some((s) => s.id === sessionId) && this.readableInDone(device.id, sessionId)) {
           this.archivedFromPhone.delete(sessionId);
           await this.reopen(sessionId);
           this.sessionsChanged();
@@ -2585,7 +2627,7 @@ export class RemoteHub {
         return {};
       },
       'usage.sessionCost': ({ sessionId }) => {
-        this.checkSession(sessionId);
+        this.checkReadable(device, sessionId);
         return { cost: this.options.sessionCost(sessionId) };
       },
       'usage.windowCosts': ({ account, windows }) => ({ windows: this.options.windowCosts(account, windows) }),
@@ -2734,7 +2776,7 @@ export class RemoteHub {
         return {};
       },
       'files.read': async ({ sessionId, path }) => {
-        this.checkSession(sessionId);
+        this.checkReadable(device, sessionId);
         // Only a file of the session: the path comes from the device, so it may not name anything else.
         return this.readShared(sessionId, path, async (shared) => {
           const preview = await readPreview(shared.file, { maxBytes: REMOTE_FILE_TEXT_BYTES, inlineImages: false });
@@ -2743,11 +2785,11 @@ export class RemoteHub {
         });
       },
       'files.image': async ({ sessionId, path }) => {
-        this.checkSession(sessionId);
+        this.checkReadable(device, sessionId);
         return this.readShared(sessionId, path, ({ file }) => readPreviewImage(file, REMOTE_FILE_IMAGE_BYTES));
       },
       'files.resolve': async ({ sessionId, paths }) => {
-        this.checkSession(sessionId);
+        this.checkReadable(device, sessionId);
         // A yes or no for each, decided as `files.read` decides: a device never learns more from this than from asking it.
         const shared = await sessionFiles(paths, this.filesOf(sessionId));
         return { opens: await Promise.all(shared.map((file) => (file ? opensThere(file) : false))) };

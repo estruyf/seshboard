@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { ChevronRight, Clock, MessagesSquare } from 'lucide-react';
 import { laneColor, laterCount, laterTime, type AskedHere, type WaitingItem } from '@seshboard/protocol/remote-client';
 import { age } from '../lib/groups.ts';
+import { opensJob } from '../lib/inDone.ts';
 import { PhoneCompanionCard } from './CompanionCards.tsx';
 import { BoxFace, useDark } from './CompanionParts.tsx';
 import { LaterButton, LaterSheet } from './PhoneLater.tsx';
@@ -204,7 +205,7 @@ function WaitingBody({ item, parts, onRead, onRefresh, computer }: { item: Waiti
   return (
     <>
       <p className="text-ui [overflow-wrap:anywhere] text-muted">{job?.where ? `Answer it on ${job.where}.` : ((job && jobLine(job)) ?? item.title)}</p>
-      {job?.listed && (
+      {job && opensJob(job, chat.features) && (
         <Button size="md" className="self-start" onClick={() => chat.openSession(job.id)} data-remote-job-open>
           Open session
         </Button>

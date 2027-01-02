@@ -67,6 +67,8 @@ import { WorkingPanel } from './WorkingPanel.tsx';
 import { toast, ToastHost } from './Toasts.tsx';
 import { stopSpeaking } from './ReadAloud.tsx';
 import { useFinePointer, useMedia } from '../lib/media.ts';
+import { useLookup } from './useLookup.ts';
+import { notHereLine } from '../lib/inDone.ts';
 import { useVisualViewport } from './useVisualViewport.ts';
 import { usePlaceLeft, type LeftPlace } from './usePlaceLeft.ts';
 import { AttachButton, AttachmentTray, useAttachments } from './Attachments.tsx';
@@ -153,11 +155,16 @@ export function SessionView({
    */
   app?: { name: string; menu: MenuItem[] } | null;
 }) {
-  const session = sessions.sessions.find((s) => s.id === sessionId) ?? null;
+  const listedHere = sessions.sessions.find((s) => s.id === sessionId) ?? null;
   // Pipelines (#179): the run this session started, or the run and step it is a sub-session of.
   const takesPipelines = features.includes(REMOTE_FEATURE_PIPELINES);
   const runs = runsOf(sessions, sessionId);
   const runState = runs.parent ?? runs.step?.state ?? null;
+  // Not in the list: in Done on its computer, where it can be read and stays in Done, or gone. A companion's own chat is its own.
+  const unlisted = !listedHere && !runState && !app && !(sessions.companions ?? []).some((c) => c.sessionId === sessionId);
+  const found = useLookup(client, features, sessionId, sessions, unlisted);
+  const inDone = found?.state === 'done' && found.session !== null;
+  const session = listedHere ?? (inDone ? found.session : null);
   const [runSheet, setRunSheet] = useState(false);
   /** The file a path in Claude's text opened; paths are links only when the computer reads its sessions' files. */
   const [file, setFile] = useState<string | null>(null);
@@ -342,10 +349,11 @@ export function SessionView({
       offs.forEach((off) => off());
       void client.call('transcript.unwatch', { sessionId }).catch(() => {});
     };
-  }, [client, sessionId]);
+    // `inDone`: its computer ends the watch of a session that leaves the list, and one in Done takes a watch of its own.
+  }, [client, sessionId, inDone]);
 
   // Opening a session reads it, as on the computer; so does news arriving while it is open.
-  const unread = session?.unread ?? false;
+  const unread = listedHere?.unread ?? false;
   useEffect(() => {
     if (client && unread && document.visibilityState === 'visible') void client.call('session.markRead', { sessionId }).catch(() => {});
   }, [client, sessionId, unread]);
@@ -465,6 +473,7 @@ export function SessionView({
   });
   // Done that stops the session first takes a few seconds: a second tap meanwhile sends nothing.
   const archiving = useRef(false);
+  const [reopening, setReopening] = useState(false);
   const simpleProjects = ownCompanion?.projectNames;
   const places = useMemo<PlainPlaces>(() => ({ projects: simpleProjects ?? [] }), [simpleProjects]);
   const simpleChat: PhoneSimpleChat | null =
@@ -489,6 +498,8 @@ export function SessionView({
           openSession: onOpenSession ?? null,
         }
       : null;
+  // Why there is no conversation, in place of the computer's "No such session".
+  const notHere = unlisted && messages.length === 0 && (found !== null || error !== null) ? notHereLine(found?.state ?? null, features, computerName ?? null) : null;
   const fail = (e: Error) => !lostConnection(e) && setError(e.message);
   // A run's parent goes to Archived with its sub-sessions, as on the computer.
   const treeRun = takesPipelines ? runs.parent : null;
@@ -526,7 +537,7 @@ export function SessionView({
     ...companionItems,
     ...(working ? [{ label: 'Stop', onSelect: () => void client?.call('session.interrupt', { sessionId }).catch(fail) }] : []),
     { label: 'Mark as read', disabled: !client || !unread, onSelect: () => void client?.call('session.markRead', { sessionId }).catch(fail) },
-    ...(takesPipelines && session && !runs.step && !simple ? [{ label: 'Run pipeline…', disabled: !client, onSelect: () => setPipelineSheet(true) }] : []),
+    ...(takesPipelines && listedHere && !runs.step && !simple ? [{ label: 'Run pipeline…', disabled: !client, onSelect: () => setPipelineSheet(true) }] : []),
   ];
   const archiveItem: MenuItem = {
     label: treeSteps ? `Done, with ${treeSteps === 1 ? 'its step' : `its ${treeSteps} steps`}` : 'Done',
@@ -550,8 +561,19 @@ export function SessionView({
         .finally(() => (archiving.current = false));
     },
   };
+  const reopen = () => {
+    if (!client || archiving.current) return;
+    archiving.current = true;
+    setReopening(true);
+    void client
+      .call('session.setFlags', { sessionId, archived: false })
+      .then(() => toast(`Reopened: ${session?.title ?? 'the session'}`))
+      .catch(fail)
+      .finally(() => ((archiving.current = false), setReopening(false)));
+  };
+  const doneItem: MenuItem = inDone ? { label: 'Reopen', disabled: !client, hook: 'reopen', onSelect: reopen } : archiveItem;
   /** The sidebar layout's `⋯`, with Ask and Changes as buttons in the header. */
-  const menu: MenuItem[] = [...others, archiveItem];
+  const menu: MenuItem[] = [...others, doneItem];
   const open = prompts[0];
   const card = !simple && showsCatchUp(catchUp, working || background, Boolean(open)) && (!calm || asksSomething(catchUp)) ? catchUp : null;
   const shown = catchUpView(card, catchUpFirst, catchUpOpen);
@@ -644,7 +666,7 @@ export function SessionView({
   const setModel = (model: string | null) => void client?.call('session.setModel', { sessionId, model }).catch(fail);
   const setEffort = (effort: Effort | null) => void client?.call('session.setEffort', { sessionId, effort }).catch(fail);
   const setMode = (mode: RemotePermissionMode) => void client?.call('session.setPermissionMode', { sessionId, mode }).catch(fail);
-  const canAsk = !simple && sessionCan(options, session?.provider, 'ask');
+  const canAsk = !simple && !inDone && sessionCan(options, session?.provider, 'ask');
   const modelAndMode =
     claudeChips && options && session
       ? `${autoFace(session.auto) ?? modelLabel(options.models, session.model)} · ${MODE_SHORT[session.permissionMode!]}`
@@ -670,10 +692,10 @@ export function SessionView({
   ] : [
     // Ask forks the session in its own tool: another provider's when it can (Copilot can, on a recent computer).
     ...(!canAsk ? [] : [{ label: ask.ready ? 'Ask about this session, an answer is ready' : 'Ask about this session', icon: <MessageCircleQuestion aria-hidden />, hint: ask.ready ? 'Ready' : undefined, onSelect: () => openAsk(client, sessionId), hook: 'ask' } satisfies MenuItem]),
-    ...(changes && !simple ? [{ label: 'Changes', icon: <FileDiff aria-hidden />, hint: `${files} ${files === 1 ? 'file' : 'files'}`, disabled: files === 0, onSelect: openChanges, hook: 'changes' }] : []),
+    ...(changes && !simple && !inDone ? [{ label: 'Changes', icon: <FileDiff aria-hidden />, hint: `${files} ${files === 1 ? 'file' : 'files'}`, disabled: files === 0, onSelect: openChanges, hook: 'changes' }] : []),
     { label: 'Copy the last reply', icon: <Copy aria-hidden />, disabled: !reply, onSelect: copyReply, hook: 'copy' },
     { kind: 'separator' },
-    archiveItem,
+    doneItem,
     ...others,
   ];
   /** The header's title and the line under it: how it is, the project, the branch and the profile. */
@@ -696,7 +718,7 @@ export function SessionView({
           ) : (
             <>
           {/* A companion works in a folder of its own, named after it: no project or branch to say. */}
-          {STATUS_LABEL[session.status]}
+          {inDone ? 'Done' : STATUS_LABEL[session.status]}
           {calm ? '' : ` · ${session.projectName}${session.branch ? ` · ${session.branch}` : ''}`}
           {profile && (
             <>
@@ -848,7 +870,7 @@ export function SessionView({
                 {ask.ready && <span aria-hidden className="absolute top-1 right-1 size-2 rounded-full bg-link ring-2 ring-bg" data-remote-ask-ready />}
               </Button>
               )}
-              {(files > 0 || changes) && !simple && (
+              {(files > 0 || changes) && !simple && !inDone && (
                 <Button variant="quiet" size="md" onClick={openChanges} aria-pressed={panelOpen || undefined} aria-label={`Changes, ${files} ${files === 1 ? 'file' : 'files'}`} className={`px-2! ${panelOpen ? 'bg-selected text-text!' : ''}`} data-remote-changes>
                   <FileDiff className="size-4" aria-hidden />
                   <span>Changes</span>
@@ -949,7 +971,12 @@ export function SessionView({
           />
           {/* Behind another tab this has no size: then a message goes above the bottom of the screen. */}
           {tab === 'messages' && <ToastHost level="page" />}
-          {error && (
+          {notHere && (
+            <p role="status" className="px-3 pt-2 sm:px-6" data-remote-not-here={found?.state ?? 'older'}>
+              <span className="mx-auto block w-full max-w-3xl rounded-lg bg-text/6 px-3 py-2 text-ui text-muted">{notHere}</span>
+            </p>
+          )}
+          {error && !notHere && (
             <div className="px-3 pt-2 sm:px-6">
               <p role="alert" className="mx-auto flex w-full max-w-3xl items-start gap-2 rounded-lg bg-error/10 px-3 py-2 text-ui text-error">
                 <span className="flex-1">{error}</span>
@@ -974,6 +1001,16 @@ export function SessionView({
             ))}
           {detail && <PhoneWorkingLine working={working} />}
           {canvases && <CanvasOffer canvases={canvases} />}
+          {inDone && (
+            <div role="status" className="px-3 pt-2 sm:px-6" data-remote-in-done>
+              <div className="mx-auto flex w-full max-w-3xl items-center gap-2 rounded-lg bg-text/6 px-3 py-1.5 text-ui">
+                <span className="min-w-0 flex-1">{session?.readOnly ? 'This session is in Done.' : 'This session is in Done. A message reopens it.'}</span>
+                <Button size="md" disabled={!client || reopening} aria-busy={reopening || undefined} onClick={reopen} data-remote-reopen>
+                  {reopening ? 'Reopening…' : 'Reopen'}
+                </Button>
+              </div>
+            </div>
+          )}
           {/* A job's own chat: the box sends to the session, or to its companion (board 16). */}
           {jobThread && starter && <PhoneSendTo name={starter.name} value={threadTarget} onChange={setThreadTarget} />}
           {session?.readOnly ? (

@@ -7,6 +7,7 @@ import { useSteadyValue } from '../../lib/useSteadyValue.ts';
 import { holdRead } from '../../state/heldRead.ts';
 import { useComputers } from '../../state/computersStore.ts';
 import { callComputer } from '../computers/callComputer.ts';
+import { useSessionElsewhere } from '../computers/useSessionElsewhere.ts';
 import { openPageThere } from '../computers/localPageThere.ts';
 import { linkTarget } from '../computers/linkTarget.ts';
 import { modKey } from '../../lib/shortcuts.ts';
@@ -57,19 +58,22 @@ export function JobSessionThread({ job, status, relays, onReply, onPrompt, watch
   const computers = useComputers((s) => s.status?.computers);
   const lists = useComputers((s) => s.lists);
   const source = useMemo(() => threadSource(job, computers), [job, computers]);
-  const remoteSession = remoteSessionOf(source, lists);
   const local = useTranscript(source.kind === 'local' ? job : null);
   const remoteRef = useMemo(() => (source.kind === 'remote' ? { computerId: source.computerId, sessionId: source.sessionId } : null), [source]);
+  // In Done there, its list doesn't have it: its computer says so, and still lets its conversation be read.
+  const listed = remoteSessionOf(source, lists);
+  const elsewhere = useSessionElsewhere(remoteRef);
+  const remoteSession = listed ?? (elsewhere?.kind === 'done' ? elsewhere.session : null);
   const remote = useRemoteTranscript(client, remoteRef, remoteSession?.updatedAt ?? null, watch);
   const localSummary = useSessions((s) => (source.kind === 'local' ? (s.sessions.get(job) ?? null) : null));
   // A remote session's own unread and last change, from its computer's list: what the read rule needs.
-  const summary = source.kind === 'local' ? localSummary : remoteSession ? { unread: remoteSession.unread, updatedAt: remoteSession.updatedAt } : null;
+  const summary = source.kind === 'local' ? localSummary : listed ? { unread: listed.unread, updatedAt: listed.updatedAt } : null;
   // Paths in a remote conversation are that computer's: it says which open, and they open in the preview.
   const cwd = localSummary?.cwd ?? localSummary?.projectRoot ?? null;
   const messages = useMemo(() => (source.kind === 'local' ? local.messages : remoteTranscript(remote.messages)), [source.kind, local.messages, remote.messages]);
   const loadStatus = source.kind === 'local' ? local.status : remote.status === 'ready' ? 'ready' : remote.status === 'error' ? 'error' : 'loading';
   // In place of the conversation: its computer away or refusing it, as a line that says why and where to change it.
-  const blocked = source.kind === 'blocked' ? source.line : source.kind === 'remote' && remote.error ? remoteReadRefusal(source.computerName, remote.error) : null;
+  const blocked = source.kind === 'blocked' ? source.line : source.kind === 'remote' && remote.error ? remoteReadRefusal(source.computerName, remote.error, elsewhere) : null;
   const display = useMemo(() => buildDisplayItems(messages), [messages]);
   const grouped = useMemo<RenderItem[]>(() => withBlockedCards(groupActivity(display), blockedNotices(messages)), [display, messages]);
   const [turns, setTurns] = useState(THREAD_TURNS);
@@ -204,8 +208,8 @@ export function JobSessionThread({ job, status, relays, onReply, onPrompt, watch
             </Button>
           </div>
         )}
-        {loadStatus === 'loading' && !blocked && !shown.items.length && <p className="pt-3 text-ui text-muted">Loading the session…</p>}
-        {loadStatus === 'error' && !blocked && <p className="pt-3 text-ui text-error">Couldn't read this session.</p>}
+        {(loadStatus === 'loading' || (source.kind === 'remote' && loadStatus === 'error')) && !blocked && !shown.items.length && <p className="pt-3 text-ui text-muted">Loading the session…</p>}
+        {loadStatus === 'error' && source.kind !== 'remote' && !blocked && <p className="pt-3 text-ui text-error">Couldn't read this session.</p>}
         {shown.items.map((item, index) => {
           const prev = shown.items[index - 1];
           // The agent's head on the first of its messages after yours.

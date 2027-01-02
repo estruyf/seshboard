@@ -60,6 +60,7 @@ import type { SharedTerminals } from './terminalStream.ts';
 import type { CanvasActor } from '../canvas/canvasSend.ts';
 import { RemoteHub, remoteAppOrigins, type RemoteFromDevice, type RemotePipelines, type SharedCanvases, type SharedGit } from './remoteHub.ts';
 import type { SharedCanvas } from './remoteView.ts';
+import { SessionOrigins } from './sessionOrigins.ts';
 import { autoOf, capDiff, projectIdOf, remoteCatchUp, remoteDefaults, remoteSessions, sessionChoice, transcriptPage, type GlobalModel, type LinkWithComputer, type SessionChoice } from './remoteView.ts';
 import { APP_ORIGIN, client, handshake, open } from './testPhone.ts';
 import { generateVapidKeys } from './webPush.ts';
@@ -2561,7 +2562,7 @@ describe('Remote hub', () => {
     await expect(remote.call('session.setFlags', { sessionId: HIDDEN, archived: false })).rejects.toMatchObject({ code: 'NOT_FOUND' });
   });
 
-  it('lists the sessions in Done and reopens one, from any paired phone, but reads none of them', async () => {
+  it('lists the sessions in Done and reopens one, from any paired phone', async () => {
     const archived = new Set([SESSION, HIDDEN]);
     const { hub, port, on, calls } = await setup({ archived });
     await on();
@@ -2570,10 +2571,53 @@ describe('Remote hub', () => {
     const done = (await remote.call('sessions.archived', {})).sessions;
     expect(done).toEqual([expect.objectContaining({ id: SESSION, title: 'Fix the login form', projectId: projectIdOf(ROOT), projectName: 'Web', branch: 'main', inactive: false, steps: 0 })]);
     expect(JSON.stringify(done)).not.toContain(ROOT);
-    // In Done, it can't be read, only reopened.
-    await expect(remote.call('transcript.get', { sessionId: SESSION, limit: 10 })).rejects.toMatchObject({ code: 'NOT_FOUND' });
     await remote.call('session.setFlags', { sessionId: SESSION, archived: false });
     expect(calls.at(-1)).toBe(`flags ${SESSION} {"archived":false}`);
+  });
+
+  it('reads a session in Done without a reopen, and says when one is not shared or deleted', async () => {
+    const archived = new Set([SESSION, HIDDEN]);
+    const { hub, port, on, calls, transcriptListeners } = await setup({ archived });
+    await on();
+    const { remote } = await pair(hub, port);
+    expect((await remote.call('hello', { client: { version: '1' } })).features).toContain('session.lookup');
+    const found = await remote.call('session.lookup', { sessionId: SESSION });
+    expect(found).toMatchObject({ state: 'done', session: { id: SESSION, title: 'Fix the login form', projectName: 'Web', branch: 'main' } });
+    expect(JSON.stringify(found)).not.toContain(ROOT);
+    expect((await remote.call('transcript.get', { sessionId: SESSION, limit: 10 })).messages.length).toBeGreaterThan(0);
+    const updates: unknown[] = [];
+    remote.on('transcript.updated', (u) => void updates.push(u));
+    await remote.call('transcript.watch', { sessionId: SESSION });
+    hub.sessionsChanged();
+    await new Promise((resolve) => setTimeout(resolve, 400));
+    transcriptListeners.get(SESSION)!({ sessionId: SESSION, mode: 'append', messages: [message('later')] });
+    await until(() => updates.length > 0);
+    // Reading leaves it in Done, out of the list, and nothing there can be changed.
+    expect(calls.filter((c) => c.startsWith('flags') || c.startsWith('archive'))).toEqual([]);
+    expect((await remote.call('sessions.list', {})).sessions.map((s) => s.id)).not.toContain(SESSION);
+    for (const call of [remote.call('changes.get', { sessionId: SESSION }), remote.call('session.interrupt', { sessionId: SESSION }), remote.call('session.ask', { sessionId: SESSION, question: 'Why?' }), remote.call('session.setFlags', { sessionId: SESSION, pinned: true })]) await expect(call).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    // Out of the sidebar's scope: no conversation, but not called deleted either.
+    expect(await remote.call('session.lookup', { sessionId: HIDDEN })).toEqual({ state: 'hidden', session: null });
+    await expect(remote.call('transcript.get', { sessionId: HIDDEN, limit: 10 })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    expect(await remote.call('session.lookup', { sessionId: 'c0000000-0000-4000-8000-00000000dead' })).toEqual({ state: 'gone', session: null });
+    archived.delete(SESSION);
+    expect(await remote.call('session.lookup', { sessionId: SESSION })).toMatchObject({ state: 'listed', session: { id: SESSION } });
+  });
+
+  it('past the sessions Done lists, reads only the ones this device or a companion here started', async () => {
+    const archived = new Set([SESSION]);
+    const { hub, port, on, late, db } = await setup({ archived });
+    await on();
+    const { remote } = await pair(hub, port);
+    const other = (n: number) => `d0000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
+    // 50 more, done later: they fill what Done lists.
+    for (let n = 0; n < 50; n++) late.push({ ...summary(other(n), true), archivedAt: Date.now() + 60_000 });
+    expect((await remote.call('sessions.archived', {})).sessions.map((s) => s.id)).not.toContain(SESSION);
+    expect(await remote.call('session.lookup', { sessionId: SESSION })).toEqual({ state: 'hidden', session: null });
+    await expect(remote.call('transcript.get', { sessionId: SESSION, limit: 10 })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    new SessionOrigins(db).add(SESSION, hub.status().devices[0]!);
+    expect(await remote.call('session.lookup', { sessionId: SESSION })).toMatchObject({ state: 'done', session: { id: SESSION } });
+    expect((await remote.call('transcript.get', { sessionId: SESSION, limit: 10 })).messages.length).toBeGreaterThan(0);
   });
 
   it('sends to a session in Done, which the send wakes, and still refuses one out of reach', async () => {

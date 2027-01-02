@@ -7847,10 +7847,17 @@ async function runRemoteDoneStep(win: BrowserWindow): Promise<string> {
     if (!(await js("Boolean(document.querySelector('[role=menu] [data-remote-reopen]')) && !document.querySelector('[role=menu] [data-remote-archive], [role=menu] [data-remote-open]')"))) return `the done row’s menu has ${items}`;
     pressKey(win, 'Escape');
     await waitInPage(win, "!document.querySelector('[role=menu]')", 2_000);
+    // What still names it (a companion's job) opens it in Done: its conversation shows, and it stays there.
+    openSession(`remote:${computerId}:a0000000-0000-4000-8000-000000000008`);
+    if (!(await waitInPage(win, "document.querySelector('[data-remote-in-done]') && document.querySelector('[data-message-key]')", 10_000))) return `opened in Done, it does not show its conversation: ${await js("document.body.innerText.replace(/\\s+/g, ' ').slice(0, 300)")}`;
+    await shot(win, 'remote-done-open.png');
+    if (!(await js(`${row}?.dataset.archived === 'true'`))) return 'opening it took it out of Done';
+    openSession(`remote:${computerId}:a0000000-0000-4000-8000-00000000dead`);
+    if (!(await waitInPage(win, "document.querySelector('[data-session-elsewhere=\"gone\"]')", 10_000))) return `a session that is not there says: ${await js("document.querySelector('[data-computer-empty]')?.innerText ?? 'nothing'")}`;
     await js(`${row}.click()`);
     if (!(await waitInPage(win, `${row}?.dataset.archived !== 'true' && document.querySelector('[data-remote-reopened-toast]')`, 10_000))) return 'a click did not reopen it';
     if (!(await waitInPage(win, `${row}?.getAttribute('aria-current') === 'true'`, 5_000))) return 'the click reopened it but did not open it';
-    return `ok: Done on a working session there asked first; Done took "Upgrade to Node 24" to this sidebar’s Done; its menu has ${items}; a click reopened and opened it`;
+    return `ok: Done on a working session there asked first; Done took "Upgrade to Node 24" to this sidebar’s Done; its menu has ${items}; opened there it shows its conversation and stays in Done, and a deleted one says so; a click reopened and opened it`;
   })();
   // Clean up: the search cleared, the computer removed through ⋯ › Remove….
   await filterSessions(win, '');
