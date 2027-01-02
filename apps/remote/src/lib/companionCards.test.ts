@@ -29,6 +29,15 @@ describe('phoneCards', () => {
     expect(phoneCards([{ ...brief, state: 'done' }], NOW)).toEqual([]);
     expect(phoneCards([card({ kind: 'brief', items: [{ icon: 'info', title: 'read this', line: '', actions: [{ kind: 'open-url', label: 'Open', arg: 'https://x.test' }] }] })], NOW)).toEqual([]);
   });
+  it('leaves a duty’s result to the chat, and a card with nothing to press but Later', () => {
+    const later = { kind: 'later', label: 'Later' };
+    const open = { kind: 'open-session', label: 'Open thread', arg: 's' };
+    const event = card({ icon: 'ci', title: 'ci', actions: [open, later] });
+    const cards = [card({ icon: 'duty', title: 'found', actions: [open, later] }), card({ icon: 'duty', title: 'stopped', actions: [{ kind: 'retry', label: 'Send' }, later] }), event, card({ kind: 'notice', title: 'limit', actions: [later] })];
+    expect(phoneCards(cards, NOW).map((c) => c.title).sort()).toEqual(['ci', 'stopped']);
+    // In a companion's own app no session opens.
+    expect(phoneCards(cards, NOW, false).map((c) => c.title)).toEqual(['stopped']);
+  });
   it('shows at most a handful', () => {
     expect(phoneCards(Array.from({ length: 10 }, (_, i) => card({ kind: 'did', at: NOW - i })), NOW)).toHaveLength(STRIP_CARDS);
   });

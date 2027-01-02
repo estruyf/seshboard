@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { remoteLinkFragment, type RemoteLink } from '@seshboard/protocol/remote-client';
+import { goToCard } from './lib/cardJump.ts';
 import { Connected, type OpenRequest } from './components/Connected.tsx';
 import { LinkEntry } from './components/LinkEntry.tsx';
 import { Button, Message } from './components/ui.tsx';
@@ -30,6 +31,8 @@ const openedWith = window.location.hash;
 const params = new URLSearchParams(window.location.search);
 const openSession = params.get('s');
 const openDevice = params.get('d');
+// One of a companion's messages (`&m=<card id>`): its chat opens there.
+goToCard(openSession, params.get('m'));
 
 const same = (a: Paired, b: Paired) => computerId(a) === computerId(b);
 
@@ -123,11 +126,14 @@ export function App() {
   useEffect(() => {
     if (!connected) return;
     const onMessage = (event: MessageEvent) => {
-      const data = event.data as { type?: string; sessionId?: unknown; requestId?: unknown; behavior?: unknown; deviceId?: unknown } | null;
+      const data = event.data as { type?: string; sessionId?: unknown; card?: unknown; requestId?: unknown; behavior?: unknown; deviceId?: unknown } | null;
       const from = typeof data?.deviceId === 'string' ? computers.byDevice(data.deviceId) : undefined;
       const computer = from?.id ?? currentRef.current;
       if (!computer || typeof data?.sessionId !== 'string') return;
-      if (data.type === 'open-session') setRequest({ id: ++requests.current, computer, sessionId: data.sessionId });
+      if (data.type === 'open-session') {
+        goToCard(data.sessionId, data.card);
+        setRequest({ id: ++requests.current, computer, sessionId: data.sessionId });
+      }
       // Deny or Allow on a notification: answered once connected, if nobody answered first.
       else if (data.type === 'answer' && typeof data.requestId === 'string' && (data.behavior === 'allow' || data.behavior === 'deny'))
         setRequest({ id: ++requests.current, computer, answer: { sessionId: data.sessionId, requestId: data.requestId, behavior: data.behavior } });

@@ -7,6 +7,7 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WebSocket, WebSocketServer } from 'ws';
+import type { CardPart, CompanionCard } from '@seshboard/protocol';
 import {
   APPROVAL_KINDS,
   BUILT_IN_PIPELINES,
@@ -76,6 +77,8 @@ const ACCOUNT = 'ab'.repeat(32);
 const NO_DEFAULTS = { model: null, effort: null, permissionMode: null, workspace: null, baseRef: null, branch: null, defaultBranch: null };
 const SESSION = '11111111-1111-4111-8111-111111111111';
 /** A browser's push subscription (the keys from RFC 8291's example). */
+const DUTY_CARD: CompanionCard = { id: 'k1', companionId: 'c1', at: 1, kind: 'event', icon: 'duty', title: 'Briefing', line: 'Ready.', items: [], footer: null, actions: [{ kind: 'later', label: 'Later' }], state: 'open', ref: null, tokens: null, answer: true };
+const DUTY_PARTS: CardPart[] = [{ kind: 'text', text: '# Saturday\n\nYou slept well.' }, { kind: 'visual', code: '<svg></svg>', title: 'sleep' }, { kind: 'visual', code: 'x'.repeat(700_000), title: 'big' }];
 const PUSH = { endpoint: 'https://fcm.googleapis.com/fcm/send/abc', keys: { p256dh: 'BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4', auth: 'BTBZMqHH6r4Tts7J_aSIgg' } };
 const HIDDEN = '22222222-2222-4222-8222-222222222222';
 /** The browser's private key for `PUSH` (RFC 8291's example), to read what a push carries. */
@@ -329,6 +332,8 @@ async function setup(options: { pairedComputer?: boolean; copilotProfile?: boole
       activity: () => ({ today: 0, week: 0 }),
       answer: async () => {},
       answerQuestion: async () => {},
+      cards: (id) => (id === 'c1' ? [DUTY_CARD] : []),
+      cardParts: () => DUTY_PARTS,
       relay: async (id, sessionId, text, _quote, mode, images) => {
         if (options.relayFails) throw options.relayFails;
         calls.push(`relay ${id} ${sessionId} ${mode} ${text}`);
@@ -4133,6 +4138,30 @@ describe('a companion as its own app on a phone', () => {
     await until(() => pushes.length === 1);
     // The reply itself, with no session title, project or profile.
     expect(readPush(pushBodies[0]!.body)).toEqual({ kind: 'finished', sessionId: SESSION, title: 'Coach', project: '', line: 'myapp://auth/callback', deviceId: hub.status().devices[0]!.id });
+  });
+
+  it('gets what its duty found: a push that names the message, and the whole answer from the card alone', async () => {
+    const { hub, port, on, pushes, pushBodies } = await setup({ companionChat: SESSION });
+    await on();
+    const { remote, hello } = await pairApp(hub, port);
+    expect(hello.features).toContain('companion-card-parts');
+    await remote.call('push.subscribe', { subscription: PUSH, needsYou: true, finished: true });
+    hub.companionCardAdded(DUTY_CARD, DUTY_PARTS);
+    hub.companionCardAdded({ ...DUTY_CARD, id: 'quiet', kind: 'notice' }, []);
+    await until(() => pushes.length === 1);
+    expect(readPush(pushBodies[0]!.body)).toEqual({ kind: 'finished', sessionId: SESSION, title: 'Coach', project: '', line: 'You slept well.', card: 'k1', deviceId: hub.status().devices[0]!.id });
+    expect((await remote.call('companion.cards', { id: 'c1' })).cards[0]).toMatchObject({ id: 'k1', answer: true });
+    const { parts } = await remote.call('companion.cardParts', { id: 'c1', cardId: 'k1' });
+    // The one too large for one message comes alone.
+    expect(parts).toEqual([DUTY_PARTS[0], DUTY_PARTS[1], { kind: 'visual', code: '', title: 'big', truncated: true }]);
+    expect((await remote.call('companion.cardParts', { id: 'c1', cardId: 'k1', index: 2 })).parts).toEqual([DUTY_PARTS[2]]);
+    await expect(remote.call('companion.cardParts', { id: 'c1', cardId: 'other' })).rejects.toMatchObject({ code: 'NOT_FOUND' });
+    await expect(remote.call('companion.cardParts', { id: 'c2', cardId: 'k1' })).rejects.toMatchObject({ code: 'FORBIDDEN' });
+    // On its screen: none.
+    await remote.call('device.visibility', { visible: true });
+    hub.companionCardAdded({ ...DUTY_CARD, id: 'k2' }, DUTY_PARTS);
+    await new Promise((r) => setTimeout(r, 30));
+    expect(pushes).toHaveLength(1);
   });
 
   it('pairs again as what you allowed last: a phone’s key never keeps more than its new pairing gives', async () => {

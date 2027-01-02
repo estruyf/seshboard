@@ -280,6 +280,8 @@ export interface SimpleSource<T> {
    * (`text`); `keep`: drawn as it is (a card, a visual); `hidden`: nothing, but part of its turn's details.
    */
   as: 'you' | 'companion' | 'work' | 'note' | 'keep' | 'hidden';
+  /** `companion`: it came on its own, outside the turn it stands in (a duty's result). Details, jobs and the suggested reply of the turn never go to it. */
+  apart?: true;
   /** It begins a turn: a message of yours, or one Seshboard sent. */
   starts?: boolean;
   tool?: PlainTool;
@@ -323,7 +325,7 @@ function settledQuestions<T>(sources: readonly SimpleSource<T>[]): Map<string, S
 
 export type SimpleRow<T> =
   /** `face`: the last of a run of the companion's bubbles, with its face beside it. `details`: the last bubble of its turn, which offers Details. */
-  | { kind: 'bubble'; key: string; at: number | null; side: 'you' | 'companion'; item: T; turn: string; first: boolean; face: boolean; details: boolean }
+  | { kind: 'bubble'; key: string; at: number | null; side: 'you' | 'companion'; item: T; turn: string; first: boolean; face: boolean; details: boolean; apart?: true }
   | { kind: 'plain'; key: string; at: number | null; line: PlainLine; turn: string; details: boolean }
   | { kind: 'note'; key: string; at: number | null; text: string }
   | { kind: 'keep'; key: string; at: number | null; item: T }
@@ -412,18 +414,18 @@ export function simpleStream<T>(sources: readonly SimpleSource<T>[], options: Si
       if (source.as === 'note') rows.push({ kind: 'note', key: source.key, at: source.at, text: source.text ?? '' });
       else if (source.as === 'keep') rows.push({ kind: 'keep', key: source.key, at: source.at, item: source.item });
       else if (source.line) rows.push({ kind: 'plain', key: source.key, at: source.at, line: source.line, turn: key, details: false });
-      else rows.push({ kind: 'bubble', key: source.key, at: source.at, side: source.as, item: source.item, turn: key, first: false, face: false, details: false });
+      else rows.push({ kind: 'bubble', key: source.key, at: source.at, side: source.as, item: source.item, turn: key, first: false, face: false, details: false, ...(source.apart ? { apart: true as const } : {}) });
     }
     flush();
     // Each job under the companion's message that started it: the next one after the call, else the one before it.
     for (const { job, after, key: callKey, at } of [...jobsHere].reverse()) {
-      const next = rows.findIndex((row, i) => i >= after && row.kind === 'bubble' && row.side === 'companion');
+      const next = rows.findIndex((row, i) => i >= after && inTurn(row));
       let place = next < 0 ? after : next + 1;
       while (next < 0 && rows[place]?.kind === 'plain') place++;
       rows.splice(place, 0, { kind: 'job', key: `job:${job}:${callKey}`, at, job, root: options.asks?.rootOf.get(job) ?? null });
     }
     // Details sit on the turn's last bubble, or its last plain line when it has no words.
-    let carrier = rows.findLastIndex((row) => row.kind === 'bubble' && row.side === 'companion');
+    let carrier = rows.findLastIndex(inTurn);
     if (carrier < 0) carrier = rows.findLastIndex((row) => row.kind === 'plain');
     const carried = rows[carrier];
     if (carried?.kind === 'bubble' || carried?.kind === 'plain') carried.details = true;
@@ -448,6 +450,9 @@ export function simpleStream<T>(sources: readonly SimpleSource<T>[], options: Si
   const loose = waiting.map((q) => ({ kind: 'question' as const, key: `question:${q.id}`, at: q.askedAt, text: q.question, open: q, settled: null, turn: '', first: false, face: false, job: q.job }));
   return withFaces(mergeByTime(out, loose));
 }
+
+/** The companion's words in its turn, not what came on its own meanwhile. */
+const inTurn = <T>(row: SimpleRow<T>): boolean => row.kind === 'bubble' && row.side === 'companion' && !row.apart;
 
 /** `rows` with `extra` (sorted by time) each before the first row written after it. A bubble's own job lines stay with it. */
 function mergeByTime<T>(rows: ReadonlyArray<SimpleRow<T>>, extra: ReadonlyArray<SimpleRow<T> & { at: number }>): Array<SimpleRow<T>> {
@@ -486,6 +491,6 @@ export const simpleQuestions = (questions: readonly CompanionQuestion[]): Simple
 /** The last thing the companion said, when nothing of yours came after it: where the suggested reply goes. */
 export function suggestionRow<T>(rows: ReadonlyArray<SimpleRow<T>>): string | null {
   if (rows.some((row) => row.kind === 'question' && row.open && !row.open.later)) return null;
-  const last = rows.findLast((row) => row.kind === 'bubble');
+  const last = rows.findLast((row) => row.kind === 'bubble' && !row.apart);
   return last?.kind === 'bubble' && last.side === 'companion' ? last.key : null;
 }

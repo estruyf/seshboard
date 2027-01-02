@@ -1,4 +1,4 @@
-import { elicitationWords, ELICITATION_TOOL, type CatchUp, type HostState, type PermissionRequest } from '@seshboard/protocol';
+import { dutyResultText, elicitationWords, ELICITATION_TOOL, isDutyResult, type CardPart, type CatchUp, type CompanionCard, type HostState, type PermissionRequest } from '@seshboard/protocol';
 
 /**
  * When a paired phone gets a push, and what it says. Pure, so it is tested without a push service: a session starts
@@ -22,6 +22,8 @@ export interface PushPayload {
   answers?: boolean;
   /** The device it goes to, as this computer knows it: a phone paired with more than one computer finds which one sent it. */
   deviceId?: string;
+  /** One of a companion's cards: the tap opens the chat at it, and it has a notification of its own. */
+  card?: string;
   /** The label the device asked for (this computer's name), only from a device paired with more than one computer. */
   computer?: string;
 }
@@ -84,6 +86,23 @@ export function replyLine(reply: string | null | undefined): string {
     .find((text) => /[\p{L}\p{N}\p{Extended_Pictographic}]/u.test(text));
   return line ? short(line, 160) : 'Sent you a reply.';
 }
+
+/**
+ * What a phone hears of a card a companion put in its chat: a duty's result by its first words, as a finished turn, and
+ * a card with a choice (Try again, a duty it proposes or wants to change) as one that needs you. Null for the brief,
+ * events, drafts, notices and what it did on its own: they wait in the chat.
+ */
+export function cardNotice(card: CompanionCard, parts: readonly CardPart[]): Pick<PushPayload, 'kind' | 'line'> | null {
+  if (isDutyResult(card)) return { kind: 'finished', line: parts.some((p) => p.kind === 'text') ? resultLine(dutyResultText(card, parts)) : short([card.title, card.line].filter(Boolean).join(': '), 160) };
+  const asks = card.state === 'open' && (card.kind === 'proposal' || card.kind === 'change' || card.actions.some((a) => a.kind === 'retry'));
+  return asks ? { kind: 'needs-you', line: short([card.title, card.line].filter(Boolean).join(' '), 160) } : null;
+}
+
+/** An answer's first line that says something: after its headings, unless it has nothing else. */
+const resultLine = (text: string): string => {
+  const said = text.split('\n').filter((line) => !/^\s*#{1,6}\s/.test(line) && !/^\s*\|/.test(line)).join('\n');
+  return replyLine(/[\p{L}\p{N}]/u.test(said) ? said : text);
+};
 
 /** Turns host states into "this turn just ended", as the computer's notifications do. */
 export class TurnEnds {

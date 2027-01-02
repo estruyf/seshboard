@@ -29,12 +29,13 @@ self.addEventListener('push', (event) => {
   // ("mystic · Work · web · Allow Bash: npm publish --tag beta").
   const body = [data.computer, data.profile, data.project, line].filter((part) => typeof part === 'string' && part).join(' · ');
   const deviceId = typeof data.deviceId === 'string' ? data.deviceId : null;
+  const card = typeof data.card === 'string' ? data.card : null;
   const answers = data.kind === 'needs-you' && data.answers === true && typeof data.requestId === 'string' && (self.Notification?.maxActions ?? 0) >= 2;
   event.waitUntil(
     self.registration.showNotification(title, {
       body,
-      // One notification per computer, session and kind: a newer one replaces it.
-      tag: `${data.kind ?? 'seshboard'}:${deviceId ?? ''}:${data.sessionId ?? ''}`,
+      // One notification per computer, session and kind: a newer one replaces it. A companion's message keeps its own.
+      tag: `${data.kind ?? 'seshboard'}:${deviceId ?? ''}:${data.sessionId ?? ''}${card ? `:${card}` : ''}`,
       renotify: data.kind === 'needs-you',
       icon: new URL('icon-192.png', self.registration.scope).href,
       ...(answers
@@ -45,7 +46,7 @@ self.addEventListener('push', (event) => {
             ],
           }
         : {}),
-      data: { sessionId: typeof data.sessionId === 'string' ? data.sessionId : null, requestId: answers ? data.requestId : null, deviceId },
+      data: { sessionId: typeof data.sessionId === 'string' ? data.sessionId : null, requestId: answers ? data.requestId : null, deviceId, card },
     }),
   );
 });
@@ -56,7 +57,7 @@ self.addEventListener('notificationclick', (event) => {
   const sessionId = data.sessionId;
   const deviceId = data.deviceId || null;
   const answer = (event.action === 'allow' || event.action === 'deny') && data.requestId ? { type: 'answer', sessionId, requestId: data.requestId, behavior: event.action, deviceId } : null;
-  const query = sessionId ? `?s=${encodeURIComponent(sessionId)}${deviceId ? `&d=${encodeURIComponent(deviceId)}` : ''}` : '';
+  const query = sessionId ? `?s=${encodeURIComponent(sessionId)}${deviceId ? `&d=${encodeURIComponent(deviceId)}` : ''}${data.card ? `&m=${encodeURIComponent(data.card)}` : ''}` : '';
   const url = new URL(`./${query}`, self.registration.scope).href;
   event.waitUntil(
     (async () => {
@@ -64,7 +65,7 @@ self.addEventListener('notificationclick', (event) => {
       const open = windows.find((client) => client.url.startsWith(self.registration.scope));
       if (open) {
         await open.focus();
-        if (sessionId && !answer) open.postMessage({ type: 'open-session', sessionId, deviceId });
+        if (sessionId && !answer) open.postMessage({ type: 'open-session', sessionId, deviceId, card: data.card || null });
         if (answer) open.postMessage(answer);
         return;
       }

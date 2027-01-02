@@ -22,6 +22,11 @@ const remote = (over: Partial<RemoteCompanionCard> = {}): RemoteCompanionCard =>
 });
 
 describe('fromRemoteCard', () => {
+  it('keeps what says there is more to get', () => {
+    expect(fromRemoteCard(remote({ answer: true, visual: { title: 'week' } }), 'c1')).toMatchObject({ answer: true, visual: { title: 'week' } });
+    expect(fromRemoteCard(remote(), 'c1')).not.toHaveProperty('answer');
+  });
+
   it('turns a card from another computer into one the chat here draws, with its buttons', () => {
     expect(fromRemoteCard(remote(), 'c1')).toEqual({
       id: 'k1',

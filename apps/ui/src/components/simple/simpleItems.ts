@@ -1,4 +1,4 @@
-import { simpleNotice, simplePrompt, simpleStream, VISUAL_TOOL, type SimpleRow, type SimpleSource, type SimpleStreamOptions } from '@seshboard/protocol/client';
+import { isDutyResult, simpleNotice, simplePrompt, simpleStream, VISUAL_TOOL, type SimpleRow, type SimpleSource, type SimpleStreamOptions } from '@seshboard/protocol/client';
 import { plainTool } from '../companions/chatItems.ts';
 import type { RenderItem } from '../transcript/displayItems.ts';
 import { answeredQuestions } from '../transcript/questionAnswers.ts';
@@ -37,8 +37,10 @@ export function simpleSource(item: RenderItem): SimpleSource<RenderItem> {
     }
     case 'companion-question':
       return { ...base, as: item.pending ? 'keep' : 'hidden' };
-    case 'companion-ask':
     case 'companion-card':
+      // What a duty found is the companion's message; a card with a choice stays one.
+      return isDutyResult(item.card) ? { ...base, as: 'companion', apart: true } : { ...base, as: 'keep' };
+    case 'companion-ask':
     case 'blocked':
     case 'simple':
       return { ...base, as: 'keep' };

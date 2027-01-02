@@ -1102,6 +1102,99 @@ export function runPhoneBriefStep(shotBoth: (win: BrowserWindow, name: string) =
   });
 }
 
+/** What is wrong with a duty's whole result in `row` (an expression), or null: its words, its table and its drawn visual, and no card's buttons. */
+async function wholeResult(win: BrowserWindow, row: string, visual: string): Promise<string | null> {
+  const read = () => win.webContents.executeJavaScript(`${row}?.innerText.slice(0, 400) ?? 'nothing'`) as Promise<unknown>;
+  if (!(await waitInPage(win, `${row}?.querySelector('[data-duty-result-state="ready"]') && ${row}.querySelector('table')?.innerText.includes('Easy ride along the river') && ${row}.innerText.includes('How do your legs feel?')`, 10_000))) return `the duty's result is not its whole answer (${String(await read())})`;
+  if (!(await waitInPage(win, `!!${row}?.querySelector(${JSON.stringify(visual)})`, 10_000))) return `its visual is not drawn (${String(await win.webContents.executeJavaScript(`[...(${row}?.querySelectorAll('[data-remote-visual]') ?? [])].map((v) => v.innerText.slice(0, 80)).join() || 'none'`))})`;
+  if (await win.webContents.executeJavaScript(`[...${row}.querySelectorAll('button')].some((b) => b.innerText.trim() === 'Later')`)) return 'the result still has Later';
+  if (await win.webContents.executeJavaScript(`${row}.innerText.includes('Your day is ready')`)) return 'the short text is there beside the whole answer';
+  return null;
+}
+
+/**
+ * What a duty found is a message from the companion: its whole answer with its visual in Simple chat and in Detailed, and
+ * in the companion's own app, where no session opens; a notification's address opens the chat at it. On the made-up
+ * computer's Coach (`demo-coach.ts`).
+ */
+export function runPhoneDutyResultStep(shotBoth: (win: BrowserWindow, name: string) => Promise<void>): Promise<string> {
+  const linkFile = process.env.SESHBOARD_SMOKE_PHONE_LINK;
+  const demo = linkFile ? dirname(linkFile) : null;
+  return onPhone(async (js, win) => {
+    if (!demo) return 'ok: skipped, no made-up computer';
+    const files = ['simple-result', 'simple-chat', 'app-link', 'coach-detailed'].map((name) => join(demo, name));
+    files.slice(0, 2).forEach((file) => writeFileSync(file, ''));
+    let app: BrowserWindow | null = null;
+    try {
+      const chip = `document.querySelector('[data-remote-companions="chips"] [data-remote-companion="Coach"]')`;
+      if (!(await waitInPage(win, `Boolean(${chip})`, 5_000))) return 'Home has no Coach';
+      await js(`${chip}.click()`);
+      const view = "document.querySelector('[data-remote-session-view]')";
+      const row = `${view}?.querySelector('[data-duty-result="demo-result"]')?.parentElement`;
+      const drawn = '[data-remote-visual-drawn="drawn"]';
+      if (!(await waitInPage(win, `!!${row}`, 8_000))) return `Simple chat has no result (${String(await js(`${view}?.innerText.slice(-300) ?? 'none'`))})`;
+      await js(`${row}.scrollIntoView({ block: 'start' })`);
+      const simple = await wholeResult(win, row, drawn);
+      if (simple) return `in Simple chat ${simple}`;
+      if (await js(`!!${view}.querySelector('[data-remote-companion-fold]')`)) return 'the result is pinned over the chat too';
+      if (!(await js(`!!${row}.querySelector('[data-duty-result-open]')`))) return 'the result has no Open session where a session opens';
+      if (((await js('document.documentElement.scrollWidth - innerWidth')) as number) > 0) return 'the result makes the page wider than the phone';
+      await shotBoth(win, 'phone-duty-result');
+      await js(`${row}.querySelector('[data-duty-result-open]').scrollIntoView({ block: 'end' })`);
+      await shotBoth(win, 'phone-duty-result-end');
+
+      // Its own app: a link to Coach, a second phone.
+      const before = readFileSync(linkFile!, 'utf8');
+      writeFileSync(files[2]!, '');
+      if (!(await until(() => readFileSync(linkFile!, 'utf8') !== before && readFileSync(linkFile!, 'utf8').includes('/apps/'), 10_000))) return 'the computer wrote no link to Coach’s own app';
+      app = new BrowserWindow({ width: 390, height: 844, show: false, webPreferences: { partition: `smoke-phone-app-${Date.now()}`, sandbox: true, contextIsolation: true, backgroundThrottling: false } });
+      // `/apps/` goes on to the app's own place at once, which ends this load.
+      await app.loadURL(readFileSync(linkFile!, 'utf8').trim()).catch(() => {});
+      const inApp = (code: string) => app!.webContents.executeJavaScript(code) as Promise<unknown>;
+      const pair = "document.querySelector('[data-app-connect]')";
+      if (!(await waitInPage(app, `!!${pair}`, 30_000))) return `Coach’s app shows no Connect (${String(await inApp("document.body.innerText.slice(0, 300)"))})`;
+      await inApp(`${pair}.click()`);
+      const own = "document.querySelector('[data-duty-result=\"demo-result\"]')?.parentElement";
+      if (!(await waitInPage(app, `!!${own}`, 20_000))) return `Coach’s app has no result (${String(await inApp("document.body.innerText.slice(0, 300)"))})`;
+      await inApp(`${own}.scrollIntoView({ block: 'start' })`);
+      const whole = await wholeResult(app, own, drawn);
+      if (whole) return `in Coach’s own app ${whole}`;
+      if (await inApp(`!!${own}.querySelector('[data-duty-result-open]')`)) return 'Coach’s own app offers to open a session';
+      await shotBoth(app, 'phone-app-duty-result');
+
+      // A tap on its notification, when the app was closed: the chat at that message, not at its end.
+      const at = new URL(app.webContents.getURL());
+      at.hash = '';
+      at.searchParams.set('s', 'a0000000-0000-4000-8000-0000000000c0');
+      at.searchParams.set('m', 'demo-result');
+      await app.loadURL(at.href);
+      if (!(await waitInPage(app, `(() => { const r = ${own}?.getBoundingClientRect(); return !!r && !!${own}.querySelector('${drawn}') && Math.abs(r.top - ${own}.closest('.overflow-y-auto').getBoundingClientRect().top) < 24; })()`, 15_000))) return `the notification’s address does not open the chat at the message (${String(await inApp(`JSON.stringify(${own}?.getBoundingClientRect() ?? null)`))})`;
+      await shotBoth(app, 'phone-app-duty-notification');
+      const off = await inApp(`Math.round(${own}.getBoundingClientRect().top - ${own}.closest('.overflow-y-auto').getBoundingClientRect().top)`);
+      if (Math.abs(off as number) >= 24) return `the message a notification opened did not stay at its start (${String(off)}px off)`;
+
+      // The same in Detailed: Coach goes and comes back with that chat style.
+      await js("history.replaceState({ kind: 'list' }, ''); location.reload()");
+      rmSync(files[1]!, { force: true });
+      if (!(await waitInPage(win, `document.querySelector('[data-remote-companions="chips"]') && !${chip}`, 15_000))) return 'Coach did not go from Home';
+      writeFileSync(files[3]!, '');
+      writeFileSync(files[1]!, '');
+      if (!(await waitInPage(win, `Boolean(${chip})`, 8_000))) return 'Coach did not come back in Detailed';
+      await js(`${chip}.click()`);
+      if (!(await waitInPage(win, `!!${row} && !${view}.querySelector('[data-chat-style="simple"]')`, 8_000))) return `Detailed has no result (${String(await js(`${view}?.innerText.slice(-300) ?? 'none'`))})`;
+      await js(`${row}.scrollIntoView({ block: 'start' })`);
+      const detailed = await wholeResult(win, row, drawn);
+      if (detailed) return `in Detailed ${detailed}`;
+      if (!(await js(`!!${row}.closest('[data-remote-item="companion-card:demo-result"]') && !${row}.closest('[data-remote-card]')`))) return 'in Detailed the result is a card, not a message';
+      await shotBoth(win, 'phone-duty-result-detailed');
+      return 'ok: the whole answer with its table and its visual is a message in Simple chat and Detailed, with Open session, and in the companion’s own app, without it; no Later, nothing pinned; a notification’s address opens the chat at it';
+    } finally {
+      app?.destroy();
+      files.forEach((file) => rmSync(file, { force: true }));
+    }
+  });
+}
+
 /**
  * The computer out of reach and back, as after iOS froze the app: the page's sockets to it are closed (`drop`) and new
  * ones don't open until `reach`, also in a page that loads meanwhile. `titles` is every title a session's view had. Not

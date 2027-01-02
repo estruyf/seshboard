@@ -148,6 +148,7 @@ export const COMPUTER_METHODS = [
   'companion.markSeen',
   'companion.cards',
   'companion.cardAction',
+  'companion.cardParts',
   'companion.later',
   'companion.follow',
   'companion.tryDuty',

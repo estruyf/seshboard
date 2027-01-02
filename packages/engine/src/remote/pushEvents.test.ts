@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import type { CatchUp } from '@seshboard/protocol';
-import { finishedLine, needsYouLine, promptAnswers, pushTargets, replyLine, TurnEnds, withoutMuted } from './pushEvents.ts';
+import type { CatchUp, CompanionCard } from '@seshboard/protocol';
+import { cardNotice, finishedLine, needsYouLine, promptAnswers, pushTargets, replyLine, TurnEnds, withoutMuted } from './pushEvents.ts';
 
 const card = (signals: Partial<CatchUp['signals']> = {}, change: Partial<CatchUp> = {}): CatchUp => ({
   sessionId: 's',
@@ -61,6 +61,21 @@ describe('push wording', () => {
     expect(finishedLine(card({ tests: { state: 'notRun' } }, { need: { kind: 'none', title: '', text: '' } }))).toBe('Nothing to review');
     expect(finishedLine(card({}, { state: 'error' }))).toBe('Finished with errors · 14 tests passed · ~2 min to review');
     expect(finishedLine(null)).toBe('Claude finished a turn.');
+  });
+});
+
+describe('cardNotice', () => {
+  const card = (change: Partial<CompanionCard>): CompanionCard => ({ id: 'k', companionId: 'c', at: 1, kind: 'event', icon: 'duty', title: 'Briefing', line: 'You slept well.', items: [], footer: null, actions: [{ kind: 'later', label: 'Later' }], state: 'open', ref: null, tokens: null, ...change });
+  it('says what a duty found by its first words, after the heading', () => {
+    expect(cardNotice(card({}), [{ kind: 'visual', code: '<svg/>', title: 'x' }, { kind: 'text', text: '## Saturday\n\n| a | b |\n\n**7 h 20** of sleep, better than usual.' }])).toEqual({ kind: 'finished', line: '7 h 20 of sleep, better than usual.' });
+    expect(cardNotice(card({}), [{ kind: 'text', text: '# All good' }])).toEqual({ kind: 'finished', line: 'All good' });
+    expect(cardNotice(card({}), [])).toEqual({ kind: 'finished', line: 'Briefing: You slept well.' });
+  });
+  it('needs you for a card with a choice, and keeps quiet for the others', () => {
+    expect(cardNotice(card({ actions: [{ kind: 'retry', label: 'Send “Try again”' }] }), [])).toMatchObject({ kind: 'needs-you' });
+    for (const kind of ['proposal', 'change'] as const) expect(cardNotice(card({ kind }), [])).toMatchObject({ kind: 'needs-you' });
+    for (const kind of ['brief', 'skipped', 'did', 'draft', 'notice'] as const) expect(cardNotice(card({ kind }), [])).toBeNull();
+    expect(cardNotice(card({ icon: 'ci' }), [])).toBeNull();
   });
 });
 

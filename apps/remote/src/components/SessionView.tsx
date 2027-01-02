@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, ChevronDown, Copy, CornerDownLeft, FileDiff, LoaderCircle, MessageCircleQuestion, MoreHorizontal, Send, Square, X, Zap } from 'lucide-react';
-import { agentName, apiRetryLine, appendMessages, applyUpdate, blockedNotices, NO_CONVERSATION, withEarlier, type ApiRetry, PARENT_PLACEHOLDER, PROVIDER_NAMES, REMOTE_FEATURE_COMPANION_RELAY, REMOTE_FEATURE_COMPANION_SIMPLE, REMOTE_FEATURE_COMPANION_CARDS, REMOTE_FEATURE_COMPANION_RELAY_MODE, REMOTE_FEATURE_THREAD_RELAY, REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_FILES, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_PROJECT_FILES, REMOTE_FEATURE_PROVIDER_EFFORT, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, REMOTE_FEATURE_STOP_ON_DONE, remoteOrchestratorOf, remoteOrchestratorOfWorker, replyToStepPlaceholder, waitsOnStep, type CatchUp, type PlainPlaces, type Effort, type RemoteModel, type RemotePermissionMode, type MidTurnReply, type QueuedMessage, type RemotePrompt, type RemoteCompanionAsk, type RemoteCompanionRelay, type RemoteLimitStanding, type RemoteFile, type RemoteImage, type RemoteMessage, type RemoteOptions, type RemoteSessions, type SendMode } from '@seshboard/protocol/remote-client';
+import { agentName, apiRetryLine, appendMessages, applyUpdate, blockedNotices, NO_CONVERSATION, withEarlier, type ApiRetry, PARENT_PLACEHOLDER, PROVIDER_NAMES, REMOTE_FEATURE_COMPANION_RELAY, REMOTE_FEATURE_COMPANION_SIMPLE, REMOTE_FEATURE_COMPANION_CARDS, REMOTE_FEATURE_COMPANION_CARD_PARTS, REMOTE_FEATURE_COMPANION_RELAY_MODE, REMOTE_FEATURE_THREAD_RELAY, REMOTE_FEATURE_COMPANIONS, REMOTE_FEATURE_FILES, REMOTE_FEATURE_PIPELINES, REMOTE_FEATURE_PROJECT_FILES, REMOTE_FEATURE_PROVIDER_EFFORT, REMOTE_FEATURE_QUEUE_MOVE, REMOTE_FEATURE_QUEUE_SEND_NOW, REMOTE_FEATURE_SEND_ATTACHMENTS_ONLY, REMOTE_FEATURE_STOP_ON_DONE, remoteOrchestratorOf, remoteOrchestratorOfWorker, replyToStepPlaceholder, waitsOnStep, type CatchUp, type PlainPlaces, type Effort, type RemoteModel, type RemotePermissionMode, type MidTurnReply, type QueuedMessage, type RemotePrompt, type RemoteCompanionAsk, type RemoteCompanionRelay, type RemoteLimitStanding, type RemoteFile, type RemoteImage, type RemoteMessage, type RemoteOptions, type RemoteSessions, type SendMode } from '@seshboard/protocol/remote-client';
 import { backgroundLine, doneQuestion, inBackground } from '../lib/background.ts';
 import { isAtEnd, scrolledUp } from '../lib/followEnd.ts';
 import { useReceivedRetry } from '../lib/receivedRetry.ts';
@@ -28,13 +28,15 @@ import { PhoneThread, type ThreadTarget } from './PhoneThread.tsx';
 import { PhoneWaiting } from './PhoneWaiting.tsx';
 import { AskRow, TranscriptRow, useReading, type RowParts } from './TranscriptRow.tsx';
 import { PhoneDetailedContext, usePhoneDetailed, type PhoneDetailed } from './usePhoneDetailed.ts';
+import { CardPartsContext, type LoadCardParts } from './DutyResult.tsx';
+import { cardJumpDone, useCardJump, type CardJump } from '../lib/cardJump.ts';
 import { PhoneCompanionCards, PhoneDuties, PhoneWaitingFold, usePhoneCards } from './CompanionCards.tsx';
 import { phoneCards, phoneWaitingLine } from '../lib/companionCards.ts';
 import { phoneJobSteps, phoneKeyOf, phoneMoveOn, phoneThreadSend, companionPhoneJobs, type PhoneThreadTarget } from '../lib/companionReplies.ts';
 import { cantMessage, cantRelay, canvasChangesOf } from '../lib/companionWork.ts';
 import { itemTimes, phoneRows } from '../lib/detailedChat.ts';
 import { PhoneSendTo } from './PhoneSendTo.tsx';
-import { parseCompanionReply, replyPrompt, replyToPart, replyWords, textAfterSend, type RemoteCompanionCard, type ReplyTarget } from '@seshboard/protocol/remote-client';
+import { cardKey, parseCompanionReply, replyPrompt, replyToPart, replyWords, textAfterSend, type RemoteCompanionCard, type ReplyTarget } from '@seshboard/protocol/remote-client';
 import { SimpleConversation, type PhoneSimpleChat } from './SimpleChat.tsx';
 import { PhoneReplyStrip, swipesIn } from './CompanionReplyParts.tsx';
 import type { BoxCompanion } from './CompanionParts.tsx';
@@ -85,6 +87,8 @@ const PAGE = 50;
 const RELAY_CALL = { timeoutMs: 45_000 };
 /** By a companion's chat: the message to go to once it opens (a job's "Started by" line, board 16), by its uuid. */
 const START_JUMPS = new Map<string, string>();
+/** How long a notification's message stays at the top while its answer and its visuals load. */
+const CARD_HELD_MS = 10_000;
 
 /** What goes in the message box: Ask Claude to fix… replaces what is there, Quote in message adds to it. */
 type Fill = { text: string; id: number; quote?: boolean; /** After what is in the box, not in its place (a visual's button). */ append?: boolean; /** Without the focus: it came by itself. */ quiet?: boolean; /** The thread whose box it is for; null: the chat's. */ thread?: string | null };
@@ -211,7 +215,7 @@ export function SessionView({
   // Its cards (#424, board 23): its brief, proposed duties and changes, what it did on its own, drafts.
   const cardsOn = Boolean(ownCompanion) && features.includes(REMOTE_FEATURE_COMPANION_CARDS);
   const companionCards: RemoteCompanionCard[] = usePhoneCards(client, ownCompanion?.id ?? null, cardsOn);
-  const shownCards = cardsOn && client ? phoneCards(companionCards, Date.now()) : [];
+  const shownCards = cardsOn && client ? phoneCards(companionCards, Date.now(), Boolean(onOpenSession)) : [];
   // The others are in Simple chat's stream, each in its place.
   const pinned = shownCards.map((card) => card.id).join(' ');
   const chatCards = useMemo(() => companionCards.filter((card) => !pinned.split(' ').includes(card.id)), [companionCards, pinned]);
@@ -585,6 +589,21 @@ export function SessionView({
     if (!panelFits) closeAsk(sessionId);
     setFill({ text: answer, id: Date.now(), quote: true });
   };
+  const ownId = ownCompanion?.id ?? null;
+  const partsOn = features.includes(REMOTE_FEATURE_COMPANION_CARD_PARTS);
+  /** What its duties' results show of a session, kept with the card on the computer. */
+  const loadCardParts = useMemo<LoadCardParts | null>(
+    () => (client && ownId && partsOn ? (cardId, index) => client.call('companion.cardParts', { id: ownId, cardId, ...(index === undefined ? {} : { index }) }).then((r) => r.parts) : null),
+    [client, ownId, partsOn],
+  );
+  const cardJump = useCardJump(sessionId);
+  // From Waiting, Overview or a thread: the message is in the chat.
+  const cardJumpId = cardJump?.id ?? null;
+  useEffect(() => {
+    if (cardJumpId === null || !chat || simple) return;
+    chat.setTab('messages');
+    chat.closeThread();
+  }, [cardJumpId]);
   const visualHost = useMemo<PhoneVisualHost>(
     () => ({
       computer: computerName ?? 'your computer',
@@ -793,6 +812,7 @@ export function SessionView({
   return (
     <SessionFiles client={client} computerId={computerId} sessionId={sessionId} opener={fileOpener} images={readsImages}>
     <PhoneVisualContext.Provider value={visualHost}>
+    <CardPartsContext.Provider value={loadCardParts}>
     <PhoneCanvasesContext.Provider value={canvases}>
     <MidTurnRepliesContext.Provider value={midTurnReplies}>
     <PhoneDetailedContext.Provider value={chat}>
@@ -919,6 +939,8 @@ export function SessionView({
             } : undefined}
             asks={companionAsks}
             startJump={startJump}
+            cardJump={cardJump}
+            knowsCard={cardJump !== null && companionCards.some((card) => cardKey(card.id) === cardJump.key)}
             left={{ key: `${computerId}:${sessionId}`, returned, companion: Boolean(ownCompanion) }}
             strip={shown.strip && card && <CatchUpStrip card={card} now={now} committed={committed === card.turnId} open={catchUpOpen} onToggle={() => setCatchUpOpen(!catchUpOpen)} />}
             toTop={shown.card && !catchUpFirst}
@@ -1080,6 +1102,7 @@ export function SessionView({
     </PhoneDetailedContext.Provider>
     </MidTurnRepliesContext.Provider>
     </PhoneCanvasesContext.Provider>
+    </CardPartsContext.Provider>
     </PhoneVisualContext.Provider>
     </SessionFiles>
   );
@@ -1111,6 +1134,8 @@ function Transcript({
   onNewSession,
   asks,
   startJump = null,
+  cardJump = null,
+  knowsCard = false,
   left,
   simple = null,
 }: {
@@ -1127,6 +1152,9 @@ function Transcript({
   simple?: PhoneSimpleChat | null;
   /** The message (its uuid) to go to once it is loaded: a job's "Started by" line opened this chat (board 16). */
   startJump?: string | null;
+  /** A notification was about this card: go to its message. `knowsCard`: it is one of this chat's. */
+  cardJump?: CardJump | null;
+  knowsCard?: boolean;
   /** Whose place this is (`usePlaceLeft`). */
   left: LeftPlace;
   messages: RemoteMessage[];
@@ -1212,8 +1240,19 @@ function Transcript({
    * grows (`VisualResizedContext`), before the observer below reads where you are. A swipe on a
    * message holds it off, and calls it once it ends.
    */
-  const place = usePlaceLeft({ scroller, atEnd, last: messages.at(-1)?.uuid ?? null, jumps: startJump !== null, ...left });
+  const place = usePlaceLeft({ scroller, atEnd, last: messages.at(-1)?.uuid ?? null, jumps: startJump !== null || cardJump !== null, ...left });
+  /** The message a notification opened, kept at the top while the rest of it comes in, until you scroll or for a while. */
+  const held = useRef<{ key: string; until: number } | null>(null);
   const keepEnd = useCallback(() => {
+    if (held.current) {
+      const row = Date.now() < held.current.until ? scroller.current?.querySelector(`[data-remote-item="${CSS.escape(held.current.key)}"]`) : null;
+      if (row) {
+        atEnd.current = false;
+        row.scrollIntoView({ block: 'start' });
+        return void (leftAt.current = scroller.current!.scrollTop);
+      }
+      held.current = null;
+    }
     if (place.restore()) return void (leftAt.current = scroller.current?.scrollTop ?? 0);
     const el = scroller.current;
     if (!el || !atEnd.current || scrolledUp(el, leftAt.current) || swipesIn(el)) return;
@@ -1221,6 +1260,26 @@ function Transcript({
     leftAt.current = el.scrollTop;
   }, []);
   useLayoutEffect(keepEnd);
+  // A notification's message: at its start, as the messages before it may still have to load, and its own text too.
+  const cardAsked = useRef<string | null>(null);
+  useEffect(() => {
+    if (!cardJump || !knowsCard || !shows) return;
+    if (folded) return onUnfold();
+    if (scroller.current?.querySelector(`[data-remote-item="${CSS.escape(cardJump.key)}"]`)) {
+      held.current = { key: cardJump.key, until: Date.now() + CARD_HELD_MS };
+      cardJumpDone(cardJump.id);
+      keepEnd();
+      setFlash(null);
+      requestAnimationFrame(() => setFlash(cardJump.key));
+    } else if (items.length && !hasMore) cardJumpDone(cardJump.id);
+    else if (items.length && cardAsked.current !== items[0]!.key) {
+      cardAsked.current = items[0]!.key;
+      onOlder();
+    }
+  });
+  const letGo = () => {
+    held.current = null;
+  };
   // Left in earlier messages: those first.
   useEffect(() => {
     if (hasMore && !folded && place.missing()) onOlder();
@@ -1255,7 +1314,10 @@ function Transcript({
     const observer = new ResizeObserver(() => {
       const resized = el.clientHeight !== height;
       height = el.clientHeight;
-      if (!swipesIn(el)) settle(resized && atEnd.current);
+      if (swipesIn(el)) return;
+      // A notification's message stays at its start, also when that is near the end.
+      if (held.current) keepEnd();
+      else settle(resized && atEnd.current);
     });
     observer.observe(el);
     observer.observe(inner);
@@ -1269,7 +1331,9 @@ function Transcript({
     setAway(el.scrollHeight - el.clientHeight >= 80);
   }, [toTop]);
   useLayoutEffect(() => {
-    if (toEndOn) settle(true);
+    if (!toEndOn) return;
+    letGo();
+    settle(true);
   }, [toEndOn]);
   // Its end on screen for a moment: read.
   useShowFlash(scroller, folded ? null : (detailed?.flash ?? null), shows);
@@ -1309,6 +1373,7 @@ function Transcript({
   };
   const toEnd = () => {
     const el = scroller.current;
+    letGo();
     if (!el) return;
     // Nothing left to scroll to: no scroll event will come to say you're at the end.
     if (el.scrollHeight - el.scrollTop - el.clientHeight < 1) settle(true);
@@ -1327,6 +1392,10 @@ function Transcript({
             setAway(!atEnd.current);
             if (atEnd.current) setMissed(false);
           }}
+          onTouchStart={letGo}
+          onWheel={letGo}
+          onKeyDown={letGo}
+          onPointerDown={letGo}
           className="h-full overflow-x-hidden overflow-y-auto overscroll-contain py-3"
         >
           {/* A message you swipe goes past the edge here, and doesn't make the list scroll sideways. */}

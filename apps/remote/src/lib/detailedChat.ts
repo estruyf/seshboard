@@ -1,4 +1,4 @@
-import { answeredQuestion, askedWith, chatDays, mainStream, parseAgentMessage, parseCompanionReply, parsePeerMessage, parseSessionUpdate, readThreads, replyPreviews, replyWords, requestLines, stepsUnderWords, threadOfRequest, withoutContext, writeCompanionReply, type AskedHere, type ChatItem, type ChatThread, type ChatThreads, type RemoteCompanion, type RemoteCompanionAsk, type RemoteCompanionCard, type RemoteCompanionRelay, type RemoteMessage, type RemotePrompt, type ReplyPreview, type ThreadLink } from '@seshboard/protocol/remote-client';
+import { answeredQuestion, askedWith, isDutyResult, chatDays, mainStream, parseAgentMessage, parseCompanionReply, parsePeerMessage, parseSessionUpdate, readThreads, replyPreviews, replyWords, requestLines, stepsUnderWords, threadOfRequest, withoutContext, writeCompanionReply, type AskedHere, type ChatItem, type ChatThread, type ChatThreads, type RemoteCompanion, type RemoteCompanionAsk, type RemoteCompanionCard, type RemoteCompanionRelay, type RemoteMessage, type RemotePrompt, type ReplyPreview, type ThreadLink } from '@seshboard/protocol/remote-client';
 import { chatItems, stepKey, threadJobs, threadKey, type Results } from './chatItems.ts';
 import type { TranscriptItem } from './steps.ts';
 
@@ -211,6 +211,7 @@ export function copyText(row: PhoneRow): string {
 /** Whose message a row is, or null for one that is neither: a run, a card, a session's update. */
 export function rowSide(row: PhoneRow): 'you' | 'companion' | null {
   if (row.kind === 'item' && row.item.kind === 'text') return 'companion';
+  if (row.kind === 'card') return isDutyResult(row.card) ? 'companion' : null;
   const text = messageText(row);
   return text === null || parseSessionUpdate(text) || parseAgentMessage(text) || parsePeerMessage(text) ? null : 'you';
 }

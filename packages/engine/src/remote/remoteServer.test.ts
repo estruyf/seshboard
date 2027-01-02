@@ -160,6 +160,7 @@ async function setup({ now, ...options }: { backoff?: Backoff; onBlocked?: () =>
       'companion.notes': () => ({ text: '' }),
       'companion.cards': () => ({ cards: [] }),
       'companion.cardAction': () => ({}),
+      'companion.cardParts': () => ({ parts: [] }),
       'companion.duties': () => ({ duties: [] }),
       'companion.dutyOn': () => ({}),
       'companion.tryDuty': () => ({ run: { result: 'nothing', summary: '', tokens: null } }),

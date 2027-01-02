@@ -1,9 +1,11 @@
-import { Fragment, useEffect, useState, type ReactNode, type RefObject } from 'react';
+import { Fragment, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { CornerDownRight } from 'lucide-react';
 import { copyText, reportsOn, rowAuthor, rowSide, threadEntries, threadUnder, type PhoneRow } from '../lib/detailedChat.ts';
 import { turnLine } from '../lib/turns.ts';
+import { dutyResultText, isDutyResult } from '@seshboard/protocol/remote-client';
 import { PhoneCompanionCard } from './CompanionCards.tsx';
-import { PhoneRelayRow } from './CompanionReplyParts.tsx';
+import { DutyResult, useResultParts } from './DutyResult.tsx';
+import { PhoneRelayRow, SwipeToReply } from './CompanionReplyParts.tsx';
 import { menuPoint, type MenuPoint } from './Menu.tsx';
 import { MessageMenu } from './MessageMenu.tsx';
 import { DayLine, PhoneMessageRow, TEXT_COLUMN } from './PhoneMessageRow.tsx';
@@ -20,11 +22,24 @@ export function PhoneRowView({ row, parts, onRead, reply = false, state, childre
   const chat = useDetailedChat();
   const by = rowAuthor(row);
   const [tapped, setTapped] = useState<MenuPoint | null>(null);
+  const result = row.kind === 'card' && isDutyResult(row.card) ? row.card : null;
+  const box = useRef<HTMLDivElement>(null);
+  const whole = useResultParts(result, box);
   /** Reply on a message opens its thread; not while it is still being written. */
   const replyTo = (one: PhoneRow) => (reply && rowSide(one) && parts.live !== one.key ? () => chat.openThread(threadUnder(chat.chat, one)?.root ?? chat.chat.asks.threadOf.get(one.key) ?? one.key, true) : null);
   const draw = (one: PhoneRow) => {
     const flash = chat.flash === one.key;
     if (one.kind === 'item') return <TranscriptRow key={one.key} item={one.item} parts={parts} flash={flash} onRead={onRead} companion={chat.companion} onReply={replyTo(one)} onJump={chat.jump} />;
+    if (result && one === row)
+      return (
+        <div ref={box} className={`rounded-xl ${flash ? 'reply-flash' : ''}`} data-remote-item={one.key}>
+          <SwipeToReply onReply={replyTo(one)}>
+            <div data-quote-source>
+              <DutyResult card={result} whole={whole} onOpenSession={chat.openSession} />
+            </div>
+          </SwipeToReply>
+        </div>
+      );
     if (one.kind === 'ask') return <AskRow ask={one.ask} companions={parts.companions} onOpenSession={parts.onOpenSession} />;
     return (
       <div className={`rounded-xl ${flash ? 'reply-flash' : ''}`} data-remote-item={one.key}>
@@ -43,7 +58,7 @@ export function PhoneRowView({ row, parts, onRead, reply = false, state, childre
     const item = row.kind === 'item' ? row.item : null;
     const end = item?.kind === 'text' ? parts.ends.get(item.key) : undefined;
     const menu = parts.live !== row.key && rowSide(row) && (
-      <MessageMenu id={row.key} whose={by === 'you' ? 'your message' : `${chat.companion.name}’s message`} text={copyText(row)} reply={item?.kind === 'text'} onReply={replyTo(row)} onRead={end ? () => onRead(row.key) : null} turn={end ? turnLine(end) : null} tapped={tapped} onClose={() => setTapped(null)} />
+      <MessageMenu id={row.key} whose={by === 'you' ? 'your message' : `${chat.companion.name}’s message`} text={result ? dutyResultText(result, whole.parts ?? []) : copyText(row)} reply={item?.kind === 'text' || result !== null} onReply={replyTo(row)} onRead={end ? () => onRead(row.key) : null} turn={end ? turnLine(end) : null} tapped={tapped} onClose={() => setTapped(null)} />
     );
     return <PhoneMessageRow by={by} at={chat.chat.timeOf(row)} device={item?.kind === 'message' ? item.message.device : undefined} state={state} menu={menu} onTap={menu ? (event) => setTapped(menuPoint(event, event.currentTarget)) : null}>{body}</PhoneMessageRow>;
   }
