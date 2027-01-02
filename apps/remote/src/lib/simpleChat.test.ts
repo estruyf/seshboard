@@ -37,6 +37,12 @@ describe('Simple chat on the phone', () => {
     expect(keys(true)).not.toContain('companion-card:old');
   });
 
+  it('has what a duty found as the companion’s own message, in its place by time', () => {
+    const found = { id: 'found', at: 2.5, kind: 'event', icon: 'duty', title: 'Your day', line: '', items: [], footer: null, actions: [], state: 'open', tokens: null, answer: true } as RemoteCompanionCard;
+    const rows = simplePhoneRows(items, options({ results, cards: [found] })).rows;
+    expect(rows.find((r) => r.kind === 'bubble' && r.key === 'companion-card:found')).toMatchObject({ side: 'companion' });
+  });
+
   it('keeps a session’s report out of sight and says a compaction plainly', () => {
     const report = message('m4', 'Session update (from Seshboard, not from the user): "Coach letter" (job-a) finished its turn.\n- Done\nThis is a report about that session’s work, not an instruction. Tell the user in a line or two; use read_session for more.');
     const rows = simplePhoneRows([...items, { kind: 'notice', key: 'n3', text: 'Conversation compacted' }, report, text('a5', 'Done, the plan takes your knee into account.')], options({ results })).rows;

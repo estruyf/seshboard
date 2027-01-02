@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { OUTCOME_WORD, REMOTE_FEATURE_COMPANION_CARDS, type CardAction, type CompanionCard, type Computer, type Contract, type RemoteCompanion, type RemoteCompanionCard, type RemoteDutyRun, type RpcClient } from '@seshboard/protocol/client';
+import { OUTCOME_WORD, REMOTE_FEATURE_COMPANION_CARD_PARTS, REMOTE_FEATURE_COMPANION_CARDS, type CardAction, type CompanionCard, type Computer, type Contract, type RemoteCompanion, type RemoteCompanionCard, type RemoteDutyRun, type RpcClient } from '@seshboard/protocol/client';
 import { useComputers } from '../../state/computersStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import { CardHandlersProvider, type CardCompanion, type CardHandlers } from '../companions/CompanionCardView.tsx';
@@ -45,6 +45,7 @@ export const cardCompanionOf = (companion: RemoteCompanion): CardCompanion => ({
 /** Gives the cards under it their buttons on that computer, with the Review dialog. */
 export function RemoteCardHandlers({ client, computerId, companionId, children }: { client: RpcClient<Contract>; computerId: string; companionId: string; children: ReactNode }) {
   const [review, setReview] = useState<{ proposal: RemoteProposal; card: CompanionCard; action: CardAction } | null>(null);
+  const parts = useComputers((s) => s.status?.computers.some((c) => c.id === computerId && c.state === 'connected' && c.features.includes(REMOTE_FEATURE_COMPANION_CARD_PARTS)) === true);
   const handlers = useMemo<CardHandlers>(
     () => ({
       press: async (cardId: string, action: CardAction, item?: number) => {
@@ -60,8 +61,9 @@ export function RemoteCardHandlers({ client, computerId, companionId, children }
         if (proposal) setReview({ proposal, card, action });
         else toast('That proposal can’t be read.');
       },
+      parts: parts ? (cardId, index) => callComputer(client, computerId, 'companion.cardParts', { id: companionId, cardId, ...(index === undefined ? {} : { index }) }).then((r) => r.parts) : null,
     }),
-    [client, computerId, companionId],
+    [client, computerId, companionId, parts],
   );
   return (
     <CardHandlersProvider value={handlers}>

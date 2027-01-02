@@ -4,7 +4,9 @@ import {
   toBase64Url,
   lookScheduleLine,
   type CardActionKind,
+  type CardPart,
   type CompanionCard,
+  type RemoteCardPart,
   type RemoteCompanionCard,
   type RemoteDuty,
   type RemoteDutyRun,
@@ -146,7 +148,7 @@ import { noFullAccess, RemoteServer } from './remoteServer.ts';
 import { nextFreePort } from './freePort.ts';
 import { RemoteLog } from './remoteLog.ts';
 import { findTool, Tunnel, type TunnelTool } from './tunnel.ts';
-import { finishedLine, needsYouLine, promptAnswers, pushTargets, replyLine, TurnEnds, withoutMuted, type OnlyWhenAway, type PushPayload } from './pushEvents.ts';
+import { cardNotice, finishedLine, needsYouLine, promptAnswers, pushTargets, replyLine, TurnEnds, withoutMuted, type OnlyWhenAway, type PushPayload } from './pushEvents.ts';
 import { IdleUpdate } from './idleUpdate.ts';
 import { generateVapidKeys, isPushEndpoint, sendPush, validVapidKeys, type VapidKeys } from './webPush.ts';
 import { SessionOrigins } from './sessionOrigins.ts';
@@ -155,7 +157,7 @@ import { agentPageStream, type NextAgentPage } from './agentPageStream.ts';
 import { noTerminal, terminalStream, type SharedTerminals } from './terminalStream.ts';
 import { computerName } from './computerName.ts';
 import { AgentAccess } from './agentAccess.ts';
-import { canvasKey, remoteCanvas, type SharedCanvas, capDiff, changedSince, lastSegment, leaveOutVisuals, projectIdOf, promptsForClient, remoteCatchUp, remoteRun, remoteUsage, remoteDefaults, remoteMessage, remoteArchived, remoteDoneSession, remoteSessions, NO_GLOBAL_MODEL, sessionChoice, thatFit, transcriptPage, type GlobalModel, type LinkWithComputer, type ListOptions, type RemoteStarted, type SessionChoice } from './remoteView.ts';
+import { canvasKey, remoteCanvas, type SharedCanvas, capDiff, changedSince, lastSegment, leaveOutVisuals, projectIdOf, promptsForClient, remoteCatchUp, remoteRun, REMOTE_VISUALS_MAX, remoteUsage, remoteDefaults, remoteMessage, remoteArchived, remoteDoneSession, remoteSessions, NO_GLOBAL_MODEL, sessionChoice, thatFit, transcriptPage, type GlobalModel, type LinkWithComputer, type ListOptions, type RemoteStarted, type SessionChoice } from './remoteView.ts';
 
 const SETTINGS_KEY = 'remote.settings';
 /** The app's theme, kept so a phone that connects before a window opened gets it too. */
@@ -346,6 +348,8 @@ export interface RemoteHubOptions {
     relay?(id: string, sessionId: string, text: string, quote?: { key: string; excerpt: string }, mode?: SendMode, images?: RemoteImage[]): Promise<void>;
     /** Its cards in its chat (#424, board 23), and a button on one. */
     cards?(id: string): readonly CompanionCard[];
+    /** What one of its cards shows of a session: the answer, its visuals. */
+    cardParts?(id: string, cardId: string): readonly CardPart[];
     cardAction?(id: string, cardId: string, action: CardActionKind, item?: number, label?: string): Promise<void>;
     /** Its duties, turning one on or off, trying a proposed one and saving it. */
     duties?(id: string): readonly RemoteDuty[];
@@ -1213,6 +1217,14 @@ export class RemoteHub {
     this.server.each((rpc) => rpc.emit('companion.cards', { id, cards: remote }));
   }
 
+  /** A companion put a card in its chat: what a duty found, or a card that waits for your answer, is a push. The others are no news for a phone. */
+  companionCardAdded(card: CompanionCard, parts: readonly CardPart[]): void {
+    const notice = cardNotice(card, parts);
+    const companion = notice && this.options.companions?.list().find((c) => c.id === card.companionId);
+    if (!notice || !companion?.sessionId) return;
+    this.push({ ...notice, sessionId: companion.sessionId, title: companion.name, project: '', card: card.id });
+  }
+
   /** What you have seen of a companion's jobs changed: every paired phone hears, so its NEW follows. */
   companionSeenChanged(id: string, seen: Readonly<Record<string, number>>): void {
     this.server.each((rpc) => rpc.emit('companion.seen', { id, seen: { ...seen } }));
@@ -1463,8 +1475,8 @@ export class RemoteHub {
     const companion = this.options.companions?.list().find((c) => c.sessionId === payload.sessionId)?.id ?? null;
     const targets = withoutMuted(pushTargets(entries, payload.kind, new Set(this.visible.values()), known, this.present), companion);
     if (!targets.length) return;
-    // At most 32 characters: a newer push about the same session replaces one the phone hasn't had yet.
-    const topic = createHash('sha256').update(`${payload.kind}:${payload.sessionId}`).digest('base64url').slice(0, 32);
+    // At most 32 characters: a newer push about the same session replaces one the phone hasn't had yet (not one about a card).
+    const topic = createHash('sha256').update(`${payload.kind}:${payload.sessionId}${payload.card ? `:${payload.card}` : ''}`).digest('base64url').slice(0, 32);
     for (const target of targets) {
       const device = devices.get(target.deviceId)!;
       // A companion's app hears only of its chat, and of what a session its companion started asks: under the app's name.
@@ -1472,7 +1484,7 @@ export class RemoteHub {
       if (device.app && !(scope?.sessionId && (payload.sessionId === scope.sessionId || (payload.kind === 'needs-you' && scope.jobs.has(payload.sessionId))))) continue;
       // The device id tells a phone paired with more than one computer which one it came from.
       const body: Promise<PushPayload> = device.app
-        ? Promise.resolve(inApp ? inApp(device.app.name) : payload.line).then((line) => ({ kind: payload.kind, sessionId: scope!.sessionId!, title: device.app!.name, project: '', line, deviceId: target.deviceId }))
+        ? Promise.resolve(inApp ? inApp(device.app.name) : payload.line).then((line) => ({ kind: payload.kind, sessionId: scope!.sessionId!, title: device.app!.name, project: '', line, deviceId: target.deviceId, ...(payload.card ? { card: payload.card } : {}) }))
         : Promise.resolve({ ...payload, deviceId: target.deviceId, ...(target.label ? { computer: target.label } : {}) });
       void body.then((sent) => sendPush(target.subscription, sent, { keys: target.vapid ?? this.vapid(), subject: new URL(this.appUrl).origin, urgent: payload.kind === 'needs-you', topic, ...(this.options.pushFetch ? { fetch: this.options.pushFetch } : {}) })).then(
         (result) => {
@@ -2955,6 +2967,15 @@ export class RemoteHub {
           throw new RpcError('NOT_FOUND', (error as Error).message);
         }
       },
+      'companion.cardParts': ({ id, cardId, index }) => {
+        const { cards, cardParts } = this.companions();
+        if (!cardParts || !cards?.(id).some((c) => c.id === cardId)) throw new RpcError('NOT_FOUND', 'That message is no longer in the chat');
+        const parts = cardParts(id, cardId);
+        if (index === undefined) return { parts: remoteCardParts(parts) };
+        const part = parts[index];
+        if (!part || (part.kind === 'visual' && part.code.length > REMOTE_VISUAL_ALONE_MAX)) throw new RpcError('NOT_FOUND', part ? 'That visual is too large to send. It is on the computer.' : 'That visual is no longer in the chat');
+        return { parts: [part] };
+      },
       'companion.cardAction': async ({ id, cardId, action, item, label }) => {
         const act = this.companions().cardAction;
         if (!act) throw new RpcError('NOT_FOUND', 'This computer keeps no cards for companions');
@@ -3142,5 +3163,19 @@ const UNDO_ARCHIVE_MS = 10 * 60_000;
 
 /** A companion's card as a phone gets it: its words and buttons, without what ties it to the computer. */
 function remoteCard(card: CompanionCard): RemoteCompanionCard {
-  return { id: card.id, at: card.at, kind: card.kind, icon: card.icon, title: card.title, line: card.line, items: card.items.slice(0, 30).map((i) => ({ icon: i.icon, title: i.title, line: i.line, actions: i.actions.slice(0, 3), ...(i.before ? { before: i.before } : {}), ...(i.chosen ? { chosen: i.chosen } : {}) })), footer: card.footer, actions: card.actions.slice(0, 4), state: card.state, tokens: card.tokens, ...(card.chosen ? { chosen: card.chosen } : {}) };
+  return { id: card.id, at: card.at, kind: card.kind, icon: card.icon, title: card.title, line: card.line, items: card.items.slice(0, 30).map((i) => ({ icon: i.icon, title: i.title, line: i.line, actions: i.actions.slice(0, 3), ...(i.before ? { before: i.before } : {}), ...(i.chosen ? { chosen: i.chosen } : {}) })), footer: card.footer, actions: card.actions.slice(0, 4), state: card.state, tokens: card.tokens, ...(card.chosen ? { chosen: card.chosen } : {}), ...(card.answer ? { answer: true as const } : {}), ...(card.visual ? { visual: card.visual } : {}) };
+}
+
+/** The largest visual that goes alone: the channel's line is 8 MB. */
+const REMOTE_VISUAL_ALONE_MAX = 5_000_000;
+
+/** A card's parts within what one message may carry: the visuals that don't fit go without their code, and are asked for one by one. */
+export function remoteCardParts(parts: readonly CardPart[], max = REMOTE_VISUALS_MAX): RemoteCardPart[] {
+  let room = max;
+  return parts.map((part) => {
+    if (part.kind === 'text') return part;
+    if (part.code.length > room) return { kind: 'visual', code: '', title: part.title, truncated: true };
+    room -= part.code.length;
+    return part;
+  });
 }

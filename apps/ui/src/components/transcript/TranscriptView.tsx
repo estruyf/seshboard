@@ -154,6 +154,7 @@ import { COMPANION_COMPOSER_FOOT, COMPOSER_AREA, threadBesideWidth, threadRoomOf
 import { chatRoom } from '../detailed/chatRoom.ts';
 import { CompanionTabs, tabPanelId } from '../detailed/CompanionTabs.tsx';
 import { DetailedChatContext } from '../detailed/DetailedChatContext.ts';
+import { DutyResultBubble } from '../simple/DutyResultBubble.tsx';
 import { detailedModel, saidOf } from '../detailed/detailedModel.ts';
 import { MessageFrame } from '../detailed/MessageFrame.tsx';
 import { FIND_ROOM, NewsPill } from '../detailed/NewsPill.tsx';
@@ -2954,6 +2955,7 @@ export function TranscriptView({ sessionId, tiled = false, active = true, leadin
     const bubble = simpleView.bubbles.get(item.key);
     if (!bubble) return <TranscriptItem item={item} cwd={cwd} sessionId={sessionId} />;
     if (item.kind === 'text') return <SimpleBubble row={bubble} text={item.text}><DecisionScope itemKey={item.key} text={item.text}><Markdown text={item.text} html /></DecisionScope></SimpleBubble>;
+    if (item.kind === 'companion-card') return <DutyResultBubble row={bubble} card={item.card} />;
     return item.kind === 'user' || item.kind === 'command' ? <SimplePrompt row={bubble} item={item} sessionId={sessionId} /> : null;
   };
   /** Something else has the whole view: a maximised terminal, or a panel in Full. */

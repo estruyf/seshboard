@@ -465,8 +465,18 @@ export const RemoteCompanionCard = z.object({
   state: z.string().max(20),
   tokens: z.number().nullable(),
   chosen: RemoteCardChoice.optional(),
+  /** It shows a session's whole answer, or a visual, which `companion.cardParts` gives. With `REMOTE_FEATURE_COMPANION_CARD_PARTS`. */
+  answer: z.literal(true).optional(),
+  visual: z.object({ title: z.string().max(500) }).optional(),
 });
 export type RemoteCompanionCard = z.infer<typeof RemoteCompanionCard>;
+
+/** What a card shows of a session (`CardPart`). `truncated`: a visual too large to come with the rest; asked for alone, by its `index`. */
+export const RemoteCardPart = z.union([
+  z.object({ kind: z.literal('text'), text: z.string() }),
+  z.object({ kind: z.literal('visual'), code: z.string(), title: z.string(), truncated: z.literal(true).optional() }),
+]);
+export type RemoteCardPart = z.infer<typeof RemoteCardPart>;
 
 /** One of a companion's duties, as the phone lists it: its words, when, its sources by name, its outcome, on or off. */
 export const RemoteDuty = z.object({
@@ -1544,6 +1554,8 @@ export const remoteContract = {
     'companion.notes': { params: z.object({ id: z.string().min(1).max(100), path: z.string().max(300).optional() }), result: z.object({ text: z.string().max(NOTE_FILE_MAX) }) },
     /** A companion's cards in its chat, newest first. With `REMOTE_FEATURE_COMPANION_CARDS`. */
     'companion.cards': { params: z.object({ id: z.string().min(1).max(100) }), result: z.object({ cards: z.array(RemoteCompanionCard).max(200) }) },
+    /** What one of its cards shows of a session, in order; with `index`, that part alone and whole. With `REMOTE_FEATURE_COMPANION_CARD_PARTS`. */
+    'companion.cardParts': { params: z.object({ id: z.string().min(1).max(100), cardId: z.string().min(1).max(100), index: z.number().int().min(0).max(1000).optional() }), result: z.object({ parts: z.array(RemoteCardPart) }) },
     /** A button on one of its cards (Undo, Why?, Stop doing this, Change it, Just once, Discard…; `item`: one of the brief's cards; `label`: the button's words, to tell two that send a message apart). */
     'companion.cardAction': { params: z.object({ id: z.string().min(1).max(100), cardId: z.string().min(1).max(100), action: z.enum(['open-session', 'open-url', 'message', 'later', 'run-brief', 'undo', 'why', 'stop', 'discard', 'duty-off', 'review', 'once', 'change', 'keep', 'update', 'both', 'retry']), item: z.number().int().min(0).max(50).optional(), label: z.string().max(80).optional() }), result: z.object({}) },
     /** Its duties, with their status. */

@@ -72,6 +72,12 @@ describe('Detailed on the phone', () => {
     expect(chat.inThread('q2').some((row) => row.key === relayRowKey('1'))).toBe(true);
   });
 
+  it('has a duty’s result as a message of the companion, and any other card as a card', () => {
+    const row = (icon: string) => ({ kind: 'card', key: cardRowKey('c'), card: { id: 'c', at: 1, kind: 'event', icon, title: 'Briefing', actions: [] } }) as never;
+    expect(rowSide(row('duty'))).toBe('companion');
+    expect(rowSide(row('ci'))).toBeNull();
+  });
+
   it('shows no older card before the first loaded message', () => {
     const messages = conversation().slice(2);
     const card = { id: 'c', at: 1, kind: 'notice', title: 'Old', state: 'open' } as never;

@@ -37,6 +37,9 @@ import {
   type AgentMessageApproval,
   writeSessionUpdate,
   writeRelayNote,
+  writeResultNote,
+  isDutyResult,
+  cardKey,
   parseCompanionReply,
   type CatchUp,
   capMode,
@@ -408,6 +411,8 @@ export interface CompanionsDeps {
   persona?(id: string): Persona | null;
   /** Its cards changed: every window and phone gets them again. */
   cardsChanged?(companionId: string, cards: CompanionCard[]): void;
+  /** It put a card in its chat: a phone may get a push. */
+  cardAdded?(card: CompanionCard, parts: readonly CardPart[]): void;
   /** Something the windows show changed. */
   changed(): void;
   log(level: 'info' | 'warn' | 'error', message: string): void;
@@ -425,6 +430,9 @@ const blockedText = (companion: { name: string }, what: string, project: string)
 const withoutBypass = (draft: LaterDraft): LaterDraft => ({ ...draft, permissionMode: capMode(draft.permissionMode ?? 'default', 'none') });
 /** Tools whose result Seshboard reads back from the transcript, or that hand the work over already: no note in them. */
 const NO_NOTE_TOOLS: readonly string[] = ['start_session', 'start_orchestrator', 'canvas_action', 'open_canvas', 'ask_user'];
+/** How many results of its duties one prompt tells it of, and how far back. */
+const RESULT_NOTES = 5;
+const RESULT_NOTE_DAYS = 3;
 const oneLine = (value: string) => value.replace(/\s+/g, ' ').trim().slice(0, 200);
 
 /** A run of its own: its kind, what it is about, what lets it act (for its cards' why), and the tools it may use. */
@@ -443,7 +451,7 @@ interface WorkContext {
   reported: number;
   cards: CompanionCard[];
   /** A duty run's duty_result. */
-  result?: { found: boolean; summary: string; title: string; line: string; failed: string; shows?: { sessionId: string; answer: boolean; parts: CardPart[] }; waits?: { session: string; retry: string } };
+  result?: { found: boolean; summary: string; title: string; line: string; failed: string; shows?: { sessionId: string; answer: boolean; parts: CardPart[] }; waits?: { session: string; retry: string }; ownWords?: boolean };
   /** The brief's cards (brief_card), and its duties' results by duty id. */
   items?: CompanionCard['items'];
   /** The brief's duties. */
@@ -874,7 +882,7 @@ export class Companions {
   withRelayNote(chatSessionId: string, text: string): string {
     const companion = this.ofSession(chatSessionId);
     if (!companion) return text;
-    text = this.withWaitingNote(companion, text);
+    text = this.withResultNote(companion, chatSessionId, this.withWaitingNote(companion, text));
     const all = this.relays(chatSessionId);
     const noted = this.relaysNoted.get(companion.id);
     const after = noted === undefined ? -1 : all.findIndex((r) => r.id === noted);
@@ -882,6 +890,22 @@ export class Companions {
     if (!fresh.length) return text;
     this.relaysNoted.set(companion.id, fresh.at(-1)!.id);
     return `${text}\n\n${writeRelayNote(fresh)}`;
+  }
+
+  /**
+   * Your message with what its duties showed in its chat since its last turn there, once each: a reply to this morning's
+   * briefing then means something to it. An older one comes along when you quote it. Kept on the card, so a restart
+   * doesn't lose it, and a chat that went on under another id hears the recent ones again.
+   */
+  private withResultNote(companion: StoredCompanion, chatSessionId: string, text: string): string {
+    const quoted = parseCompanionReply(text)?.to.key ?? null;
+    const recent = this.deps.store.clock() - RESULT_NOTE_DAYS * 24 * 60 * 60_000;
+    let room = RESULT_NOTES;
+    // Newest first, as the store has them; the quoted one always goes along.
+    const fresh = this.deps.store.cardsOf(companion.id).filter((card) => isDutyResult(card) && card.told !== chatSessionId && (cardKey(card.id) === quoted || (card.at >= recent && room-- > 0))).reverse();
+    if (!fresh.length) return text;
+    for (const card of fresh) this.deps.store.updateCard(card.id, card.state, { told: chatSessionId });
+    return `${text}\n\n${writeResultNote(fresh.map((card) => ({ title: card.title, line: card.line, at: card.at, parts: this.cardParts(companion.id, card.id) })))}`;
   }
 
   /** The cards about a session that waits which its prompts already carried. */
@@ -2004,6 +2028,11 @@ export class Companions {
     const prompt = dutyPrompt({ companion: companion.name, duty: { ...duty, outcome: trying && duty.outcome === 'act' ? 'draft' : duty.outcome }, sources: sources.map((s) => ({ name: sourceName(s), level: s.level, notes: s.notes })), trying, github: scope.hint, session: about ? { id: about, title: this.deps.session(about)?.title || 'A session' } : null });
     const ran = await this.runOwn(companion, { kind: trying ? 'try' : 'duty', ref: duty.id, source: `duty:${duty.id ?? 'draft'}`, because: `“${duty.name}” is on Do it.`, allowed, scope, ...(readOnly ? { readOnly } : {}) }, trying ? `${prompt}\n\nThis is a try before the user saves the duty: report what you would do; act on nothing.` : prompt);
     const context = ran.result;
+    // It passes on the schedule's session: its answer goes along too when the run forgot to say so.
+    if (context?.found && about && duty.when.kind === 'event' && duty.when.schedule && !context.shows && !context.waits && !context.ownWords && this.reachesSession(companion, about)) {
+      const parts = (await this.deps.answerOf?.(about, null).catch(() => null)) ?? null;
+      if (parts) context.shows = { sessionId: about, answer: true, parts };
+    }
     const result = context?.found ? 'found' : ran.error || !context ? 'failed' : 'nothing';
     // No duty_result: say why (a refused tool, or it stopped), and the last thing it tried.
     const missed = !context && !ran.error ? noResultReason(ran) : null;
@@ -2063,7 +2092,7 @@ export class Companions {
     }
     const waiting = result.found && typeof args.waiting_session === 'string' ? args.waiting_session.trim() : '';
     if (waiting && !this.reachesSession(companion, waiting)) return fail('waiting_session is no session in your projects. Call duty_result again with the right id, or without it.');
-    work.result = { ...result, ...(shows ? { shows } : {}), ...(waiting ? { waits: { session: waiting, retry: cardText(args.retry, 60) } } : {}) };
+    work.result = { ...result, ...(shows ? { shows } : {}), ...(waiting ? { waits: { session: waiting, retry: cardText(args.retry, 60) } } : {}), ...(args.own_words === true ? { ownWords: true } : {}) };
     if (shows?.answer) {
       const first = shows.parts.find((p) => p.kind === 'text');
       return { text: `Kept. The user gets your card with that session’s answer, which begins “${cardText(first?.kind === 'text' ? first.text : '', 120)}”. If that is not the answer you mean, call duty_result again with answer_start.` };
@@ -2448,6 +2477,7 @@ export class Companions {
     const full: CompanionCard = { items: [], footer: null, tokens: null, state: 'open', ...card, id: randomUUID(), companionId: companion.id, at: this.deps.store.clock() };
     this.deps.store.addCard(full, parts);
     this.cardsChanged(companion.id);
+    this.deps.cardAdded?.(full, parts);
     return full;
   }
 

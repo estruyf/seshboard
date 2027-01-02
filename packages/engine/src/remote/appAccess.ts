@@ -96,6 +96,8 @@ export const APP_REQUESTS: { readonly [M in Method]?: Check<M> } = {
   'companion.seen': ownCompanion,
   'companion.markSeen': ownCompanion,
   'companion.cards': ownCompanion,
+  // What its own companion's card shows, as the computer copied it: no way to read a session.
+  'companion.cardParts': ownCompanion,
   'companion.cardAction': ownCompanion,
   'companion.tryDuty': proposedDuty,
   'companion.saveDuty': proposedDuty,

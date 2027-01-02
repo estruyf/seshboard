@@ -61,8 +61,8 @@ describe('what a companion’s app may ask', () => {
   it('lets its chat work', async () => {
     const { ran, call } = setup();
     for (const method of ['transcript.get', 'transcript.watch', 'session.send', 'session.interrupt', 'session.markRead', 'limits.get']) await call(method, { sessionId: 'chat' });
-    for (const method of ['companion.cards', 'companion.cardAction', 'companion.question', 'companion.suggestion']) await call(method, { id: 'coach' });
-    expect(ran).toHaveLength(10);
+    for (const method of ['companion.cards', 'companion.cardAction', 'companion.cardParts', 'companion.question', 'companion.suggestion']) await call(method, { id: 'coach' });
+    expect(ran).toHaveLength(11);
   });
 
   it('answers only what it was shown: its chat’s prompts and those of what its companion started', async () => {

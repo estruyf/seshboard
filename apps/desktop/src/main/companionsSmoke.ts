@@ -1913,18 +1913,21 @@ async function companionWorkChecks(win: BrowserWindow, deps: CompanionsSmoke, ct
     if (!(await waitInPage(win, `${answered}?.dataset.companionCardState === 'done' && !!${answered}.querySelector('[data-companion-card-fold][aria-expanded="false"]') && !${answered}.querySelector('[data-companion-card-action]')`, 5_000))) return `the answered brief did not become a line (${String(await js(win, `${answered}?.outerHTML.slice(0, 400)`))})`;
     const said = String(await js(win, `${answered}.querySelector('[data-companion-card-fold]').textContent.replace(/\\s+/g, ' ')`));
     if (!said.includes('You chose Start a review session')) return `the answered brief is announced as “${said}”`;
-    const sends = lines<{ kind: string; text?: string }>(deps.logs.starts).filter((entry) => entry.kind === 'send' && entry.text === 'Start a review session for #12').length;
-    if (sends !== 1) return `a double click on the brief's button sent ${sends} messages`;
+    const sent = lines<{ kind: string; text?: string }>(deps.logs.starts).filter((entry) => entry.kind === 'send' && entry.text?.startsWith('Start a review session for #12'));
+    if (sent.length !== 1) return `a double click on the brief's button sent ${sent.length} messages`;
+    // The first message after a duty's result tells its chat what was found, which the chat's own agent never saw.
+    if (!sent[0]!.text!.includes('<duty-result') || !sent[0]!.text!.includes('Here is the flow from the cart to the order.')) return `the message after a duty's result does not take along what it found (${sent[0]!.text!.slice(0, 300)})`;
     await js(win, `${answered}.querySelector('[data-companion-card-fold]').click()`);
     if (!(await waitInPage(win, `${answered}?.querySelector('[data-companion-brief-item="pr"] [data-companion-card-chosen]')?.textContent.includes('Start a review session')`, 3_000))) return 'the answered brief does not open to show what was chosen on its card';
     await deps.shotBoth('companion-brief-answered');
     await js(win, `${answered}.querySelector('[data-companion-card-fold]').click()`);
     await deps.shotBoth('companion-brief-answered-line');
-    const drawn = `${chat}?.querySelector('[data-companion-card="event"] [data-companion-card-parts] [data-visual-state="drawn"]')`;
-    if (!(await waitInPage(win, `(${scrollExpr(chat, 'end')}, !!${drawn})`, 10_000))) return `the duty's card does not show its visual (${String(await js(win, `[...(${chat}?.querySelectorAll('[data-companion-card="event"]') ?? [])].map((c) => c.innerText.slice(0, 120)).join(' | ') || 'no event card'`))})`;
+    const drawn = `${chat}?.querySelector('[data-duty-result-state="ready"] [data-visual-state="drawn"]')`;
+    if (!(await waitInPage(win, `(${scrollExpr(chat, 'end')}, !!${drawn})`, 10_000))) return `the duty's result does not show its visual (${String(await js(win, `[...(${chat}?.querySelectorAll('[data-duty-result]') ?? [])].map((c) => c.innerText.slice(0, 120)).join(' | ') || 'no result'`))})`;
     await js(win, `${drawn}?.scrollIntoView({ block: 'center' })`);
-    const answer = String(await js(win, `${drawn}?.closest('[data-companion-card-parts="answer"]')?.innerText ?? ''`));
-    if (!answer.includes('Here is the flow from the cart to the order.') || !answer.includes('Each box is a service in src/services.')) return `the duty's card does not show the session's whole answer (${answer.slice(0, 200) || 'none'})`;
+    const answer = String(await js(win, `${drawn}?.closest('[data-duty-result]')?.innerText ?? ''`));
+    if (!answer.includes('Here is the flow from the cart to the order.') || !answer.includes('Each box is a service in src/services.')) return `the duty's result is not the session's whole answer (${answer.slice(0, 200) || 'none'})`;
+    if (await js(win, `!!${drawn}.closest('[data-duty-result]').querySelector('[data-companion-card-action="later"]') || !${drawn}.closest('[data-duty-result]').querySelector('[data-duty-result-open]')`)) return 'the duty’s result has Later, or no Open session';
     await deps.shotBoth('companion-duty-answer');
     const did = `${chat}?.querySelector('[data-companion-card="did"]')`;
     if (!(await waitInPage(win, `(${scrollExpr(chat, 'end')}, !!${did} && !!${did}.querySelector('[data-companion-card-action="undo"]') && !!${did}.querySelector('[data-companion-card-action="stop"]'))`, 5_000))) return 'the did-on-its-own card with Undo and Stop doing this is not in its chat';

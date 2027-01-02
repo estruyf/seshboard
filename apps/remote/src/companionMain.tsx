@@ -4,6 +4,7 @@ import { parseRemoteLink } from '@seshboard/protocol/remote-client';
 import { CompanionApp } from './components/app/CompanionApp.tsx';
 import { AppMessage } from './components/app/parts.tsx';
 import { APPS_PATH, slotOf } from './lib/appSite.ts';
+import { goToCard } from './lib/cardJump.ts';
 import { listenForInstall } from './lib/installPrompt.ts';
 import './lib/noTopBlur.ts';
 import { registerWorker } from './lib/push.ts';
@@ -36,6 +37,16 @@ if (slot === null) {
     );
 } else {
   registerWorker();
+  // Opened by a notification about a message: the chat goes there, and the address is the app's again.
+  const params = new URLSearchParams(location.search);
+  if (params.has('m')) {
+    goToCard(params.get('s'), params.get('m'));
+    history.replaceState(history.state, '', `${location.pathname}${location.hash}`);
+  }
+  navigator.serviceWorker?.addEventListener('message', (event: MessageEvent) => {
+    const data = event.data as { type?: unknown; sessionId?: unknown; card?: unknown } | null;
+    if (data?.type === 'open-card') goToCard(data.sessionId, data.card);
+  });
   listenForInstall();
   showTextSize();
   root.render(

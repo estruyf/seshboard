@@ -1,4 +1,4 @@
-import { briefWaits, type RemoteCardAction, type RemoteCompanionCard, type RemoteDutyRun } from '@seshboard/protocol/remote-client';
+import { briefWaits, isDutyResult, type RemoteCardAction, type RemoteCompanionCard, type RemoteDutyRun } from '@seshboard/protocol/remote-client';
 
 /*
  * A companion's cards on the phone (#424, board 23): which show in its chat's strip, the proposal a card carries, and
@@ -15,15 +15,22 @@ export const STRIP_CARDS = 6;
 /**
  * The cards the phone pins over a companion's chat, newest first: its latest brief from the last day while something in
  * it waits for you (`briefWaits`), a skipped brief's line from the last day, and every open card that waits for you or
- * tells you something. At most `STRIP_CARDS`. The others are in their place in the chat.
+ * tells you something. At most `STRIP_CARDS`. The others are in their place in the chat, as what a duty found is: a
+ * message there, and one you could only put off. `opens`: sessions open here (not in a companion's own app).
  */
-export function phoneCards(cards: readonly RemoteCompanionCard[], now: number): RemoteCompanionCard[] {
+export function phoneCards(cards: readonly RemoteCompanionCard[], now: number, opens = true): RemoteCompanionCard[] {
   const sorted = [...cards].sort((a, b) => b.at - a.at);
   const brief = sorted.find((c) => c.kind === 'brief' && now - c.at < BRIEF_FOR) ?? null;
   const skipped = sorted.find((c) => c.kind === 'skipped' && c.state === 'open' && now - c.at < BRIEF_FOR && (!brief || c.at > brief.at)) ?? null;
-  const open = sorted.filter((c) => c.state === 'open' && OPEN_KINDS.has(c.kind));
+  const open = sorted.filter((c) => c.state === 'open' && OPEN_KINDS.has(c.kind) && !isDutyResult(c) && !onlyLater(c.actions, opens));
   return [...(brief && briefWaits(brief) ? [brief] : []), ...(skipped ? [skipped] : []), ...open].sort((a, b) => b.at - a.at).slice(0, STRIP_CARDS);
 }
+
+/** Whether Later is all there is to press: the card asks nothing, so it shows in its place without a button. `opens`: sessions open here. */
+export const onlyLater = (actions: readonly RemoteCardAction[], opens: boolean): boolean => {
+  const left = actions.filter((a) => opens || a.kind !== 'open-session');
+  return left.length > 0 && left.every((a) => a.kind === 'later');
+};
 
 /**
  * The one line a phone folds a companion's suggestions and cards into: what it says when there is one, else how many of

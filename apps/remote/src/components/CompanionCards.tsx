@@ -1,7 +1,7 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react';
 import { Check, ChevronDown, Lightbulb, Moon } from 'lucide-react';
 import { answersCard, buttonsAfter, choicesOn, type RemoteCardAction, type RemoteCompanionCard, type RemoteDuty, type RemoteDutyRun } from '@seshboard/protocol/remote-client';
-import { phoneButtons, phoneCards, proposalOf, tryHeader, tryLine, type PhoneProposal } from '../lib/companionCards.ts';
+import { onlyLater, phoneButtons, phoneCards, proposalOf, tryHeader, tryLine, type PhoneProposal } from '../lib/companionCards.ts';
 import type { Client as MaybeClient } from './Connected.tsx';
 
 /** A connected client: the components here show only once the phone is connected. */
@@ -59,7 +59,7 @@ export function PhoneWaitingFold({ name, line, children }: { name: string; line:
 
 /** The cards in a companion's chat, newest first: its brief from today, and what waits for you. */
 export function PhoneCompanionCards({ client, companionId, name, cards, onOpenSession }: { client: Client; companionId: string; name: string; cards: readonly RemoteCompanionCard[]; onOpenSession?: (id: string) => void }) {
-  const shown = phoneCards(cards, Date.now());
+  const shown = phoneCards(cards, Date.now(), Boolean(onOpenSession));
   if (!shown.length) return null;
   return (
     <section aria-label={`${name}'s cards`} className="flex flex-col gap-2" data-remote-companion-cards={shown.length}>
@@ -123,7 +123,8 @@ function Buttons({ client, companionId, card, actions: all, chosen: kept, item, 
   const chosen = pressed ?? kept;
   const left = pressed ? buttonsAfter(all, pressed.kind) : all;
   // A companion's own app has no sessions to open.
-  const actions = onOpenSession ? left : left.filter((action) => action.kind !== 'open-session');
+  // Later alone puts nothing off: such a card is in its place in the chat, and only says what it says.
+  const actions = item === undefined && card.kind !== 'skipped' && onlyLater(left, Boolean(onOpenSession)) ? [] : onOpenSession ? left : left.filter((action) => action.kind !== 'open-session');
   if (!actions.length && !chosen) return null;
   const press = async (action: RemoteCardAction) => {
     if (action.kind === 'open-session' && action.arg) return onOpenSession?.(action.arg);

@@ -161,6 +161,12 @@ describe('simpleStream', () => {
     expect(suggestionRow(simpleStream([you('a'), says('b'), you('c')], { places }))).toBeNull();
   });
 
+  it('keeps what came on its own out of the turn it stands in', () => {
+    const rows = simpleStream([you('a'), says('b'), { ...says('r'), apart: true as const }], { places });
+    expect(rows.flatMap((r) => (r.kind === 'bubble' ? [[r.key, r.details]] : []))).toEqual([['a', false], ['b', true], ['r', false]]);
+    expect(suggestionRow(rows)).toBe('b');
+  });
+
   it('opens a turn under its reply', () => {
     const sources = [you('a'), { key: 't', at: 0, item: 't', as: 'work' as const }, does('b', tool('mcp__seshboard__read_notes')), says('c'), you('d')];
     const rows = simpleStream(sources, { places, opened: new Set(['a']) });

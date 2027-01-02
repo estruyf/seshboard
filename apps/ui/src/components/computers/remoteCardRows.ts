@@ -30,6 +30,8 @@ export function fromRemoteCard(card: RemoteCompanionCard, companionId: string): 
     ref: null,
     tokens: card.tokens,
     ...choice(card.chosen),
+    ...(card.answer ? { answer: true as const } : {}),
+    ...(card.visual ? { visual: card.visual } : {}),
   };
 }
 

@@ -312,7 +312,9 @@ export async function runRemoteCompanionWindowStep(win: BrowserWindow, computerI
   if (!link) return 'ok: skipped, no second computer (run through npm run smoke)';
   const coachFile = join(dirname(link), 'simple-chat');
   const row = `document.querySelector('[data-companion-remote-row="Coach"][data-companion-computer=${JSON.stringify(computerId)}]')`;
+  const resultFile = join(dirname(link), 'simple-result');
   writeFileSync(coachFile, '');
+  writeFileSync(resultFile, '');
   const [width, height] = win.getContentSize() as [number, number];
   let id = '';
   try {
@@ -340,6 +342,11 @@ export async function runRemoteCompanionWindowStep(win: BrowserWindow, computerI
     if (uneven) return `on another computer, ${uneven}`;
     await deps.shotBothOf(pop, 'companion-window-other-computer');
     await js(pop, `${panel}.querySelector('[data-remote-canvas-close]').click()`);
+    // What its duty found there: the whole answer with its visual, as its message.
+    const result = `${chat}?.querySelector('[data-duty-result="demo-result"]')`;
+    await js(pop, `${result}?.scrollIntoView({ block: 'start' })`);
+    if (!(await waitInPage(pop, `${result}?.dataset.dutyResultState === 'ready' && ${result}.querySelector('table')?.innerText.includes('Easy ride along the river') && !!${result}.querySelector('[data-visual-state="drawn"]') && !!${result}.querySelector('[data-duty-result-open]')`, 10_000))) return `what Coach’s duty found is not its whole answer here (${String(await js(pop, `${result}?.outerHTML.slice(0, 500) ?? 'no result'`))})`;
+    await deps.shotBothOf(pop, 'companion-other-computer-duty-result');
     await js(pop, `${chat}.querySelector('[data-simple-choice="Two hours"]').click()`);
     if (!(await waitInPage(pop, `!${chat}?.querySelector('[data-simple-choice]') && ${chat}.innerText.includes('Two hours it is.')`, 5_000))) return 'a chip did not answer its question in its window';
     pop.setContentSize(480, 700);
@@ -354,6 +361,7 @@ export async function runRemoteCompanionWindowStep(win: BrowserWindow, computerI
     if (id) deps.popoutOf(id)?.close();
     win.setContentSize(width, height);
     rmSync(coachFile, { force: true });
+    rmSync(resultFile, { force: true });
     await waitInPage(win, `!${row}`, 5_000);
   }
 }

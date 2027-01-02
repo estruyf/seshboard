@@ -1,6 +1,6 @@
 import { useContext, useEffect, useMemo, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent, type ReactNode } from 'react';
 import { Check, CircleAlert, Copy, CornerUpLeft, ImageIcon, LoaderCircle, MessageCircleQuestion, MoreHorizontal, Paperclip, X } from 'lucide-react';
-import { COMPANION_COLORS, isCompanionColor, plainJobLine, replyToBubble, suggestionRow, TRY_AGAIN, type BlockedNotice, type CanvasChangeCall, type PlainPlaces, type RemoteCompanionCard, type RemotePrompt, type ReplyTarget, type SimpleQuestion } from '@seshboard/protocol/remote-client';
+import { COMPANION_COLORS, dutyResultText, isCompanionColor, plainJobLine, replyToBubble, suggestionRow, TRY_AGAIN, type BlockedNotice, type CanvasChangeCall, type PlainPlaces, type RemoteCompanionCard, type RemotePrompt, type ReplyTarget, type SimpleQuestion } from '@seshboard/protocol/remote-client';
 import type { ListedCompanion } from '../lib/companions.ts';
 import { age } from '../lib/groups.ts';
 import { replyLabel } from '../lib/quickReply.ts';
@@ -11,6 +11,7 @@ import type { resultsByCall, Streaming } from '../lib/transcript.ts';
 import { answer } from './answer.ts';
 import { BlockedCard } from './BlockedCard.tsx';
 import { PhoneCompanionCard } from './CompanionCards.tsx';
+import { DutyResult, useResultParts } from './DutyResult.tsx';
 import { CanvasFrom } from './CanvasFrom.tsx';
 import { BoxFace, useDark } from './CompanionParts.tsx';
 import { PhoneQuote, SwipeToReply, textSelected } from './CompanionReplyParts.tsx';
@@ -101,9 +102,9 @@ function Face({ chat, shown, state = 'default' }: { chat: PhoneSimpleChat; shown
   );
 }
 
-function TheirBubble({ children, tail, ...rest }: { children: ReactNode; tail: boolean } & Omit<React.ComponentProps<'div'>, 'className'>) {
+function TheirBubble({ children, tail, wide = false, ...rest }: { children: ReactNode; tail: boolean; /** All the room there is: a whole report with its charts. */ wide?: boolean } & Omit<React.ComponentProps<'div'>, 'className'>) {
   return (
-    <div {...rest} className={`${THEIR_WIDTH} min-w-0 rounded-2xl px-3.5 py-2 text-body [overflow-wrap:anywhere] ${tail ? 'rounded-bl-md' : ''}`} data-simple-bubble="companion">
+    <div {...rest} className={`${wide ? 'flex-1' : THEIR_WIDTH} min-w-0 rounded-2xl px-3.5 py-2 text-body [overflow-wrap:anywhere] ${tail ? 'rounded-bl-md' : ''}`} data-simple-bubble="companion">
       {children}
     </div>
   );
@@ -156,7 +157,10 @@ function BubbleRow({ chat, row, jumpTo, held, onHold, opened, onToggle }: { chat
   const press = useTap(held, (open) => onHold(open ? row.key : null));
   const item = row.item;
   const mine = item.kind === 'message' ? simpleWords(item) : null;
-  const text = mine ? mine.text : item.kind === 'text' ? item.text : '';
+  const result = item.kind === 'card' ? item.card : null;
+  const box = useRef<HTMLDivElement>(null);
+  const whole = useResultParts(result, box);
+  const text = mine ? mine.text : item.kind === 'text' ? item.text : result ? dutyResultText(result, whole.parts ?? []) : '';
   const reply = chat.reply && (() => chat.reply!(replyToBubble({ key: row.key, side: row.side, text: mine ? mine.sent : text, pictures: mine?.pictures ?? 0 })));
   const actions = held && <BubbleActions onReply={reply} at={row.at} text={text} details={row.details ? { open: opened, toggle: () => onToggle(row.turn) } : null} onClose={() => onHold(null)} />;
   const more = <MoreButton open={held} onClick={() => onHold(held ? null : row.key)} />;
@@ -184,13 +188,13 @@ function BubbleRow({ chat, row, jumpTo, held, onHold, opened, onToggle }: { chat
     );
   }
   return (
-    <div>
+    <div ref={box}>
       <h2 className="sr-only">{chat.companion.name}</h2>
       <SwipeToReply onReply={reply}>
         <div className="group/bubble flex min-w-0 items-end gap-2">
           <Face chat={chat} shown={row.face} />
-          <TheirBubble {...press} tail={row.face} data-quote-source>
-            {item.kind === 'text' ? <DecisionScope itemKey={item.key} text={item.text}><Markdown text={item.text} /></DecisionScope> : null}
+          <TheirBubble {...press} tail={row.face} wide={result !== null} data-quote-source>
+            {item.kind === 'text' ? <DecisionScope itemKey={item.key} text={item.text}><Markdown text={item.text} /></DecisionScope> : result && <DutyResult card={result} whole={whole} onOpenSession={chat.openSession} />}
           </TheirBubble>
           {more}
         </div>

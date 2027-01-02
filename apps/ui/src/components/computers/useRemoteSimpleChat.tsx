@@ -5,6 +5,7 @@ import { toast } from '../../state/toastStore.ts';
 import { chatItems } from '../companions/chatItems.ts';
 import { CompanionCardView } from '../companions/CompanionCardView.tsx';
 import type { SimpleChatValue, SimpleJob } from '../simple/SimpleChatContext.ts';
+import { DutyResultBubble } from '../simple/DutyResultBubble.tsx';
 import { SimpleBubble, SimpleRowView } from '../simple/SimpleRows.tsx';
 import { simpleGap, simpleItems } from '../simple/simpleItems.ts';
 import { SimpleJobAsk, useOpenTurns, useSuggestion } from '../simple/useLocalSimpleChat.tsx';
@@ -171,7 +172,7 @@ export function useRemoteSimpleChat({ on, changeCard, client, computer, session,
       case 'companion-card':
         return companion && (
           <RemoteCardHandlers client={client} computerId={computer.id} companionId={companion.id}>
-            <CompanionCardView companion={cardCompanionOf(companion)} card={item.card} />
+            {bubble ? <DutyResultBubble row={bubble} card={item.card} /> : <CompanionCardView companion={cardCompanionOf(companion)} card={item.card} />}
           </RemoteCardHandlers>
         );
       case 'blocked':

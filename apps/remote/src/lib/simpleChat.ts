@@ -1,4 +1,4 @@
-import { bubbleQuote, choicesInOrder, parseCanvasMessage, type CanvasMessageView, parseGithubBlocks, readThreads, simpleNotice, simplePrompt, simpleStream, withoutContext, type BlockedNotice, type PhoneJob, type PlainJob, type PlainPlaces, type RemoteCompanion, type RemoteCompanionCard, type ReplyTarget, type SimpleQuestion, type SimpleRow, type SimpleSource } from '@seshboard/protocol/remote-client';
+import { bubbleQuote, choicesInOrder, isDutyResult, parseCanvasMessage, type CanvasMessageView, parseGithubBlocks, readThreads, simpleNotice, simplePrompt, simpleStream, withoutContext, type BlockedNotice, type PhoneJob, type PlainJob, type PlainPlaces, type RemoteCompanion, type RemoteCompanionCard, type ReplyTarget, type SimpleQuestion, type SimpleRow, type SimpleSource } from '@seshboard/protocol/remote-client';
 import { chatItems, stepKey, threadJobs, type Results } from './chatItems.ts';
 import { phoneJobState } from './companionReplies.ts';
 import type { TranscriptItem } from './steps.ts';
@@ -71,7 +71,7 @@ export interface SimplePhoneOptions {
 /** The conversation with its cards put in: each before the first message newer than it, the newest at the end. */
 function withCards(sources: ReadonlyArray<SimpleSource<SimplePhoneItem>>, cards: readonly RemoteCompanionCard[], hasMore: boolean): Array<SimpleSource<SimplePhoneItem>> {
   const from = hasMore ? (sources.find((s) => s.at !== null)?.at ?? Infinity) : -Infinity;
-  const queue = cards.filter((card) => card.at >= from).sort((a, b) => a.at - b.at).map((card): SimpleSource<SimplePhoneItem> & { at: number } => ({ key: `companion-card:${card.id}`, at: card.at, item: { kind: 'card', key: `companion-card:${card.id}`, card }, as: 'keep' }));
+  const queue = cards.filter((card) => card.at >= from).sort((a, b) => a.at - b.at).map((card): SimpleSource<SimplePhoneItem> & { at: number } => ({ key: `companion-card:${card.id}`, at: card.at, item: { kind: 'card', key: `companion-card:${card.id}`, card }, ...(isDutyResult(card) ? { as: 'companion' as const, apart: true as const } : { as: 'keep' as const }) }));
   const out: Array<SimpleSource<SimplePhoneItem>> = [];
   for (const source of sources) {
     while (queue.length && source.at !== null && queue[0]!.at < source.at) out.push(queue.shift()!);

@@ -35,4 +35,12 @@ describe('simpleItems', () => {
     const view = simpleItems([user('a', 'Hi'), text('b', 'One'), text('c', 'Two')], { places });
     expect(view.items.map((item) => simpleGap(item, view))).toEqual(['pt-3', 'pt-3', 'pt-1']);
   });
+
+  it('has a duty’s result as a bubble of the companion, and keeps any other card a card', () => {
+    const card = (key: string, icon: string): RenderItem => ({ kind: 'companion-card', key, at: 2, card: { id: key, icon, kind: 'event', actions: [] } }) as never;
+    const view = simpleItems([user('a', 'Hi'), card('found', 'duty'), card('ci', 'ci')], { places });
+    expect(shape(view.items)).toEqual(['user:a', 'companion-card:found', 'companion-card:ci']);
+    expect(view.bubbles.get('found')).toMatchObject({ side: 'companion' });
+    expect(view.bubbles.has('ci')).toBe(false);
+  });
 });

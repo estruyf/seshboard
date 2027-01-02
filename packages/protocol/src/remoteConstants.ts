@@ -208,6 +208,12 @@ export const REMOTE_FEATURE_COMPANION_SEEN = 'companion-seen';
 export const REMOTE_FEATURE_COMPANION_CARDS = 'companion-cards';
 
 /**
+ * In `hello`'s `features`: a card says whether it shows a session's `answer` or a `visual`, and `companion.cardParts`
+ * gives them, so what a duty found shows whole. Without it, the card's title and line show.
+ */
+export const REMOTE_FEATURE_COMPANION_CARD_PARTS = 'companion-card-parts';
+
+/**
  * In `hello`'s `features`: each companion in `sessions.list` and `sessions.changed` carries `startedSessions`, the
  * sessions it started with their titles, those on other paired computers with that computer's name and their last
  * state there, so the phone shows its panel (Needs you, Running, Done today). Without it the phone has only `started`.

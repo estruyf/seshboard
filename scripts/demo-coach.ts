@@ -4,7 +4,7 @@
  * is in the demo's folder (a smoke step puts it there and takes it away again, so no other step sees it), or from the
  * start with `SESHBOARD_DEMO_SIMPLE=1`.
  */
-import { briefHeader, replyPrompt, replyToBubble, type CompanionCard, type NamedCompanion, type PermissionRequest, type TranscriptMessage } from '@seshboard/protocol';
+import { briefHeader, replyPrompt, replyToBubble, type CardPart, type CompanionCard, type NamedCompanion, type PermissionRequest, type TranscriptMessage } from '@seshboard/protocol';
 
 export const COACH = 'demo-coach';
 export const COACH_CHAT = 'a0000000-0000-4000-8000-0000000000c0';
@@ -97,6 +97,46 @@ export const coachBrief = (now: number): CompanionCard => {
     tokens: 17_000,
   };
 };
+
+/** What its morning duty found (the file `simple-result`): the whole answer of the session that made the day's overview. */
+export const COACH_RESULT = 'demo-result';
+export const COACH_RESULT_SESSION = 'a0000000-0000-4000-8000-0000000000c1';
+export const coachResult = (now: number): CompanionCard => ({
+  id: COACH_RESULT,
+  companionId: COACH,
+  at: now - 2 * 60_000,
+  kind: 'event',
+  icon: 'duty',
+  title: 'Your day is ready',
+  line: 'Dry until five, and an easy ride fits before lunch.',
+  items: [],
+  footer: null,
+  actions: [
+    { kind: 'open-session', label: 'Open session', arg: COACH_RESULT_SESSION },
+    { kind: 'later', label: 'Later' },
+  ],
+  state: 'open',
+  ref: 'duty:demo',
+  tokens: null,
+  answer: true,
+});
+const WEEK_CHART = `<svg viewBox="0 0 320 150" width="100%" role="img" aria-label="Minutes ridden per day this week">
+<g fill="var(--fill-accent)">${[45, 0, 60, 30, 75, 50, 0].map((min, i) => `<rect x="${12 + i * 44}" y="${120 - min * 1.3}" width="30" height="${min * 1.3}" rx="3"/>`).join('')}</g>
+<line x1="6" x2="314" y1="120.5" y2="120.5" stroke="var(--border-strong)"/>
+<g fill="var(--text-secondary)" font-size="12" text-anchor="middle">${['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'].map((day, i) => `<text x="${27 + i * 44}" y="138">${day}</text>`).join('')}</g></svg>`;
+export const coachResultParts: CardPart[] = [
+  {
+    kind: 'text',
+    text: [
+      '## Your day',
+      'Dry until five, so **ride before lunch**. The wind turns after two.',
+      '| When | What | How long |\n|---|---|---|\n| 10:00 | Easy ride along the river | 50 min |\n| 14:30 | Coffee with the club | 1 h |\n| 17:00 | Stretch | 15 min |',
+      '### Your week so far',
+    ].join('\n\n'),
+  },
+  { kind: 'visual', code: WEEK_CHART, title: 'minutes_ridden_this_week' },
+  { kind: 'text', text: 'You are 20 minutes ahead of last week. Three things to keep in mind:\n\n- Lights on after four.\n- Take the second bottle.\n- Tomorrow is a rest day.\n\nHow do your legs feel?' },
+];
 
 /** Messages of the weeks before, more than the phone and the app read at once: your first one of last week answers the oldest. */
 const OLDER = 120;

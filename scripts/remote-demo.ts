@@ -38,7 +38,7 @@ import { openCacheDatabase } from '../packages/engine/src/db/database.ts';
 import { RemoteHub, type RemotePipelines, type SharedGit, type SharedGitMethod } from '../packages/engine/src/remote/remoteHub.ts';
 import { SessionOrigins } from '../packages/engine/src/remote/sessionOrigins.ts';
 import { CODEX_MODES } from '../packages/engine/src/providers/codex/codexModes.ts';
-import { COACH, COACH_CHAT, COACH_PROMPT, coach, coachBrief, coachProject, coachPrompt, coachSessions, coachTranscript } from './demo-coach.ts';
+import { COACH, COACH_CHAT, COACH_PROMPT, coach, coachBrief, coachProject, coachPrompt, coachResult, coachResultParts, coachSessions, coachTranscript, COACH_RESULT } from './demo-coach.ts';
 import { demoCanvases, showsCanvas } from './demo-canvases.ts';
 import { NOVA_QUESTION, NOVA_ROOT, novaTranscript } from './demo-nova.ts';
 import { VEGA, VEGA_CHAT, vega, vegaSession, vegaTranscript } from './demo-vega.ts';
@@ -843,6 +843,9 @@ let coachMessages: TranscriptMessage[] = [];
 const coachFile = join(dir, 'simple-chat');
 if (process.env.SESHBOARD_DEMO_SIMPLE === '1') writeFileSync(coachFile, '');
 else rmSync(coachFile, { force: true });
+// Its chat is Detailed while the file `coach-detailed` is there when it comes.
+const coachDetailed = join(dir, 'coach-detailed');
+rmSync(coachDetailed, { force: true });
 const coachThere = () => demoCompanions.some((c) => c.id === COACH);
 const setCoach = (on: boolean) => {
   // Its recent chat goes back 31 minutes: just after midnight that would put a day line between its two requests, so
@@ -857,7 +860,7 @@ const setCoach = (on: boolean) => {
   if (PROJECTS.includes(coachProject)) PROJECTS.splice(PROJECTS.indexOf(coachProject), 1);
   if (on) {
     coachMessages = coachTranscript(at);
-    demoCompanions = [...demoCompanions, coach(companionBase, at)];
+    demoCompanions = [...demoCompanions, { ...coach(companionBase, at), ...(existsSync(coachDetailed) ? { chatStyle: 'detailed' as const } : {}) }];
     permissions = [...permissions, coachPrompt(at)];
     // Minutes ago count from this script's start.
     SESSIONS.push(...coachSessions.map((s) => ({ ...s, minutesAgo: s.minutesAgo - Math.round((at - now) / MINUTE) })));
@@ -882,11 +885,17 @@ const briefFile = join(dir, 'simple-brief');
 const cardFails = join(dir, 'card-fails');
 if (process.env.SESHBOARD_DEMO_SIMPLE === '1') writeFileSync(briefFile, '');
 else rmSync(briefFile, { force: true });
+// What its morning duty found: there while the file `simple-result` is.
+const resultFile = join(dir, 'simple-result');
+if (process.env.SESHBOARD_DEMO_SIMPLE === '1') writeFileSync(resultFile, '');
+else rmSync(resultFile, { force: true });
 let coachCards: CompanionCard[] = [];
 const cardsOf = (id: string): CompanionCard[] => {
-  if (id !== COACH || !existsSync(briefFile)) coachCards = id === COACH ? [] : coachCards;
-  else if (!coachCards.length) coachCards = [coachBrief(Date.now())];
-  return id === COACH ? coachCards : [];
+  if (id !== COACH) return [];
+  const there = (card: CompanionCard) => existsSync(card.id === COACH_RESULT ? resultFile : briefFile);
+  coachCards = coachCards.filter(there);
+  for (const card of [coachBrief(Date.now()), coachResult(Date.now())]) if (there(card) && !coachCards.some((c) => c.id === card.id)) coachCards.push(card);
+  return coachCards;
 };
 const pressCard = async (id: string, cardId: string, action: string, item?: number, label?: string) => {
   const card = cardsOf(id).find((c) => c.id === cardId);
@@ -1168,6 +1177,7 @@ const hub: RemoteHub = new RemoteHub({
       return there && computers.lastSessionOf(there.computerId, there.sessionId);
     },
     cards: cardsOf,
+    cardParts: (_id, cardId) => (cardId === COACH_RESULT ? coachResultParts : []),
     cardAction: pressCard,
     seen: () => demoSeen,
     markSeen: (id, seen) => {
@@ -1315,7 +1325,11 @@ await hub.configure({ enabled: true, port: PORT });
 // whole remote app.
 const appOf = process.env.SESHBOARD_DEMO_APP;
 if (appOf && existsSync(coachFile) && !coachThere()) setCoach(true);
-const newLink = () => (appOf ? hub.startAppPairing(appOf, process.env.SESHBOARD_DEMO_APP_NAME ?? 'Coach') : hub.startPairing()).url;
+// While the file `app-link` is there, the links are to Coach as its own app.
+const appLinkFile = join(dir, 'app-link');
+rmSync(appLinkFile, { force: true });
+let appLinks = false;
+const newLink = () => (appLinks ? hub.startAppPairing(COACH, 'Coach') : appOf ? hub.startAppPairing(appOf, process.env.SESHBOARD_DEMO_APP_NAME ?? 'Coach') : hub.startPairing()).url;
 const url = newLink();
 console.log(`\nA browser paired before connects by itself at ${APP_URL}. To pair one, open this link (good for two minutes):\n\n  ${url}\n`);
 // For scripts (the smoke test pairs the app with it).
@@ -1340,6 +1354,11 @@ const allow = setInterval(() => {
   if (existsSync(coachFile) !== coachThere()) {
     setCoach(existsSync(coachFile));
     hub.sessionsChanged();
+  }
+  // Coach has to be there for a link to it; back to the usual links needs nothing.
+  if (linkFile && existsSync(appLinkFile) !== appLinks && (appLinks || coachThere()) && !hub.status().pairing.request) {
+    appLinks = !appLinks;
+    writeLink(newLink());
   }
   void followElsewhere();
   // Every Seshboard that paired may open the dev server, use the terminals and see the agents' pages.

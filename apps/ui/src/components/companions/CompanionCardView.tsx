@@ -1,14 +1,13 @@
 import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react';
 import { AlertTriangle, BellRing, Check, CheckCircle2, ChevronDown, ChevronRight, CircleHelp, Clock, FileText, GitPullRequest, Hammer, Info, ListChecks, Moon, Rocket } from 'lucide-react';
-import { answersCard, buttonsAfter, choicesOn, visualOf, type CardAction, type CardActionKind, type CardChoice, type CardIcon, type CardPart, type CompanionCard, type DutyProposal, type NamedCompanion } from '@seshboard/protocol/client';
+import { answersCard, buttonsAfter, choicesOn, isDutyResult, type CardAction, type CardActionKind, type CardChoice, type CardIcon, type CompanionCard, type DutyProposal, type NamedCompanion, type RemoteCardPart } from '@seshboard/protocol/client';
 import { useEngineConnection } from '../../engine/useEngine.ts';
 import { openRow } from '../../state/useRemoteRows.ts';
 import { toast } from '../../state/toastStore.ts';
-import { Markdown } from '../transcript/Markdown.tsx';
-import { VisualBlock } from '../transcript/VisualBlock.tsx';
 import { Button } from '../ui/Button.tsx';
 import { CompanionAvatar } from './CompanionAvatar.tsx';
 import type { AvatarCompanion } from './CompanionAvatarView.tsx';
+import { CardParts, DutyResult } from './DutyResult.tsx';
 import { DutyProposalDialog } from './CompanionDuties.tsx';
 
 const ICONS: Record<CardIcon, typeof Info> = { overdue: Clock, pr: GitPullRequest, finished: CheckCircle2, duty: ListChecks, event: BellRing, did: Hammer, draft: FileText, warn: AlertTriangle, ci: AlertTriangle, beta: Rocket, question: CircleHelp, info: Info };
@@ -29,9 +28,11 @@ export interface CardHandlers {
   press(cardId: string, action: CardAction, item?: number): Promise<void>;
   openSession(sessionId: string): void;
   review(card: CompanionCard, action: CardAction): void;
+  /** What a card shows of a session there; with `index` that part alone, whole. Null while that computer is away, or for an older one. */
+  parts: ((cardId: string, index?: number) => Promise<readonly RemoteCardPart[]>) | null;
 }
 
-const CardHandlersContext = createContext<CardHandlers | null>(null);
+export const CardHandlersContext = createContext<CardHandlers | null>(null);
 export const CardHandlersProvider = CardHandlersContext.Provider;
 
 /** "08:30" or "Thu 08:30": a card's time, in the reader's words. */
@@ -166,31 +167,6 @@ function Folded({ companion, card, word, children }: { companion: CardCompanion;
   );
 }
 
-/** What a card shows of a session: its whole answer, or a chart it drew. It is loaded when the card shows. */
-function CardParts({ companion, card }: { companion: NamedCompanion | CardCompanion; card: CompanionCard }) {
-  const connection = useEngineConnection();
-  const client = connection.status === 'connected' ? connection.client : null;
-  const [parts, setParts] = useState<CardPart[]>([]);
-  useEffect(() => {
-    if (!client) return;
-    let live = true;
-    void client.call('companions.cardParts', { id: companion.id, cardId: card.id }).then((r) => live && setParts(r.parts), () => {});
-    return () => {
-      live = false;
-    };
-  }, [client, companion.id, card.id]);
-  if (!parts.length) return null;
-  return (
-    <div className="mt-2 flex min-w-0 flex-col gap-3 text-body text-text" data-companion-card-parts={card.answer ? 'answer' : 'visual'}>
-      {parts.map((part, i) => {
-        if (part.kind === 'text') return <Markdown key={i} text={part.text} html />;
-        const visual = visualOf({ widget_code: part.code, title: part.title });
-        return visual && <VisualBlock key={i} id={`card:${card.id}:${i}`} visual={visual} sessionId={('sessionId' in companion && companion.sessionId) || ''} />;
-      })}
-    </div>
-  );
-}
-
 /**
  * One of a companion's cards in its chat (#424, boards 17, 18, 22): a proposed duty (Save as duty?), a change to one, an
  * event, what it did on its own, a draft, a notice, or the brief. Answered cards fold to a line.
@@ -227,10 +203,11 @@ export function CompanionCardView({ companion, card }: { companion: NamedCompani
           ))}
         </ul>
       )}
-      {(card.visual || card.answer) && !handlers && <CardParts companion={companion} card={card} />}
+      <CardParts card={card} />
       {card.footer && <p className="mt-1 text-meta text-muted" data-companion-card-footer>{card.footer}</p>}
     </>
   );
+  if (isDutyResult(card)) return <DutyResult card={card} />;
   if (card.kind === 'brief') {
     return card.state === 'open' ? (
       <BriefMessage companion={companion} card={card} />
@@ -254,7 +231,7 @@ export function CompanionCardView({ companion, card }: { companion: NamedCompani
     return (
       <Folded companion={companion} card={card} word={word}>
         <p className="text-ui text-muted">{card.line}</p>
-        {(card.visual || card.answer) && !handlers && <CardParts companion={companion} card={card} />}
+        <CardParts card={card} />
       </Folded>
     );
   }

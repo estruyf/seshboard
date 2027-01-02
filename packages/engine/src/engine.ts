@@ -2654,6 +2654,7 @@ function startEngine(options: EngineOptions, cache: CacheDatabase): Engine {
       const chat = companionStore.get(companionId)?.sessionId;
       if (chat) sessions.republish(chat);
     },
+    cardAdded: (card, parts) => remote?.companionCardAdded(card, parts),
     // A duty's proposal: one question on the companion's profile and model, without tools (as Fit with AI asks), its
     // tokens on the profile's usage. The smoke test never asks an agent: the sentence alone proposes it.
     ...(options.stubQueueStarts
@@ -5360,6 +5361,7 @@ function startEngine(options: EngineOptions, cache: CacheDatabase): Engine {
         setPaused: (id, paused) => companions.setPaused(id, paused),
         // Its cards and duties on the phone (#424, board 23): On/Off per duty, and a proposal tried and saved.
         cards: (id) => companions.cards(id),
+        cardParts: (id, cardId) => companions.cardParts(id, cardId),
         cardAction: (id, cardId, action, item, label) => companions.cardAction(id, cardId, action, item, label),
         duties: (id) => {
           const info = companions.infos().find((c) => c.id === id);

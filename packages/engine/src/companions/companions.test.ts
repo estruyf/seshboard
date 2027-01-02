@@ -2470,7 +2470,7 @@ describe('Companions: duties', () => {
         return { tokens: 1, error: null };
       },
     });
-    const { companions, sessions } = ctx;
+    const { companions, sessions, store } = ctx;
     const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
     sessions.set('briefing', { projectRoot: APP.root, title: 'Daily report', profileId: null });
     sessions.set('elsewhere', { projectRoot: '/not/its/project', title: 'Private', profileId: null });
@@ -2484,6 +2484,39 @@ describe('Companions: duties', () => {
     // The answer is kept apart: the cards are sent often.
     expect(JSON.stringify(card)).not.toContain('All steps passed.');
     expect(companions.cardParts(id, card!.id)).toEqual(parts);
+
+    // Your next message carries the whole of it once, also after a restart; quoting it later does when a chat never had it.
+    store.setSession(id, 'chat-1');
+    const next = companions.withRelayNote('chat-1', 'My back feels fine');
+    expect(next).toMatch(/^My back feels fine\n\n<system-reminder>[\s\S]*All steps passed\.[\s\S]*With a visual: steps[\s\S]*<\/system-reminder>$/);
+    expect(next).not.toContain('<svg>');
+    expect(companions.withRelayNote('chat-1', 'And?')).toBe('And?');
+    expect(store.cardsOf(id)[0]!.told).toBe('chat-1');
+  });
+
+  it('puts the answer of a schedule’s session on the result when the run forgot it, unless it says its own words count', async () => {
+    let args: Record<string, unknown> = {};
+    const added: string[] = [];
+    const ctx = setup({
+      sources: sourcesDeps(),
+      cardAdded: (card, parts) => added.push(`${card.title}:${parts.length}`),
+      answerOf: async () => [{ kind: 'text' as const, text: 'You slept well.' }],
+      runWork: async (companion, sessionId) => {
+        await ctx.companions.run(companion.id, sessionId, 'duty_result', { found: true, summary: 'x', title: 'Briefing', line: 'Ready.', ...args }, 'work');
+        return { tokens: 1, error: null };
+      },
+    });
+    const { companions, sessions } = ctx;
+    const { id } = await companions.create({ ...DRAFT, projects: [APP.root] });
+    sessions.set('briefing', { projectRoot: APP.root, title: 'Briefing', profileId: null });
+    const dutyId = companions.saveDuty(id, { name: 'Briefing', sentence: 'pass it on', when: { kind: 'event', event: 'session-finished', schedule: { id: 'daily', name: 'Daily' } }, sources: [], outcome: 'tell' });
+    const run = async () => (await companions.runDuty(id, { ...companions.infos()[0]!.duties[0]!, id: dutyId }, 'run', 'briefing')).card;
+    expect(await run()).toMatchObject({ answer: true });
+    args = { own_words: true };
+    expect(await run()).toEqual({ title: 'Briefing', line: 'Ready.' });
+    args = { found: false };
+    await run();
+    expect(added).toEqual(['Briefing:1', 'Briefing:0']);
   });
 
   it('says a session stopped without its result, sends it Try again from the card or the chat, and then brings the result, also for a duty at a time', async () => {

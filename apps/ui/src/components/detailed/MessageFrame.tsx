@@ -5,6 +5,7 @@ import { ariaKeysFor, keysFor, shortcutGlyphs } from '../../lib/shortcuts.ts';
 import { useReadMode } from '../../state/readModeStore.ts';
 import { toast } from '../../state/toastStore.ts';
 import { chatSide, isMessage } from '../companions/companionChatLayout.ts';
+import { useDutyResultText } from '../companions/DutyResult.tsx';
 import { Menu, useMenu, type MenuEntry } from '../Menu.tsx';
 import type { RenderItem } from '../transcript/displayItems.ts';
 import { FlatMessage, FramedMessage } from '../transcript/flatMessage.ts';
@@ -78,14 +79,17 @@ function ReadAction({ itemKey }: { itemKey: string }) {
  * Everything you do with a message that isn't yours, over its top right corner. A reply has no row of actions under its
  * text here, as it has in a session: what it led to starts there.
  */
-export function MessageFrameToolbar({ item, text, place }: { item: RenderItem; text: string; place: MessagePlace }) {
+export function MessageFrameToolbar({ item, text: said, place }: { item: RenderItem; text: string; place: MessagePlace }) {
+  // What a duty found: its whole text once it is in.
+  const result = useDutyResultText(item.kind === 'companion-card' ? item.card : null);
+  const text = result ?? said;
   const chat = useDetailed();
   const actions = useContext(MessageActionsContext);
   const menu = useMenu();
   const reply = item.kind === 'text' && text !== '';
   const job = aboutJob(chat.model, item, (id) => (chat.jobs.has(id) ? id : null));
   const entries: MenuEntry[] = [
-    ...(reply ? [{ label: 'Copy as rich text', icon: <ClipboardType size={13} aria-hidden />, onSelect: () => void copyRichText(text).then(() => toast('Copied'), () => {}), data: { 'data-message-copy-rich': true } }] : []),
+    ...(reply || result ? [{ label: 'Copy as rich text', icon: <ClipboardType size={13} aria-hidden />, onSelect: () => void copyRichText(text).then(() => toast('Copied'), () => {}), data: { 'data-message-copy-rich': true } }] : []),
     ...(reply && actions && actions.canFork !== false ? [{ label: 'Fork from here', icon: <GitFork size={13} aria-hidden />, onSelect: () => actions.fork(messageUuid(item.key)), data: { 'data-message-fork': true } }] : []),
     ...(reply && actions ? [{ label: 'Remember this…', icon: <Brain size={13} aria-hidden />, onSelect: () => actions.remember(text, 'claude'), data: { 'data-remember-message': true } }] : []),
     ...(job && chat.jobs.has(job) ? [{ label: 'Open session', detail: chat.jobs.get(job)!.title, icon: <ExternalLink size={13} aria-hidden />, onSelect: () => chat.openSession(job), data: { 'data-message-open-session': job } }] : []),
@@ -94,7 +98,7 @@ export function MessageFrameToolbar({ item, text, place }: { item: RenderItem; t
     <div role="toolbar" aria-label="Actions for this message" className={`absolute -top-3 right-2 z-10 flex items-center gap-0.5 rounded-md border border-border bg-card px-0.5 shadow-sm ${menu.at ? '' : REVEAL}`} data-message-toolbar={item.key}>
       <FrameActions item={item} place={place} />
       {reply && <ReadAction itemKey={item.key} />}
-      {text && <CopyAction text={text} reply={reply} label={reply ? 'Copy as Markdown' : 'Copy message'} />}
+      {text && <CopyAction text={text} reply={reply || result !== null} label={reply || result ? 'Copy as Markdown' : 'Copy message'} />}
       {entries.length > 0 && <Button variant="quiet" size="sm" iconOnly icon={<MoreHorizontal size={13} />} aria-label="More" aria-haspopup="menu" aria-expanded={menu.at !== null} onClick={(event) => menu.openBelow(event.currentTarget)} data-message-more />}
       {menu.at && <Menu x={menu.at.x} y={menu.at.y} label="Message" entries={entries} onClose={menu.close} />}
     </div>
