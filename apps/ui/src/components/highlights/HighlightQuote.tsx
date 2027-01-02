@@ -82,7 +82,7 @@ type QuoteProps = ComponentProps<'blockquote'> & { node?: Element };
 /**
  * A blockquote in a reply. A block (`data-alert`, from `remarkAlerts`) gets its icon, title and colour (`data-tone`,
  * styled in `Markdown.tsx`'s prose); one the app doesn't know looks like a note under its own title. Next step is one
- * quiet line. An open Decision (`DecisionContext`) shows its options as buttons; anywhere else they stay a list.
+ * quiet line: only its arrow and label are coloured. An open Decision (`DecisionContext`) shows its options as buttons; anywhere else they stay a list.
  * Any other blockquote is a plain quote, as before.
  */
 export function HighlightQuote({ node, children, ...props }: QuoteProps) {
@@ -93,11 +93,14 @@ export function HighlightQuote({ node, children, ...props }: QuoteProps) {
   const block: HighlightBlock = highlightFor(blocks, kind) ?? fallbackHighlight(kind);
   const title = HIGHLIGHT_TEXT[block.colour];
   if (block.token === 'NEXT' && block.source === 'seshboard') {
+    // Running text, not a row: a first paragraph goes on from the label and wraps under it; what follows is a block of its own.
     return (
-      <blockquote data-alert={kind} data-tone="next" className={`flex items-baseline gap-1.5 ${title}`}>
-        <HighlightIcon name={block.icon} size={13} className="translate-y-[2px]" />
-        <span className="shrink-0 font-semibold">Next:</span>
-        <div className="min-w-0 [&>p:first-child]:mt-0 [&>p:last-child]:mb-0">{bodyOf(children, false)}</div>
+      <blockquote data-alert={kind} data-tone="next" className="[&>[data-next-label]+p]:inline">
+        <span data-next-label="" className={`font-semibold whitespace-nowrap ${title}`}>
+          <HighlightIcon name={block.icon} size={13} className="mr-1.5 inline align-[-0.15em]" />
+          Next:
+        </span>{' '}
+        {bodyOf(children, false)}
       </blockquote>
     );
   }

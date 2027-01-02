@@ -128,7 +128,7 @@ const ALERTS =
   '[&_blockquote[data-tone=error]]:border-error [&_blockquote[data-tone=error]]:bg-error/8 [&_blockquote[data-tone=error]_[data-alert-title]]:text-error ' +
   '[&_blockquote[data-tone=decision]]:border-decision [&_blockquote[data-tone=decision]]:bg-decision/8 [&_blockquote[data-tone=decision]_[data-alert-title]]:text-decision ' +
   '[&_blockquote[data-tone=muted]]:border-faint/60 [&_blockquote[data-tone=muted]]:bg-text/5 [&_blockquote[data-tone=muted]_[data-alert-title]]:text-text ' +
-  '[&_blockquote[data-tone=next]]:border-0 [&_blockquote[data-tone=next]]:bg-transparent [&_blockquote[data-tone=next]]:pl-0 [&_blockquote[data-tone=next]]:py-0 ';
+  '[&_blockquote[data-tone=next]]:border-0 [&_blockquote[data-tone=next]]:bg-transparent [&_blockquote[data-tone=next]]:px-0 [&_blockquote[data-tone=next]]:py-0 ';
 
 /** What is the same in both sizes: task lists have no bullet (their box is the marker), and the raw HTML a reply may hold (`details`, `kbd`). */
 const RICH =
