@@ -142,7 +142,7 @@ import { CanvasChangeCard } from '../canvas/CanvasChangeCard.tsx';
 import { useRemoteFind } from './useRemoteFind.ts';
 import { FindBar } from '../transcript/FindBar.tsx';
 import { waitingThere, waitingThereLine } from './computerApprovals.ts';
-import { approvalTextOf, newSessionOnFromSelection, remoteSessionEntries, respondRemote } from './remoteActions.ts';
+import { approvalTextOf, newSessionOnFromSelection, remoteSessionEntries, reopenRemote, respondRemote } from './remoteActions.ts';
 import { paneHandle, paneHeader, remoteLine, type PaneProps } from './ComputerView.tsx';
 import { PaneClose } from '../split/PaneClose.tsx';
 import { PopOutButton, TrafficLightRoom } from '../popout/WindowButtons.tsx';
@@ -216,8 +216,10 @@ function useNow(active: boolean): number {
  * (`terminalThere.ts`), and Files, read-only (`filesThere.ts`); without it the ⋯ menu says why not. The transcript is `RemoteText`: nothing else in it acts here. While the computer
  * is away the last messages stay, under a banner, and the message box is off. It is a pane like a local session
  * (`pane`): dragged by its title, beside local ones and other remote ones.
+ * `done`: it is in Done there. That computer lets its conversation be read, and nothing in it changed or asked, so its
+ * Changes, Files, terminal and Ask are left out. A message reopens it, as one to a session in Done here does.
  */
-export function RemoteSessionView({ client, computer, session, prompts, pane }: { client: RpcClient<Contract>; computer: Computer; session: RemoteSession; prompts: RemotePrompt[]; pane: PaneProps }) {
+export function RemoteSessionView({ client, computer, session, done = false, prompts, pane }: { client: RpcClient<Contract>; computer: Computer; session: RemoteSession; done?: boolean; prompts: RemotePrompt[]; pane: PaneProps }) {
   // What it showed when you left it, at once, until that computer sends it as it is now.
   const [conversation, setConversation] = useState(() => keptTranscript(computer.id, session.id) ?? NO_CONVERSATION);
   const { messages, hasMore } = conversation;
@@ -255,7 +257,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   const retry = useReceivedRetry(working ? session.apiRetry : null);
   const retryNow = useSecondClock(retry !== null && connected);
   const away = awayBanner(computer, now);
-  const line = statusLine(status) ?? { text: 'Idle', tone: 'faint' as const };
+  const line = (done ? null : statusLine(status)) ?? (done ? { text: 'Done', tone: 'faint' as const } : null) ?? { text: 'Idle', tone: 'faint' as const };
   const rowId = remoteRowId({ computerId: id, sessionId: session.id });
   const handle = paneHandle(pane);
 
@@ -316,7 +318,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   // keeps its section until you leave it. This computer keeps a turn you sent from here unread until then
   // (`RemoteReadState`), whatever that computer says. What this window kept doesn't count: the new reply isn't in it yet.
   useMarkRead(
-    connected && upToDate ? client : null,
+    connected && upToDate && !done ? client : null,
     rowId,
     { unread: session.unread, updatedAt: session.updatedAt },
     () => holdRead(rowId),
@@ -337,6 +339,14 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
       atBottom.current = false;
       setConversation((c) => withEarlier(c, first.uuid, page));
     });
+  };
+
+  const [reopening, setReopening] = useState(false);
+  const reopen = async () => {
+    if (reopening) return;
+    setReopening(true);
+    await reopenRemote(client, { computerId: id, sessionId: session.id });
+    setReopening(false);
   };
 
   const respond = (prompt: RemotePrompt, decision: PermissionDecision): Promise<boolean> => respondRemote(client, id, prompt, decision);
@@ -403,13 +413,13 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
         ...companionHeader.entries,
       ] : [
         // Done takes the run's tree with it, as from the sidebar.
-        ...remoteSessionEntries(client, computer, { ...session, treeRunId: ownRun?.run.id ?? null }, { open: false }),
-        ...pipelineEntries,
+        ...remoteSessionEntries(client, computer, { ...session, treeRunId: ownRun?.run.id ?? null, done: done ? { steps: 0 } : null }, { open: false }),
+        ...(done ? [] : pipelineEntries),
         { label: 'Copy last reply', disabled: !lastReply, onSelect: () => void navigator.clipboard.writeText(unquoteMarkdown(lastReply ?? '')).then(() => toast('Copied the last reply'), () => toast("Couldn't copy")), data: { 'data-remote-copy-last-reply': true } },
         { label: 'Simple chat', checkbox: true, checked: simple, detail: 'Just the conversation, without tools and details', onSelect: () => useSimpleChat.getState().setSession(rowId, !simple), data: { 'data-simple-chat-toggle': true } },
         'separator',
         { label: 'Open folder in editor', disabled: true, onSelect: () => {} },
-        ...(givesFiles(computer) && givesGit(computer) && (terminalAvailable || companion) ? [] : [{ note: whyNotThere(computer) }]),
+        ...(done || givesFiles(computer) && givesGit(computer) && (terminalAvailable || companion) ? [] : [{ note: whyNotThere(computer) }]),
       ],
     });
 
@@ -420,7 +430,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   // A companion's chat there: its cards between the messages, by time, as in its chat there (#424, board 23).
   const companion = useRemoteCompanionOf(computer.id, session.id);
   // Its terminals, once that computer said this one has Full access. Not in a companion's chat, whose folder is its own.
-  const terminalAvailable = useTerminals((s) => s.loadedThere.has(id)) && !companion;
+  const terminalAvailable = useTerminals((s) => s.loadedThere.has(id)) && !companion && !done;
   const starter = useComputers((s) => s.lists.get(id)?.companions?.find((c) => c.startedSessions?.some((job) => job.id === session.id)));
   const companionHeader = useRemoteCompanionHeader(client, computer, companion);
   const menuOwner = menu && connected && computer.features.includes(REMOTE_FEATURE_COMPANION_WORK) ? companion?.id : null;
@@ -494,7 +504,8 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   // There is no Remember this: the memories of that session's project are on that computer.
   const draftKey = remoteSessionDraftKey(id, session.id);
   // Ask about this session: Claude answers on that computer, from the conversation and the project, read-only.
-  const ask = useSessionAsk(rowId);
+  const asked = useSessionAsk(rowId);
+  const ask = done ? { ...asked, open: false, ready: false } : asked;
   const askBackend = useMemo<AskBackend>(
     () => ({
       ask: (params) => callComputer(client, id, 'session.ask', { sessionId: session.id, ...params }),
@@ -503,7 +514,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     [client, id, session.id],
   );
   // Changes: what is not committed in its checkout there, read when the panel opens, when a turn ends, when you come back to the window and on Refresh.
-  const changesOpen = useSessionChanges(rowId);
+  const changesOpen = useSessionChanges(rowId) && !done;
   const setChangesOpen = (open: boolean) => useChangesPanel.getState().set(rowId, open);
   const [changes, setChanges] = useState<(GitChanges & { folder?: string }) | null>(null);
   const [changesRead] = useState(newestAnswer);
@@ -598,10 +609,10 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
     if (changesOpen) refreshChanges();
     setFilesReading((r) => ({ ...r, version: r.version + 1 }));
   }, [terminalsEnded]);
-  const filesReady = givesFiles(computer);
+  const filesReady = givesFiles(computer) && !done;
   const filesState = useSessionFiles(rowId);
   // Open, it stays while the computer is away, as its terminals do.
-  const filesOpen = filesState.open && !refusesTerminals(computer);
+  const filesOpen = filesState.open && !done && !refusesTerminals(computer);
   // While rendering, not in an effect: the panel then reads once for a change, not once more for the new version.
   const [filesReading, setFilesReading] = useState({ ready: filesReady, working, version: 0 });
   const nowReading = nextReading(filesReading, filesReady, working);
@@ -617,10 +628,10 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   };
   // The page its agent has open there. As Files, it stays open while that computer is away, and goes when it is turned off there.
   const [agentPageAsked, setAgentPageAsked] = useState(false);
-  const agentPageReady = givesAgentPages(computer);
+  const agentPageReady = givesAgentPages(computer) && !done;
   // Turned on there again, it doesn't look by itself.
   if (agentPageAsked && refusesAgentPages(computer)) setAgentPageAsked(false);
-  const agentPageOpen = agentPageAsked && !refusesAgentPages(computer);
+  const agentPageOpen = agentPageAsked && !done && !refusesAgentPages(computer);
   const showAgentPage = (open: boolean) => {
     setAgentPageAsked(open);
     if (!open) return;
@@ -682,11 +693,11 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   const railHidden = usePreferences((s) => s.prefs.railHidden);
   const railAvailable: RailAvailable = {
     files: filesReady || filesOpen,
-    changes: true,
+    changes: !done,
     terminal: terminalAvailable,
     web: browserOn || web !== null || browserAway,
     agentPage: agentPageReady || agentPageOpen,
-    ask: true,
+    ask: !done,
     agents: false,
     commands: false,
     note: false,
@@ -830,6 +841,11 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
   // window's (`useSessionShortcuts`), once that computer gives it. Until it gives them, its keys and ⌘⌥E say why nothing opens.
   const onViewKey = useEffectEvent((event: globalThis.KeyboardEvent) => {
     if (!pane.active || useSessions.getState().view !== 'session' || event.defaultPrevented || document.querySelector('[aria-modal="true"]')) return;
+    if (done && (['changes.toggle', 'files.toggle', 'terminal.toggle', 'terminal.maximize'] as const).some((key) => matches(event, key))) {
+      event.preventDefault();
+      toast(`This session is in Done on ${name}`, { icon: 'computer', body: 'Reopen it for its changes, files and terminal.', data: { 'data-remote-done-tools': true } });
+      return;
+    }
     if (matches(event, 'changes.toggle')) {
       event.preventDefault();
       toggleChangesHere();
@@ -1165,7 +1181,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
             on {name}
           </ComputerChip>
           </>}
-          {!companion && !refusesTerminals(computer) && (
+          {!companion && !done && !refusesTerminals(computer) && (
             <GitButton
               key={rowId}
               sessionId={rowId}
@@ -1311,7 +1327,7 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
         {inDetailed && loaded && detailed!.showChat && <NewsPill scroller={scroller} rowPlace={rowPlace} room={find.query === null ? 0 : FIND_ROOM} />}
         </div>
         {remember.overlay}
-        {readingReply && createPortal(<ReadMode sessionId={rowId} title={session.title} live={null} cwd={null} reply={readingReply} remote={{ draftKey, ask: connected ? askBackend : null, newSession: (text) => newSessionOnFromSelection(text, { computerId: id, projectId: companion ? null : session.projectId, title: session.title }) }} />, document.body)}
+        {readingReply && createPortal(<ReadMode sessionId={rowId} title={session.title} live={null} cwd={null} reply={readingReply} remote={{ draftKey, ask: connected && !done ? askBackend : null, newSession: (text) => newSessionOnFromSelection(text, { computerId: id, projectId: companion ? null : session.projectId, title: session.title }) }} />, document.body)}
 
         <div className={`relative mx-auto w-full max-w-4xl shrink-0 grid-cols-[minmax(0,1fr)] gap-2 px-6 pb-3 @max-[860px]:px-4 ${terminalMaximized ? 'hidden' : 'grid'}`} data-composer-area>
           <div className="composer-fade absolute inset-x-0 bottom-full" aria-hidden data-composer-fade />
@@ -1332,6 +1348,18 @@ export function RemoteSessionView({ client, computer, session, prompts, pane }: 
               }
             >
               {away}
+            </Notice>
+          )}
+          {done && connected && (
+            <Notice
+              data-remote-in-done
+              actions={
+                <Button size="sm" disabled={reopening} aria-busy={reopening || undefined} icon={reopening ? <LoaderCircle size={13} aria-hidden className="animate-spin" /> : undefined} onClick={() => void reopen()} data-remote-in-done-reopen>
+                  {reopening ? 'Reopening…' : 'Reopen'}
+                </Button>
+              }
+            >
+              {session.readOnly ? `This session is in Done on ${name}.` : `This session is in Done on ${name}. A message reopens it.`}
             </Notice>
           )}
           {canvases.offer && canvasShown !== canvases.offer.canvas.key && <RemoteCanvasOffer canvas={canvases.offer.canvas} computer={name} onOpen={() => canvases.show(canvases.offer!.canvas.key)} onDismiss={canvases.offer.dismiss} />}

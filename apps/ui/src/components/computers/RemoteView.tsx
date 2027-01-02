@@ -8,6 +8,7 @@ import type { CompanionChatState } from './computerOverview.ts';
 import { ComputerView, type PaneProps } from './ComputerView.tsx';
 import { RemoteRunRowPane } from './RemoteRunRowPane.tsx';
 import { RemoteSessionView } from './RemoteSessionView.tsx';
+import { useSessionElsewhere } from './useSessionElsewhere.ts';
 
 const NO_PROMPTS: never[] = [];
 
@@ -20,7 +21,8 @@ export function RemoteView() {
 /**
  * A pane showing a session on another computer (its leaf in the layout is `remoteRowId`): the session, a run row of
  * it (`RemoteRunRowPane`: a run started from New session there, keyed by the run's id), or its computer's page while
- * it is starting, the computer is away before the first list, or it is no longer listed there.
+ * it is starting, the computer is away before the first list, or it is no longer there. One in Done there opens too: a
+ * companion's finished job is what people go back to read.
  */
 export function RemotePane({ remote, pane }: { remote: RemoteRef; pane: PaneProps }) {
   const connection = useEngineConnection();
@@ -28,16 +30,16 @@ export function RemotePane({ remote, pane }: { remote: RemoteRef; pane: PaneProp
   const starting = useComputers((s) => s.starting);
   const computer = useComputers((s) => s.status?.computers.find((c) => c.id === remote.computerId) ?? null);
   const list = useComputers((s) => s.lists.get(remote.computerId) ?? null);
-  const session = list?.sessions.find((s) => s.id === remote.sessionId) ?? null;
-  const runRow = session ? null : (list?.runs?.find((state) => state.run.id === remote.sessionId && !state.run.parentSessionId) ?? null);
+  const listed = list?.sessions.find((s) => s.id === remote.sessionId) ?? null;
+  const runRow = listed ? null : (list?.runs?.find((state) => state.run.id === remote.sessionId && !state.run.parentSessionId) ?? null);
   const chat = useCompanionChat(remote, client !== null && computer?.state === 'connected');
+  const fresh = sameRemote(starting, remote);
+  const elsewhere = useSessionElsewhere(listed || runRow || chat || fresh ? null : remote);
+  const session = listed ?? (elsewhere?.kind === 'done' ? elsewhere.session : null);
   if (client && computer && runRow) return <RemoteRunRowPane key={`${computer.id}:${runRow.run.id}`} client={client} computer={computer} state={runRow} pane={pane} />;
-  if (!client || !computer || !session) {
-    const fresh = sameRemote(starting, remote);
-    return <ComputerView computerId={remote.computerId} missing={!!computer && !!list && !fresh} starting={fresh} companionChat={chat} pane={pane} />;
-  }
+  if (!client || !computer || !session) return <ComputerView computerId={remote.computerId} elsewhere={elsewhere} sessionId={remote.sessionId} starting={fresh} companionChat={chat} pane={pane} />;
   const prompts = list?.prompts.filter((p) => p.sessionId === session.id) ?? NO_PROMPTS;
-  return <RemoteSessionView key={`${computer.id}:${session.id}`} client={client} computer={computer} session={session} prompts={prompts} pane={pane} />;
+  return <RemoteSessionView key={`${computer.id}:${session.id}`} client={client} computer={computer} session={session} done={!listed} prompts={prompts} pane={pane} />;
 }
 
 /** How long a reopened chat may take to reach the list here before the pane says it can't open it. */

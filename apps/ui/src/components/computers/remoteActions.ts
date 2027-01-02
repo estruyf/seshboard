@@ -47,7 +47,7 @@ export const remoteReopenLabel = (steps: number): string => (steps ? `Reopen wit
 
 /**
  * Reopens a session in Done on another computer (`session.setFlags`, which brings a pipeline's parent back with its
- * run's tree there), then opens it: that computer doesn't let anything read a session in Done. True once reopened.
+ * run's tree there), then opens it with `open`. True once reopened.
  */
 export async function reopenRemote(client: RpcClient<Contract> | null, target: Pick<RemoteTarget, 'computerId' | 'sessionId'>, options: { open?: { beside?: boolean } } = {}): Promise<boolean> {
   if (!client) return false;
@@ -159,10 +159,10 @@ export function remoteSessionEntries(
 ): MenuEntry[] {
   const away = computer.state !== 'connected';
   const target: RemoteTarget = { computerId: computer.id, sessionId: session.id, runRow: session.runRow ?? false, treeRunId: session.treeRunId ?? null };
-  // In Done there: it can only be reopened (and then opened), not read or changed.
+  // In Done there: it can only be reopened, not changed. In its own view (`open` off) it is open already.
   if (session.done) {
     return [
-      { label: 'Reopen and open', disabled: away, onSelect: () => void reopenRemote(client, target, { open: {} }), data: { 'data-remote-reopen-open': true } },
+      ...(options.open ? [{ label: 'Reopen and open', disabled: away, onSelect: () => void reopenRemote(client, target, { open: {} }), data: { 'data-remote-reopen-open': true } } satisfies MenuEntry] : []),
       { label: remoteReopenLabel(session.done.steps), hint: `on ${computer.name}`, disabled: away, onSelect: () => void reopenRemote(client, target), data: { 'data-remote-reopen': true } },
       { label: 'Copy title', onSelect: () => void navigator.clipboard.writeText(session.title) },
       'separator',

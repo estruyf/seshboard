@@ -53,7 +53,7 @@ describe('what a companion’s app may ask', () => {
     const { ran, call } = setup();
     const own = { sessionId: 'chat', id: 'coach', requestId: 'r-chat', projectId: 'p1' };
     const refused = Object.keys(remoteContract.requests).filter((method) => method !== 'hello' && !Object.hasOwn(APP_REQUESTS, method));
-    expect(refused).toEqual(expect.arrayContaining(['sessions.archived', 'sessions.find', 'projects.list', 'options.get', 'usage.get', 'files.read', 'files.list', 'files.resolve', 'changes.get', 'session.create', 'session.setPermissionMode', 'session.setFlags', 'session.ask', 'companion.notes', 'companion.rename', 'companion.pause', 'companion.relay', 'companion.asks', 'theme.get', 'automation.get', 'terminals.list', 'pair.back', 'app.update.install']));
+    expect(refused).toEqual(expect.arrayContaining(['sessions.archived', 'session.lookup', 'sessions.find', 'projects.list', 'options.get', 'usage.get', 'files.read', 'files.list', 'files.resolve', 'changes.get', 'session.create', 'session.setPermissionMode', 'session.setFlags', 'session.ask', 'companion.notes', 'companion.rename', 'companion.pause', 'companion.relay', 'companion.asks', 'theme.get', 'automation.get', 'terminals.list', 'pair.back', 'app.update.install']));
     for (const method of refused) await expect(call(method, own), method).rejects.toMatchObject(forbidden);
     expect(ran).toEqual([]);
   });

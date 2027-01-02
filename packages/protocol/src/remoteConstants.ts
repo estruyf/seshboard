@@ -103,6 +103,13 @@ export const REMOTE_FEATURE_UPDATE = 'app.update';
 export const REMOTE_FEATURE_ARCHIVED = 'sessions.archived';
 
 /**
+ * In `hello`'s `features`: `session.lookup` says where a session that left the list is (in Done, or deleted), and one in
+ * Done is read there as it is: its transcript, its visuals and its files, without a reopen. A computer without it
+ * answers "No such session" for both.
+ */
+export const REMOTE_FEATURE_READ_DONE = 'session.lookup';
+
+/**
  * In `hello`'s `features`: `files.read` and `files.image` answer, so a file the session made (a Write of Claude's, or
  * one in the session's scratchpad) opens on the phone or on another computer.
  */

@@ -116,6 +116,7 @@ describe('the remote contracts', () => {
       'session.commands',
       'session.create',
       'session.interrupt',
+      'session.lookup',
       'session.markRead',
       'session.markUnread',
       'session.message',
