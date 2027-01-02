@@ -64,14 +64,29 @@ export async function runCanvasSendStep(win: BrowserWindow, deps: CompanionsSmok
     await closeDialog();
 
     // The real pointer on Save, then the question.
-    const press = async (id: 'save' | 'status') => {
+    const pointer = async (id: 'save' | 'status', types: readonly ('mouseDown' | 'mouseUp')[]) => {
       const at = await there<{ x: number; y: number }>(`(() => { const r = document.getElementById('${id}').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
-      for (const type of ['mouseDown', 'mouseUp'] as const) page()!.sendInputEvent({ type, ...at, button: 'left', clickCount: 1 });
+      for (const type of types) page()!.sendInputEvent({ type, ...at, button: 'left', clickCount: 1 });
+    };
+    const pressSave = () => pointer('save', ['mouseDown', 'mouseUp']);
+    // A canvas that just opened can miss the pointer on a slow computer, though its scripts ran. So first the button's
+    // release alone on its status line, until the page hears one. That is no click of yours to Seshboard (`TOUCHES`,
+    // webPreview.ts), so a click on Save that the page hears and Seshboard doesn't still fails the step.
+    const hearsPointer = async () => {
+      await there("addEventListener('mouseup', () => (document.body.dataset.heard = 'yes'), { once: true, capture: true }); 0");
+      for (const end = Date.now() + 10_000; Date.now() < end; ) {
+        await pointer('status', ['mouseUp']);
+        await new Promise((resolve) => setTimeout(resolve, 100));
+        if (await there<boolean>("document.body.dataset.heard === 'yes'")) return true;
+      }
+      return false;
     };
     const sends = () => lines<{ kind: string; sessionId: string; text: string }>(deps.logs.starts).filter((l) => l.kind === 'send' && l.sessionId === ownId && l.text.startsWith(CANVAS_MESSAGE_PREFIX));
-    await press('save');
+    if (!(await hearsPointer())) return 'the pointer on the canvas does not reach its page';
+    await there("document.getElementById('save').addEventListener('click', () => (document.body.dataset.clicked = 'yes'), { once: true }); 0");
+    await pressSave();
     const ask = "document.querySelector('[data-canvas-send-ask]')";
-    if (!(await waitInPage(win, `!!${ask}`, 8_000))) return `a click on Save did not ask you: ${await status()}`;
+    if (!(await waitInPage(win, `!!${ask}`, 8_000))) return `a click on Save did not ask you (${(await there<boolean>("document.body.dataset.clicked === 'yes'").catch(() => false)) ? 'the page heard it' : 'the page did not hear it'}): ${await status()}`;
     const asked = String(await js(win, `${ask}.innerText`));
     if (!asked.includes('Send this to Coach?') || !asked.includes('Training log') || !asked.includes('Easy run, 8 km in 48 minutes.')) return `the question does not name the canvas, the companion and the text: ${asked}`;
     if (sends().length) return 'the message went before you answered';
@@ -100,19 +115,11 @@ export async function runCanvasSendStep(win: BrowserWindow, deps: CompanionsSmok
 
     // Opened again it is a new page: the closed one can still be there for a moment on a slow computer.
     if (!(await until(() => !!page() && page()!.id !== closed, 8_000)) || !(await waitThere("document.body?.dataset.ready === 'yes'"))) return 'opened again, its page did not load';
-    // It loads before Chromium has a frame of it on screen, and a click before that is lost. So first clicks on its status
-    // line, which does nothing, until the page hears one.
-    await there("addEventListener('click', () => (document.body.dataset.heard = 'yes'), { once: true, capture: true }); 0");
-    let heard = false;
-    for (const end = Date.now() + 10_000; !heard && Date.now() < end; heard = await there<boolean>("document.body.dataset.heard === 'yes'")) {
-      await press('status');
-      await new Promise((resolve) => setTimeout(resolve, 100));
-    }
-    if (!heard) return 'opened again, a click on the canvas does not reach its page';
+    if (!(await hearsPointer())) return 'opened again, the pointer on the canvas does not reach its page';
 
     // Again at once: the limit, in words; still one message.
     await there("document.getElementById('note').value = 'And a second one'");
-    await press('save');
+    await pressSave();
     if (!(await waitThere("document.body.dataset.code === 'too-many'"))) return `a second message within the minute was not refused: ${await status()}`;
     if (sends().length !== 1) return 'a second message went within the minute';
 
