@@ -12,6 +12,9 @@ import { toast } from './Toasts.tsx';
 
 const PROSE = 'markdown flex min-w-0 flex-col gap-2 text-body break-words';
 
+/** Inline code: a name moves to the next line whole, and only what is longer than a line (a path, a hash) breaks, so it never widens the page. */
+const CODE = 'rounded bg-code px-1 py-px font-mono text-[0.88em] wrap-anywhere';
+
 /**
  * Claude's text with its markdown: headings, emphasis, lists, links, code and tables, drawn as React elements from
  * `parseMarkdown`, so nothing in a transcript ever becomes HTML. No syntax highlighting, to keep the app small.
@@ -146,11 +149,14 @@ function AlertView({ token, blocks, last }: { token: string; blocks: readonly Bl
   const files = block.token === 'CHANGED' ? changedFiles(blocks) : 0;
   const children = blocks.map((b, i) => (decision && i === answers ? <DecisionButtons key={i} options={decision.options} send={decision.send} /> : <BlockView key={i} block={b} />));
   if (block.token === 'NEXT') {
+    // Running text, not a row: a first paragraph goes on from the label and wraps under it; what follows is a block of its own.
     return (
-      <div data-alert="next" className="flex gap-1.5 text-link [&_p]:inline">
-        <Icon className="mt-[0.2em] size-3.5 shrink-0" aria-hidden />
-        <span className="shrink-0 font-semibold">Next:</span>
-        <div className="min-w-0">{children}</div>
+      <div data-alert="next" className="[&>*+*]:mt-2 [&>[data-next-label]+p]:inline">
+        <span data-next-label className="font-semibold whitespace-nowrap text-link">
+          <Icon className="mr-1.5 inline size-3.5 align-[-0.15em]" aria-hidden />
+          Next:
+        </span>{' '}
+        {children}
       </div>
     );
   }
@@ -181,7 +187,7 @@ function InlineView({ node }: { node: Inline }) {
     case 'del':
       return <del className="text-muted">{inlines(node.children)}</del>;
     case 'code':
-      return <code className="rounded bg-code px-1 py-px font-mono text-[0.88em] break-all">{node.text}</code>;
+      return <code className={CODE}>{node.text}</code>;
     case 'br':
       return <br />;
     case 'file':
@@ -219,7 +225,7 @@ function FileLink({ node }: { node: Extract<Inline, { type: 'file' }> }) {
   const path = node.link ? pathFrom(opener?.baseDir, node.path) : node.path;
   const opens = useOpens(path);
   const written = node.text ?? node.path;
-  const text = node.link ? inlines(node.link) : node.code ? <code className="rounded bg-code px-1 py-px font-mono text-[0.88em] break-all">{written}</code> : <span className="break-all">{written}</span>;
+  const text = node.link ? inlines(node.link) : node.code ? <code className={CODE}>{written}</code> : <span className="wrap-anywhere">{written}</span>;
   if (!opener || !opens) return <>{text}</>;
   return (
     <button type="button" onClick={() => opener.open(path)} className="inline text-left text-link underline decoration-link/40 underline-offset-2 hover:decoration-link" data-remote-file-link={path}>

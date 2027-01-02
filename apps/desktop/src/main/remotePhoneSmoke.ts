@@ -2148,9 +2148,27 @@ export function runPhoneProviderStep(): Promise<string> {
 }
 
 /**
+ * For a page: what is wrong with how Next step is drawn, on the phone and in the app, or null. Its label is in its own
+ * colour and the text in the reply's, and a second line of text starts under the label, not in a column beside it.
+ */
+export const nextStepWrong = `const nextStepWrong = (el, plain) => {
+  const colour = (node) => getComputedStyle(node).color;
+  const label = el.querySelector('[data-next-label]');
+  const text = el.querySelector('p');
+  if (!label?.innerText.includes('Next:') || !label.querySelector('svg')) return 'Next step has no arrow and label';
+  if (colour(text) !== colour(plain)) return 'the text of Next step is not in the text colour';
+  if (colour(label) === colour(text)) return 'the label of Next step has no colour of its own';
+  const lines = [...text.getClientRects()];
+  if (lines.length < 2) return 'the text of Next step is on one line, so its wrapping can not be checked';
+  if (Math.abs(lines[0].top - label.getClientRects()[0].top) > 4) return 'the text of Next step does not start beside its label';
+  if (Math.abs(lines[1].left - el.getBoundingClientRect().left) > 1) return 'the text of Next step wraps in a column beside its label';
+  return null;
+};`;
+
+/**
  * Highlights in replies on a phone (#535): the made-up finished reply (`SESHBOARD_DEMO_VISUAL`) draws its blocks with
  * their icons, titles and bars, no `[!…]` marker, one nobody defined as a plain note, What I changed with its file count
- * and the Decision's options as buttons. A tap on one sends it as your reply, once, and the options are a list again.
+ * and the Decision's options as buttons. Next step is a line that wraps under its label, and names in code don't break. A tap on one sends it as your reply, once, and the options are a list again.
  */
 export function runPhoneHighlightsStep(shotBoth: (win: BrowserWindow, name: string) => Promise<void>): Promise<string> {
   return onPhone(async (js, win) => {
@@ -2181,6 +2199,33 @@ export function runPhoneHighlightsStep(shotBoth: (win: BrowserWindow, name: stri
     if (wrong) return wrong;
     await js(`${view}.querySelector('[data-alert=changed]')?.scrollIntoView({ block: 'start' })`);
     await shotBoth(win, 'phone-highlights');
+    await js(`${view}.querySelector('[data-alert=next]')?.scrollIntoView({ block: 'center' })`);
+    await shotBoth(win, 'phone-next-step');
+    const next = (await js(`(() => {
+      const el = ${view}.querySelector('[data-alert=next]');
+      if (!el) return 'no Next step';
+      ${nextStepWrong}
+      const wrong = nextStepWrong(el, ${view}.querySelector('[data-alert=perf] p:not([data-alert-title])'));
+      if (wrong) return wrong;
+      // At every width, a name that fits on a line stays in one piece; only the path, longer than a line, breaks.
+      const codes = [...el.querySelectorAll('code')];
+      const names = codes.filter((code) => /^[\\w.]+$/.test(code.innerText));
+      if (names.length !== 3) return 'Next step has ' + names.length + ' names in code, not 3';
+      try {
+        for (let width = 200; width <= el.parentElement.clientWidth; width += 3) {
+          el.style.width = width + 'px';
+          const broken = names.find((code) => code.getClientRects().length > 1);
+          if (broken) return broken.innerText + ' breaks in the middle at ' + width + 'px';
+          if (el.scrollWidth > width + 1) return 'Next step is wider than its ' + width + 'px';
+        }
+      } finally {
+        el.style.width = '';
+      }
+      if (codes.at(-1).getClientRects().length < 2) return 'the long path is on one line';
+      if (${view}.scrollWidth > ${view}.clientWidth + 1) return 'the reply is wider than the phone';
+      return null;
+    })()`)) as string | null;
+    if (next) return next;
     // Twice in a row, as an impatient finger does: one reply.
     await js(`(() => { const option = ${view}.querySelector('[data-decision-option="2"]'); option.click(); option.click(); })()`);
     const replies = `[...${view}.querySelectorAll('[data-remote-item]')].filter((el) => el.innerText.trim().startsWith('In Redis')).length`;
@@ -2190,6 +2235,6 @@ export function runPhoneHighlightsStep(shotBoth: (win: BrowserWindow, name: stri
     await new Promise((resolve) => setTimeout(resolve, 400));
     const sent = Number(await js(replies));
     if (sent !== 1) return `two taps sent ${sent} replies`;
-    return 'ok: What I changed (1 file), Deleted, Perf and Decision with their icons, titles and bars, no marker; two taps on In Redis sent it once, and the options are a list again';
+    return 'ok: What I changed (1 file), Deleted, Perf and Decision with their icons, titles and bars, no marker; Next step wraps under its label with its names in code whole; two taps on In Redis sent it once, and the options are a list again';
   });
 }

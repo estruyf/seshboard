@@ -520,6 +520,12 @@ function transcript(sessionId: string): TranscriptMessage[] {
               '> 1. In memory',
               '> 2. In Redis',
               '',
+              // Its text wraps on a phone, and holds code that fits on a line and a path that doesn't.
+              '> [!NEXT]',
+              '> When Check ends, I publish the pre-release if all three platforms pass, then follow `release.yml` and report once. The run uses its own `SESHBOARD_DATA_DIR` on `dev`.',
+              '>',
+              '> - The log is in `/Users/demo/Developer/acme/webhooks/load/results/2026-10-21/peak-hour-with-a-burst-of-retries.log`',
+              '',
             ]
           : []),
         ...(SITE_URL ? [`The docs run on ${SITE_URL}limits`, ''] : []),

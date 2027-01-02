@@ -368,6 +368,10 @@ const READING_SECOND = [
   '| --- | --- |',
   '| Offline change | The new total<br>and a sync later |',
   '',
+  '| Branch | Folder | What it is for |',
+  '| --- | --- | --- |',
+  '| `dev` | `SHOP_DATA_DIR` | The total from the local price rules, worked out again on the device each time the cart changes, and checked against the server once the shop is back online, so a till without a connection still shows the right amount |',
+  '',
   '> [!NOTE]',
   '> The old endpoints stay until the next release.',
   '',
@@ -797,6 +801,11 @@ export function createDemoWorld(home =realpathSync.native(mkdtempSync(join(tmpdi
         '> 1. Remove it too',
         '> 2. Keep it for now',
         '> 3. Turn it into a setting',
+        '',
+        '> [!NEXT]',
+        '> When Check ends, I publish the pre-release if all three platforms pass, then follow `release.yml` and report once. The run uses its own `SESHBOARD_DATA_DIR`, so your settings stay as they are.',
+        '>',
+        '> - [The release notes](https://example.com/notes) come last.',
       ].join('\n'),
     )
     .write(configDir, 'Remove the old feature flags');

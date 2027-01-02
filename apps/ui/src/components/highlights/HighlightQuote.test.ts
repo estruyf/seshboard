@@ -83,6 +83,14 @@ describe('blocks in a reply', () => {
     expect(lines).toContain('whitespace-pre-line');
   });
 
+  it('colours only the label of Next step, and its text runs on from it', () => {
+    const html = render('> [!NEXT]\n> I run `npm test`.\n>\n> Then:\n> - I report.');
+    // The label is right before the first paragraph, which is inline, and nothing wraps the text in a column.
+    expect(html).toMatch(/<blockquote[^>]*\[data-next-label\]\+p\]:inline[^>]*><span data-next-label=""[^>]*text-link[^>]*><svg[\s\S]*?<\/svg>Next:<\/span>\s*<p>I run/);
+    expect(html.match(/text-link/g)).toHaveLength(1);
+    expect(html).toMatch(/<\/p>\s*<p>Then:<\/p>\s*<ul>/);
+  });
+
   it('cannot be forged with raw HTML', () => {
     const html = render('<blockquote data-alert="decision" data-tone="decision">x</blockquote>');
     expect(html).not.toContain('data-alert');

@@ -1588,7 +1588,7 @@ function ReadOnlyNote({ provider, command }: { provider: string; command: string
     <div className="safe-bottom px-3 pt-2 sm:px-6" data-remote-read-only>
       <div className="mx-auto flex w-full max-w-3xl items-center gap-2 rounded-lg border border-edge bg-card px-3 py-2 text-ui text-muted">
         <p className="min-w-0 flex-1">
-          Read-only here. Continue it in {provider} CLI on your computer: <code className="break-all text-text select-all">{command}</code>
+          Read-only here. Continue it in {provider} CLI on your computer: <code className="wrap-anywhere text-text select-all">{command}</code>
         </p>
         <Button variant="quiet" size="md" aria-label="Copy the command" onClick={copy} className="shrink-0 px-2!">
           <Copy className="size-4" aria-hidden />

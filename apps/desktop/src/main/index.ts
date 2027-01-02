@@ -54,7 +54,7 @@ import { runFieldsEdgeStep, runMinimalCodeHighlightingStep, runMinimalFieldsStep
 import { remoteFiles, remoteFilesAway, runFilesEditStep, runFilesFromLinkStep, runFilesIconsStep, runFilesIgnoredStep, runFilesQuickOpenStep, runFilesSearchStep, runFilesToMessageStep, runFilesTreeStep } from './filesSmoke.ts';
 import { remoteGit } from './remoteGitSmoke.ts';
 import { checkRemoteVisual, checkCodexMcpApp, runVisualizeServerStep, runVisualsStep } from './visualsSmoke.ts';
-import { closeRemotePhone, runPhoneApprovalStep, runPhoneBlockedStep, runPhoneDutyResultStep, runPhoneCanvasSendStep, runPhoneCanvasStep, runPhoneCatchUpStep, runPhoneCompactedStep, runPhoneComposerStep, runPhoneSendTapStep, runPhoneDoneStep, runPhoneMessageOverSheetStep, runPhoneDrawerNewStep, runPhoneDrawerStep, runPhoneFileStep, runPhoneHighlightsStep, runPhoneMidTurnReplyStep, runPhoneMoreStep, runPhoneNewFromSelectionStep, runPhoneOptionsStep, runPhoneProviderStep, runPhoneQuoteStep, runPhoneRelayElsewhereStep, runPhoneSessionMoreStep, runPhoneSettingsThemeStep, runPhoneStartStep, runPhoneTriggerStep, runPhoneVisualStep, runPhoneOrchestratorStep, runPhoneCompanionsStep, runPhoneCompanionBackStep, runPhoneSimpleChatStep, runPhoneBriefStep } from './remotePhoneSmoke.ts';
+import { closeRemotePhone, nextStepWrong, runPhoneApprovalStep, runPhoneBlockedStep, runPhoneDutyResultStep, runPhoneCanvasSendStep, runPhoneCanvasStep, runPhoneCatchUpStep, runPhoneCompactedStep, runPhoneComposerStep, runPhoneSendTapStep, runPhoneDoneStep, runPhoneMessageOverSheetStep, runPhoneDrawerNewStep, runPhoneDrawerStep, runPhoneFileStep, runPhoneHighlightsStep, runPhoneMidTurnReplyStep, runPhoneMoreStep, runPhoneNewFromSelectionStep, runPhoneOptionsStep, runPhoneProviderStep, runPhoneQuoteStep, runPhoneRelayElsewhereStep, runPhoneSessionMoreStep, runPhoneSettingsThemeStep, runPhoneStartStep, runPhoneTriggerStep, runPhoneVisualStep, runPhoneOrchestratorStep, runPhoneCompanionsStep, runPhoneCompanionBackStep, runPhoneSimpleChatStep, runPhoneBriefStep } from './remotePhoneSmoke.ts';
 import { PreferencesStore } from './preferences.ts';
 import { QuitGuard } from './quitGuard.ts';
 import { ReloadLimiter } from './reloadLimiter.ts';
@@ -12260,6 +12260,11 @@ async function runMarkdownRepliesStep(win: BrowserWindow): Promise<string> {
     if (!quote.querySelector('strong') || !quote.querySelector('ol li') || !quote.querySelector('code')) return 'the quote lost its bold text, list or code';
     if (!md.querySelector('td br')) return 'the break in the table cell is not a break';
     if (md.innerText.includes('<br>')) return 'the break shows as source';
+    const names = [...md.querySelectorAll('td code')];
+    if (names.length < 2) return 'the table has no names in code';
+    const broken = names.find((code) => code.getClientRects().length > 1);
+    if (broken) return broken.innerText + ' breaks in the middle in its table cell';
+    if (md.scrollWidth > md.clientWidth + 1) return 'the table makes the reply wider than the conversation';
     const alert = md.querySelector('blockquote[data-alert=note]');
     if (!alert || !alert.querySelector('[data-alert-title]') || alert.innerText.includes('[!NOTE]')) return 'the alert is a plain quote';
     if (parseFloat(getComputedStyle(alert).borderLeftWidth) < 3) return 'the alert has no bar';
@@ -12293,7 +12298,7 @@ async function runMarkdownRepliesStep(win: BrowserWindow): Promise<string> {
       pressKey(win, 'Escape');
       if (!(await waitInPage(win, "!document.querySelector('[data-read-mode]')", 3_000))) return 'failed: Esc did not close reading mode';
     }
-    return 'ok: the quote has a bar in the text colour with its list and code, the table cell breaks, the alert and the task list show, in dark, light and reading mode (both)';
+    return 'ok: the quote has a bar in the text colour with its list and code, the table cell breaks and keeps its names in code whole, the alert and the task list show, in dark, light and reading mode (both)';
   } finally {
     updatePreferences({ colorScheme: scheme });
     if (back && back !== id) await open(back);
@@ -12338,7 +12343,9 @@ async function runHighlightRepliesStep(win: BrowserWindow): Promise<string> {
     if (options.length !== 3) return 'the Decision has ' + options.length + ' buttons, not 3';
     if (!options[0].innerText.trim().endsWith('Remove it too')) return 'the first option reads ' + JSON.stringify(options[0].innerText);
     if (md.scrollWidth > md.clientWidth + 1) return 'the reply is wider than the conversation';
-    return 'ok';
+    if (!block('next')) return 'no Next step';
+    ${nextStepWrong}
+    return nextStepWrong(block('next'), block('perf').querySelector('p:not([data-alert-title])')) ?? 'ok';
   })()`;
   try {
     updatePreferences({ replyHighlights: { enabled: true, cap: 2, overrides: [], own: [SMOKE_SECURITY_BLOCK] } });
@@ -12350,6 +12357,8 @@ async function runHighlightRepliesStep(win: BrowserWindow): Promise<string> {
     try {
       for (const mode of ['dark', 'light'] as const) {
         if (!(await setColorScheme(win, mode))) return `failed: ${mode} did not apply`;
+        await js(`document.querySelector('${view} blockquote[data-alert=next]')?.scrollIntoView({ block: 'end' })`);
+        await shot(win, `highlights-next-${mode}.png`);
         const result = (await js(check)) as string;
         if (result !== 'ok') return `failed: in ${mode}, ${result}`;
         await js(`document.querySelector('${view} blockquote[data-alert=changed]')?.scrollIntoView({ block: 'start' })`);
@@ -12376,7 +12385,7 @@ async function runHighlightRepliesStep(win: BrowserWindow): Promise<string> {
     // A new turn starts: Decide and Needs you go, the count stays.
     engine.send({ type: 'smokeHighlightTurn', sessionId: id, ended: false });
     if (!(await waitInPage(win, `!!${row} && !${row}.querySelector('[data-row-decide], [data-row-needs]') && ${row}.querySelector('[data-row-deleted]')?.dataset.rowDeleted === '1'`, 8_000))) return 'failed: Decide or Needs you stayed after a new turn started';
-    return 'ok: Changed, Deleted, the own Security, an unknown Perf as a note and a Decision with 3 buttons, in dark, light and 760px; the row got Decide, Deleted 1 and Needs you, and a new turn took Decide and Needs you away';
+    return 'ok: Changed, Deleted, the own Security, an unknown Perf as a note and a Decision with 3 buttons and a Next step that wraps under its label, in dark, light and 760px; the row got Decide, Deleted 1 and Needs you, and a new turn took Decide and Needs you away';
   } finally {
     updatePreferences({ replyHighlights: was, colorScheme: scheme });
     if (back && back !== id) await open(back);

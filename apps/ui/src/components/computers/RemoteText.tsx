@@ -4,7 +4,7 @@ import remarkGfm from 'remark-gfm';
 import { remarkAlerts } from '../filePreview/remarkAlerts.ts';
 import { HighlightQuote } from '../highlights/HighlightQuote.tsx';
 import { CodeBlock } from '../transcript/CodeBlock.tsx';
-import { fencedBlock, PROSE, READING_PROSE, SessionName, TaskBox, useSessionNames, type MarkdownVariant } from '../transcript/Markdown.tsx';
+import { fencedBlock, PROSE, READING_PROSE, SessionName, TaskBox, TABLE, useSessionNames, type MarkdownVariant } from '../transcript/Markdown.tsx';
 import { ImageAlt, InLinkContext, RemoteReplyImage } from '../transcript/ReplyImage.tsx';
 import { remarkDriveImages } from '../transcript/driveImages.ts';
 import { FileLink, RemoteFileLink, useAsksComputer } from '../transcript/FileLink.tsx';
@@ -69,7 +69,7 @@ function componentsFor(variant: MarkdownVariant, previews: boolean): Components 
     },
     table: ({ children }) => (
       <div className="my-2 overflow-x-auto">
-        <table className={`border-collapse ${table} [&_td]:border [&_td]:border-border [&_td]:px-2 [&_td]:py-1 [&_th]:border [&_th]:border-border [&_th]:px-2 [&_th]:py-1 [&_th]:text-left`}>{children}</table>
+        <table className={`${TABLE} ${table}`}>{children}</table>
       </div>
     ),
   };

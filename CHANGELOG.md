@@ -86,6 +86,7 @@ All notable changes to Seshboard are listed here. Each release is also on the [r
 
 ### Fixed
 
+- **Next step and code in a reply read better, also on your phone.** A **Next step** longer than a line now wraps under its label over the full width, and only the arrow and **Next:** are blue. On your phone, a name in code such as `SESHBOARD_DATA_DIR` moves to the next line in one piece. Only code longer than a line, such as a long path, still breaks. Names in code in a table stay whole on your computer too, and a table that is too wide scrolls sideways.
 - **A companion's duty that waits for a schedule can read that session.** Without **Seshboard sessions** among its sources, the run was refused when it read the session it waited for, and nothing showed in the chat. It now always may read that one session, and a card it made shows also when something failed along the way. A session that finished just before a restart is no longer missed.
 - **A duty says why it didn't run.** Its line in Settings now says "Skipped today 08:45: Do not disturb was on." or what it still waits for.
 - **A companion's finished session on another computer opens again.** The open button of a session that was in Done on a paired computer said it was no longer listed. Now its conversation opens, in the chat's thread too, and it stays in Done until you send a message or press **Reopen**. On your phone, sessions in Done open from a companion's chat as well. A deleted session now says it was deleted. Both computers need this version. With an older one you get a message that says so.

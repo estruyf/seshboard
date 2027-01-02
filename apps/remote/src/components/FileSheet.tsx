@@ -40,7 +40,7 @@ export function FileSheet({ client, sessionId, path, onOpen, onClose }: { client
   }, [client, sessionId, path]);
 
   return (
-    <Sheet title={nameOf(path)} subtitle={<span className="font-mono break-all">{path}</span>} onClose={onClose} tall hook="file">
+    <Sheet title={nameOf(path)} subtitle={<span className="font-mono wrap-anywhere">{path}</span>} onClose={onClose} tall hook="file">
       <div className="pt-1 pb-2" data-remote-file={read.state === 'text' ? read.kind : read.state}>
         {read.state === 'loading' ? (
           <p className="text-ui text-muted">Loading…</p>
