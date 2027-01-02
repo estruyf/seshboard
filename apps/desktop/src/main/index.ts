@@ -54,7 +54,7 @@ import { runFieldsEdgeStep, runMinimalCodeHighlightingStep, runMinimalFieldsStep
 import { remoteFiles, remoteFilesAway, runFilesEditStep, runFilesFromLinkStep, runFilesIconsStep, runFilesIgnoredStep, runFilesQuickOpenStep, runFilesSearchStep, runFilesToMessageStep, runFilesTreeStep } from './filesSmoke.ts';
 import { remoteGit } from './remoteGitSmoke.ts';
 import { checkRemoteVisual, checkCodexMcpApp, runVisualizeServerStep, runVisualsStep } from './visualsSmoke.ts';
-import { closeRemotePhone, runPhoneApprovalStep, runPhoneBlockedStep, runPhoneCanvasSendStep, runPhoneCanvasStep, runPhoneCatchUpStep, runPhoneCompactedStep, runPhoneComposerStep, runPhoneSendTapStep, runPhoneDoneStep, runPhoneDrawerNewStep, runPhoneDrawerStep, runPhoneFileStep, runPhoneHighlightsStep, runPhoneMidTurnReplyStep, runPhoneMoreStep, runPhoneNewFromSelectionStep, runPhoneOptionsStep, runPhoneProviderStep, runPhoneQuoteStep, runPhoneRelayElsewhereStep, runPhoneSessionMoreStep, runPhoneSettingsThemeStep, runPhoneStartStep, runPhoneTriggerStep, runPhoneVisualStep, runPhoneOrchestratorStep, runPhoneCompanionsStep, runPhoneCompanionBackStep, runPhoneSimpleChatStep, runPhoneBriefStep } from './remotePhoneSmoke.ts';
+import { closeRemotePhone, runPhoneApprovalStep, runPhoneBlockedStep, runPhoneCanvasSendStep, runPhoneCanvasStep, runPhoneCatchUpStep, runPhoneCompactedStep, runPhoneComposerStep, runPhoneSendTapStep, runPhoneDoneStep, runPhoneMessageOverSheetStep, runPhoneDrawerNewStep, runPhoneDrawerStep, runPhoneFileStep, runPhoneHighlightsStep, runPhoneMidTurnReplyStep, runPhoneMoreStep, runPhoneNewFromSelectionStep, runPhoneOptionsStep, runPhoneProviderStep, runPhoneQuoteStep, runPhoneRelayElsewhereStep, runPhoneSessionMoreStep, runPhoneSettingsThemeStep, runPhoneStartStep, runPhoneTriggerStep, runPhoneVisualStep, runPhoneOrchestratorStep, runPhoneCompanionsStep, runPhoneCompanionBackStep, runPhoneSimpleChatStep, runPhoneBriefStep } from './remotePhoneSmoke.ts';
 import { PreferencesStore } from './preferences.ts';
 import { QuitGuard } from './quitGuard.ts';
 import { ReloadLimiter } from './reloadLimiter.ts';
@@ -8073,8 +8073,11 @@ async function remoteCompanionRailChecks(win: BrowserWindow, computerId: string,
   const itsThread = `${chat}?.querySelector('[data-companion-thread="${root}"]')`;
   if (!(await waitInPage(win, `${chat}?.querySelector('[data-companion-tab="messages"]')?.getAttribute('aria-selected') === 'true' && ${itsThread}?.innerText.includes('Friday')`, 5_000))) return `Go to thread did not open the thread of Nova’s question on Smoke Mac (${String(await js(`${chat}?.innerText.slice(0, 400)`))})`;
   await js(`${itsThread}.querySelector('[data-companion-thread-close], [data-companion-thread-back]').click()`);
-  await waitInPage(win, `!${itsThread}`, 3_000);
   const scroller = `${chat}.querySelector('[data-transcript]')`;
+  // Back in Messages the chat goes to that message, a frame after the thread closed. Scrolled down before that, it came
+  // back up, and the pill was gone again before the press on it.
+  await settle(win);
+  if (!(await waitInPage(win, `!${itsThread} && (() => { const r = ${foot}?.getBoundingClientRect(); const v = ${scroller}.getBoundingClientRect(); return !!r && v.height > 0 && r.bottom > v.top && r.top < v.bottom; })()`, 3_000))) return 'closing the thread of Nova’s question on Smoke Mac did not go back to its message';
   const pill = `${chat}?.querySelector('[data-news-pill="above"]')`;
   await js(`${scroller}.style.maxHeight = '96px'`);
   try {
@@ -9545,6 +9548,13 @@ async function syncSchedules(win: BrowserWindow): Promise<string> {
   initSyncRepo(repo);
   const failed = await d.setUpPlain(repo);
   if (failed) return failed;
+  // Sync now is off while a sync runs, and that one may have read the repository before the PC's push: a click then does
+  // nothing, and the next sync is minutes away.
+  const syncNow = async () => {
+    if (!(await d.wait("document.querySelector('[data-sync-now]')?.disabled === false", 30_000))) return false;
+    await d.click('[data-sync-now]');
+    return true;
+  };
   const show = (path: string) => JSON.parse(execFileSync('git', ['--git-dir', repo, 'show', `HEAD:${path}`], { encoding: 'utf8' })) as { id: string; files: Record<string, string> };
   const cwd = `seshboard-project:${encodeURIComponent('github.com/smoke-owner/schedules-repo')}`;
   const items = () => execFileSync('git', ['--git-dir', repo, 'ls-tree', '-r', '--name-only', 'HEAD'], { encoding: 'utf8' }).trim().split('\n').filter((f) => f.startsWith('items/')).map(show);
@@ -9566,7 +9576,7 @@ async function syncSchedules(win: BrowserWindow): Promise<string> {
     // With an earlier version the history doesn't have, so nobody knows who made it.
     { ...entry(unclear, 'Smoke: nobody knows', {}), parent: 'smoke-earlier' },
   ]);
-  await d.click('[data-sync-now]');
+  if (!(await syncNow())) return 'Sync now stayed off';
   await d.click('[data-close-settings]');
   await d.click('[data-upcoming-nav]');
   if (!(await d.wait(d.has('[data-upcoming]'), 3_000))) return 'Upcoming did not open';
@@ -9580,7 +9590,7 @@ async function syncSchedules(win: BrowserWindow): Promise<string> {
   // Asked by the next sync: the first one only brought it in.
   if (!(await d.openSync())) return 'Settings has no Sync section';
   if (!(await d.wait(d.has('[data-sync-schedules]'), 3_000))) return 'Settings › Sync and backup does not say where schedules run';
-  await d.click('[data-sync-now]');
+  if (!(await syncNow())) return 'Sync now stayed off';
   await d.click('[data-close-settings]');
   await d.click('[data-upcoming-nav]');
   if (!(await d.wait(`document.querySelector('[data-schedules-where]')?.innerText.includes('runs on 2 computers. Where should it run?')`, 30_000))) return `the undecided schedule is not asked about: ${String(await d.js("document.querySelector('[data-schedules-where]')?.innerText ?? 'no question'"))}`;
@@ -9609,7 +9619,10 @@ async function syncSchedules(win: BrowserWindow): Promise<string> {
   if (!(await d.wait(row(theirs), 5_000))) return 'the schedule left Upcoming after the editor';
 
   if (!(await menu(theirs, '[data-schedule-menu-move]'))) return 'the row menu has no Run on this computer';
-  if (!(await d.wait(`${d.has('[data-schedule-moved-toast]')} && !${row(theirs)}.dataset.scheduleElsewhere && ${d.has(`[data-upcoming-run^="${theirs}@"]`)}`, 30_000))) return `Run on this computer did not move it here: ${String(await d.js(`${row(theirs)}?.innerText ?? ''`))}`;
+  // The toast shows at once and goes after five seconds; the move counts once the sync has it, which can take longer. So
+  // one after the other, and the toast by its name: the one for the question above can still be there.
+  if (!(await d.wait(`[...document.querySelectorAll('[data-schedule-moved-toast]')].some((t) => t.textContent.includes('Smoke: runs on the PC runs on this computer'))`, 5_000))) return 'Run on this computer did not say so in a toast';
+  if (!(await d.wait(`!${row(theirs)}.dataset.scheduleElsewhere && ${d.has(`[data-upcoming-run^="${theirs}@"]`)}`, 30_000))) return `Run on this computer did not move it here: ${String(await d.js(`${row(theirs)}?.innerText ?? ''`))}`;
   const shared = items().find((i) => i.id === `shared-schedule/${theirs}`);
   const to = (JSON.parse(shared?.files['shared.json'] ?? '{}') as { places?: Array<{ to: { id?: string } }> }).places;
   if (!to || to[0]?.to.id === 'smoke-other-device' || to[1]?.to.id !== 'smoke-other-device') return `the move is not in the repository: ${JSON.stringify(to)}`;
@@ -10100,9 +10113,10 @@ async function runChangesStep(win: BrowserWindow): Promise<string> {
 
 /**
  * Read-only: fewer lines in a session. The header always has its line (it marks where the page starts under the title bar);
- * Changes sits on the sidebar's surface without an edge, its file rows have no lines between them, and the composer
- * area has a fade instead of a line over it. The sidebar has no edge and its bottom is one block. Takes the window in
- * light and dark for the pull request (fewer-lines-light.png, fewer-lines-dark.png).
+ * Changes sits on the sidebar's surface with the one line every panel beside the conversation has at its edge
+ * (PANEL_EDGE), its header and file rows have no lines, and the composer area has a fade instead of a line over it.
+ * The sidebar has no edge and its bottom is one block. Takes the window in light and dark for the pull request
+ * (fewer-lines-light.png, fewer-lines-dark.png).
  */
 async function runFewerLinesStep(win: BrowserWindow): Promise<string> {
   const js = (code: string) => win.webContents.executeJavaScript(code);
@@ -10147,7 +10161,7 @@ async function runFewerLinesStep(win: BrowserWindow): Promise<string> {
       notes.push('the last line clears the fade');
     }
 
-    // Changes: the sidebar's surface, no edge, no lines between files, the header's and footer's lines from the list.
+    // Changes: the sidebar's surface, a line at its edge (PANEL_EDGE), no lines between files, the header's and footer's lines from the list.
     if (await waitInPage(win, `!!document.querySelector('${view} [data-toggle-changes]')`, 3_000)) {
       if (!(await js(`!!document.querySelector('${view} [data-changes-panel]')`))) {
         await js(`document.querySelector('${view} [data-toggle-changes]').click()`);
@@ -10173,9 +10187,10 @@ async function runFewerLinesStep(win: BrowserWindow): Promise<string> {
       })()`)) as { bg: string; sidebar: string; conversation: string | null; edge: string; header: string; rows: number; lined: number };
       if (panel.bg !== panel.sidebar) return `the Changes panel is ${panel.bg}, not the sidebar's ${panel.sidebar}`;
       if (panel.bg === panel.conversation) return `the Changes panel and the conversation are both ${panel.bg}`;
-      if (panel.edge !== '0px' || panel.header !== '0px') return `the Changes panel still has an edge (${panel.edge}) or a header line (${panel.header})`;
+      if (panel.edge !== '1px') return `the line between the conversation and the Changes panel is ${panel.edge}, not 1px`;
+      if (panel.header !== '0px') return `the Changes panel still has a header line (${panel.header})`;
       if (panel.lined) return `${panel.lined} of ${panel.rows} file rows still have a line`;
-      notes.push(`Changes on the sidebar's surface, ${panel.rows} file rows without lines`);
+      notes.push(`Changes on the sidebar's surface with a line at its edge, ${panel.rows} file rows without lines`);
     } else notes.push('no Changes (not a git checkout)');
 
     // The window in light and dark, for the pull request; the two surfaces stay apart in both.
@@ -24268,6 +24283,7 @@ async function runSmokeStep(win: BrowserWindow | null): Promise<void> {
   await step('remote app on a phone: Settings switches the theme, Back returns to Home in it', runPhoneSettingsThemeStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: ⋯ › All settings opens Settings', runPhoneMoreStep, { timeoutMs: 75_000 });
   await step('remote app on a phone: Done takes a session out of the list, the Done page lists it, Reopen puts it back', runPhoneDoneStep, { timeoutMs: 75_000 });
+  await step('remote app on a phone: a message with Undo is above the message box and the Canvases sheet, never over them', () => runPhoneMessageOverSheetStep(phoneBoth), { timeoutMs: 75_000 });
   await step('remote app on a phone: what a trigger started has the bolt and says which trigger', () => runPhoneTriggerStep(shot), { timeoutMs: 75_000 });
   await step('remote app on a phone: a schedule’s approval card shows whole, and Save answers it', () => runPhoneApprovalStep(shot), { timeoutMs: 75_000 });
   await step('remote app on a phone: an orchestrator’s bar opens its overview, a session in it opens, and the way back', () => runPhoneOrchestratorStep(shot), { timeoutMs: 75_000 });

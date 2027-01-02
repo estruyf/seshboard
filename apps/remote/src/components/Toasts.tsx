@@ -1,52 +1,70 @@
-import { useEffect, useSyncExternalStore } from 'react';
+import { useEffect, useLayoutEffect, useRef, useSyncExternalStore, type MouseEvent } from 'react';
+import { createPortal } from 'react-dom';
+import { createToasts, type Toast, type ToastLevel } from '../lib/toasts.ts';
+import { useVisualViewport } from './useVisualViewport.ts';
+
+const store = createToasts<HTMLElement>();
 
 /**
  * Short news that isn't next to anything on screen (AGENTS.md, Context menus and confirmations): an answer that went
- * through, a commit, "Already answered", an Undo after a swipe. Above the bottom bar, gone after four seconds (six
- * with an Undo, so there is time to reach it, and for an error, which shows whole).
+ * through, a commit, "Already answered", an Undo after a swipe. Gone after four seconds (six with an Undo, so there is
+ * time to reach it, and for an error, which shows whole). Where it goes: `ToastHost`.
  */
-export interface Toast {
-  id: number;
-  text: string;
-  detail?: string | undefined;
-  tone: 'neutral' | 'error';
-  /** A button on the toast: Undo. */
-  action?: { label: string; run: () => void } | undefined;
+export const toast = store.toast;
+
+/** While mounted and `on`, messages wait: a menu is open, which goes where it was asked for. */
+export function useHoldToasts(on = true): void {
+  useLayoutEffect(() => (on ? store.hold() : undefined), [on]);
 }
 
-let toasts: Toast[] = [];
-let nextId = 1;
-const listeners = new Set<() => void>();
-const changed = () => listeners.forEach((listener) => listener());
+/** Read out as they come, one at a time: a second message doesn't repeat the first. */
+const LIVE = { role: 'status', 'aria-live': 'polite', 'aria-atomic': false } as const;
 
-export function toast(text: string, options: { detail?: string | undefined; tone?: Toast['tone']; action?: Toast['action'] } = {}): void {
-  toasts = [...toasts.slice(-2), { id: nextId++, text, detail: options.detail, tone: options.tone ?? 'neutral', action: options.action }];
-  changed();
+/**
+ * Room for messages in something that covers the screen or has a message box. It is in the layout and empty without
+ * one, so what is around it makes way and a message never lies over a title, a list or a button. The top place gets
+ * them (`lib/toasts.ts`). In a dialog it goes inside the element with `aria-modal`: a screen reader reaches nothing else.
+ */
+export function ToastHost({ level, className = '' }: { level: ToastLevel; className?: string }) {
+  const el = useRef<HTMLDivElement>(null);
+  // Before the first paint, so a message that is already there moves along with the sheet.
+  useLayoutEffect(() => store.addPlace(el.current!, level), [level]);
+  return <div ref={el} {...LIVE} className={`pointer-events-none flex shrink-0 flex-col items-center px-4 ${className}`} data-remote-toasts={level} />;
 }
 
-function dismiss(id: number): void {
-  toasts = toasts.filter((t) => t.id !== id);
-  changed();
-}
-
-const subscribe = (listener: () => void) => (listeners.add(listener), () => listeners.delete(listener));
-
+/** Shows them, in the top place; with none, above the bottom bar of the screen (and above the keyboard). Once per app. */
 export function Toasts() {
-  const shown = useSyncExternalStore(subscribe, () => toasts);
+  const shown = useSyncExternalStore(store.subscribe, store.shown);
+  const place = useSyncExternalStore(store.subscribe, store.place);
+  const keyboard = useVisualViewport(true);
+  const views = shown.map((t) => <ToastView key={t.id} toast={t} />);
   return (
-    <div aria-live="polite" role="status" className="pointer-events-none fixed inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+4.5rem)] z-50 flex flex-col items-center gap-2 px-4 pointer-fine:right-4 pointer-fine:bottom-4 pointer-fine:left-auto pointer-fine:items-end">
-      {shown.map((t) => (
-        <ToastView key={t.id} toast={t} />
-      ))}
-    </div>
+    <>
+      <div
+        {...LIVE}
+        className="pointer-events-none fixed inset-x-0 bottom-[calc(env(safe-area-inset-bottom)+4.5rem)] z-50 flex flex-col items-center px-4 pointer-fine:right-4 pointer-fine:bottom-4 pointer-fine:left-auto pointer-fine:items-end"
+        style={keyboard ? { bottom: `calc(${Math.max(0, window.innerHeight - keyboard.top - keyboard.height)}px + 4.5rem)` } : undefined}
+        data-remote-toasts="screen"
+      >
+        {!place && views}
+      </div>
+      {place && createPortal(views, place)}
+    </>
   );
 }
 
+/** Undo leaves with its message: what had the focus there goes back to the dialog, not to the page under it. */
+function keepFocus(event: MouseEvent<HTMLButtonElement>): void {
+  if (document.activeElement === event.currentTarget) event.currentTarget.closest<HTMLElement>('[role="dialog"]')?.focus({ preventScroll: true });
+}
+
+/** The ones that were on screen already: moved to another place, they don't come in again. */
+const seen = new Set<number>();
+
 function ToastView({ toast: t }: { toast: Toast }) {
-  useEffect(() => {
-    const timer = setTimeout(() => dismiss(t.id), t.action || t.tone === 'error' ? 6_000 : 4_000);
-    return () => clearTimeout(timer);
-  }, [t.id, t.action, t.tone]);
+  const fresh = useRef(!seen.has(t.id)).current;
+  useEffect(() => void seen.add(t.id), [t.id]);
+  const look = `${fresh ? 'toast-in ' : ''}overlay pointer-events-auto my-1 rounded-xl`;
   const text = (
     <>
       <span className={`block text-ui font-semibold ${t.tone === 'error' ? 'break-words text-error' : 'truncate text-text'}`}>{t.text}</span>
@@ -55,25 +73,32 @@ function ToastView({ toast: t }: { toast: Toast }) {
   );
   if (!t.action) {
     return (
-      <button type="button" onClick={() => dismiss(t.id)} className="toast-in overlay pointer-events-auto max-w-[min(24rem,calc(100vw-2rem))] rounded-xl px-4 py-2.5 text-left" data-remote-toast>
+      <button
+        type="button"
+        onClick={(event) => {
+          keepFocus(event);
+          store.dismiss(t.id);
+        }}
+        className={`${look} max-w-[min(24rem,100%)] px-4 py-2.5 text-left`}
+        data-remote-toast
+      >
         {text}
       </button>
     );
   }
-  const { label, run } = t.action;
   return (
-    <div className="toast-in overlay pointer-events-auto flex w-full max-w-sm items-center gap-2 rounded-xl py-1.5 pr-1.5 pl-4" data-remote-toast>
+    <div className={`${look} flex w-full max-w-sm items-center gap-2 py-1.5 pr-1.5 pl-4`} data-remote-toast>
       <span className="min-w-0 flex-1">{text}</span>
       <button
         type="button"
-        onClick={() => {
-          dismiss(t.id);
-          run();
+        onClick={(event) => {
+          keepFocus(event);
+          store.use(t);
         }}
         className="min-h-11 shrink-0 rounded-lg px-3 text-ui font-semibold text-link hover:bg-border/45 pointer-fine:min-h-7"
         data-remote-toast-action
       >
-        {label}
+        {t.action.label}
       </button>
     </div>
   );

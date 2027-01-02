@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { Check, ChevronDown, ChevronRight } from 'lucide-react';
 import { useWide } from '../lib/media.ts';
 import { Sheet } from './Sheet.tsx';
+import { useHoldToasts } from './Toasts.tsx';
 
 export interface ChoiceOption<T> {
   value: T;
@@ -65,6 +66,8 @@ export function ChoiceChip<T>({
   const list = useRef<HTMLUListElement>(null);
   const id = useId();
   const wide = useWide();
+  // Its list on a wide screen is a menu; on a phone it is a sheet, which has a place for messages.
+  useHoldToasts(open && wide);
 
   useLayoutEffect(() => {
     if (!open || !wide || !button.current || !list.current) return;

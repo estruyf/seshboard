@@ -6,8 +6,6 @@ import { toast } from './Toasts.tsx';
  * out when the toast's Undo is gone, also after you left the chat.
  */
 
-/** As long as a toast with a button stays. */
-const UNDO_MS = 6_000;
 /** The computer's list follows the answer a moment later: until then the item stays away. */
 const SETTLE_MS = 2_000;
 
@@ -29,22 +27,16 @@ export const useDismissed = (): ReadonlySet<string> => useSyncExternalStore(subs
 export function dismissLater(key: string, title: string, send: () => Promise<unknown>): void {
   if (pending.has(key)) return;
   set(key, true);
-  const timer = setTimeout(() => {
-    void send().then(
-      () => setTimeout(() => set(key, false), SETTLE_MS),
-      (error: Error) => {
-        set(key, false);
-        toast(`Could not resolve “${title}”`, { detail: error.message, tone: 'error' });
-      },
-    );
-  }, UNDO_MS);
   toast(`Resolved without an answer: ${title}`, {
-    action: {
-      label: 'Undo',
-      run: () => {
-        clearTimeout(timer);
-        set(key, false);
-      },
-    },
+    action: { label: 'Undo', run: () => set(key, false) },
+    // Not a time of its own: an open menu holds the toast, and Undo has to work for as long as it is there.
+    onGone: () =>
+      void send().then(
+        () => setTimeout(() => set(key, false), SETTLE_MS),
+        (error: Error) => {
+          set(key, false);
+          toast(`Could not resolve “${title}”`, { detail: error.message, tone: 'error' });
+        },
+      ),
   });
 }

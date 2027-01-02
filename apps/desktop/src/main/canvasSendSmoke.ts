@@ -64,12 +64,12 @@ export async function runCanvasSendStep(win: BrowserWindow, deps: CompanionsSmok
     await closeDialog();
 
     // The real pointer on Save, then the question.
-    const save = async () => {
-      const at = await there<{ x: number; y: number }>("(() => { const r = document.getElementById('save').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()");
+    const press = async (id: 'save' | 'status') => {
+      const at = await there<{ x: number; y: number }>(`(() => { const r = document.getElementById('${id}').getBoundingClientRect(); return { x: Math.round(r.left + r.width / 2), y: Math.round(r.top + r.height / 2) }; })()`);
       for (const type of ['mouseDown', 'mouseUp'] as const) page()!.sendInputEvent({ type, ...at, button: 'left', clickCount: 1 });
     };
     const sends = () => lines<{ kind: string; sessionId: string; text: string }>(deps.logs.starts).filter((l) => l.kind === 'send' && l.sessionId === ownId && l.text.startsWith(CANVAS_MESSAGE_PREFIX));
-    await save();
+    await press('save');
     const ask = "document.querySelector('[data-canvas-send-ask]')";
     if (!(await waitInPage(win, `!!${ask}`, 8_000))) return `a click on Save did not ask you: ${await status()}`;
     const asked = String(await js(win, `${ask}.innerText`));
@@ -92,16 +92,27 @@ export async function runCanvasSendStep(win: BrowserWindow, deps: CompanionsSmok
     if (!(await waitInPage(win, `${bubble}?.innerText.includes('Easy run, 8 km')`, 8_000))) return 'the message does not show in Simple chat with its canvas';
     if (await js(win, `${chat}.innerText.includes('${CANVAS_MESSAGE_PREFIX}')`)) return 'the chat shows the marking itself';
     await deps.shotBoth('canvas-send-chat');
+    const closed = page()?.id;
     await js(win, `${panel}.querySelector('[data-canvas-close]').click()`);
     if (!(await waitInPage(win, `!${panel}`, 3_000))) return 'the canvas did not close';
     await js(win, `${bubble}.querySelector('[data-canvas-from-open]').click()`);
     if (!(await waitInPage(win, `${panel}?.dataset.canvasView === 'page'`, 8_000))) return 'the canvas\u2019s name over the message did not open it';
 
-    if (!(await waitThere("document.body?.dataset.ready === 'yes'"))) return 'opened again, its page did not load';
+    // Opened again it is a new page: the closed one can still be there for a moment on a slow computer.
+    if (!(await until(() => !!page() && page()!.id !== closed, 8_000)) || !(await waitThere("document.body?.dataset.ready === 'yes'"))) return 'opened again, its page did not load';
+    // It loads before Chromium has a frame of it on screen, and a click before that is lost. So first clicks on its status
+    // line, which does nothing, until the page hears one.
+    await there("addEventListener('click', () => (document.body.dataset.heard = 'yes'), { once: true, capture: true }); 0");
+    let heard = false;
+    for (const end = Date.now() + 10_000; !heard && Date.now() < end; heard = await there<boolean>("document.body.dataset.heard === 'yes'")) {
+      await press('status');
+      await new Promise((resolve) => setTimeout(resolve, 100));
+    }
+    if (!heard) return 'opened again, a click on the canvas does not reach its page';
 
     // Again at once: the limit, in words; still one message.
     await there("document.getElementById('note').value = 'And a second one'");
-    await save();
+    await press('save');
     if (!(await waitThere("document.body.dataset.code === 'too-many'"))) return `a second message within the minute was not refused: ${await status()}`;
     if (sends().length !== 1) return 'a second message went within the minute';
 

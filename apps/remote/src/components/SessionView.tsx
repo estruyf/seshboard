@@ -62,7 +62,7 @@ import { startState } from '../lib/newOptions.ts';
 import { waitingLines } from '../lib/prompts.ts';
 import { DockedPrompt } from './PermissionCard.tsx';
 import { WorkingPanel } from './WorkingPanel.tsx';
-import { toast } from './Toasts.tsx';
+import { toast, ToastHost } from './Toasts.tsx';
 import { stopSpeaking } from './ReadAloud.tsx';
 import { useFinePointer, useMedia } from '../lib/media.ts';
 import { useVisualViewport } from './useVisualViewport.ts';
@@ -925,6 +925,8 @@ export function SessionView({
             toEndOn={replied}
             header={shown.card && card && <CatchUpCard card={card} prompt={asked} now={now} wide={wide} committed={committed === card.turnId} onChanges={() => (panelFits ? showPanel(true) : setSheet('changes'))} onCommit={() => (panelFits ? showPanel(true) : setSheet('commit'))} canCommit={Boolean(client) && files > 0} />}
           />
+          {/* Behind another tab this has no size: then a message goes above the bottom of the screen. */}
+          {tab === 'messages' && <ToastHost level="page" />}
           {error && (
             <div className="px-3 pt-2 sm:px-6">
               <p role="alert" className="mx-auto flex w-full max-w-3xl items-start gap-2 rounded-lg bg-error/10 px-3 py-2 text-ui text-error">

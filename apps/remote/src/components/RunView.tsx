@@ -6,7 +6,7 @@ import { useFinePointer } from '../lib/media.ts';
 import type { Client } from './Connected.tsx';
 import { MenuButton, type MenuItem } from './Menu.tsx';
 import { StepTree, useRunActions } from './RunParts.tsx';
-import { toast } from './Toasts.tsx';
+import { toast, ToastHost } from './Toasts.tsx';
 import { Button, ComputerTag } from './ui.tsx';
 import { TriggerOrigin } from './TriggerOrigin.tsx';
 
@@ -95,6 +95,7 @@ export function RunView({
               <StepTree state={state} client={client} canOpen={(id) => listed.has(id)} onOpenStep={(id) => onOpenSession(id)} />
             </div>
           </main>
+          <ToastHost level="page" />
           {state.run.parentSessionId ? (
             // You wrote here already: the run has its own session now, where the conversation goes on.
             <footer className="safe-bottom border-t border-border px-4 pt-2 sm:px-6">

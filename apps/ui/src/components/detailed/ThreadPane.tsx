@@ -9,7 +9,7 @@ import { JobAnsweredLines } from '../companions/JobQuestionCard.tsx';
 import { CHAT_COLUMN, COMPANION_SCROLL } from '../transcript/chatColumn.ts';
 import type { RenderItem } from '../transcript/displayItems.ts';
 import { OVERLAY_SELECTOR } from '../session/permissionKeys.ts';
-import { PanelResizeEdge, PanelSize } from '../transcript/PanelSize.tsx';
+import { PANEL_EDGE, PanelResizeEdge, PanelSize } from '../transcript/PanelSize.tsx';
 import { Button } from '../ui/Button.tsx';
 import { Checkbox } from '../ui/Checkbox.tsx';
 import { SegmentedControl } from '../ui/SegmentedControl.tsx';
@@ -151,7 +151,7 @@ export function ThreadPane({ root, beside, width, full, onFull, onClose, roots, 
   return (
     <aside
       aria-label="Thread"
-      className={`relative flex min-w-0 flex-col bg-bg ${beside && !full ? 'shrink-0 border-l border-border' : 'flex-1'}`}
+      className={`relative flex min-w-0 flex-col bg-bg ${beside && !full ? `shrink-0 ${PANEL_EDGE}` : 'flex-1'}`}
       style={{ '--thread-gutter': `${gutter}px`, ...(beside && !full ? { width } : {}) } as CSSProperties}
       onKeyDown={(event) => threadStepKey(event, roots, root, onStep)}
       {...chat.links}

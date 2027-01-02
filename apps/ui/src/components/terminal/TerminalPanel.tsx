@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, Folder, Globe, LoaderCircle, Maximize2, Minimize2, PanelBottom, PanelRight, Plus, RotateCcw, Sparkles, Square, SquareTerminal, Timer, X } from 'lucide-react';
-import { PanelSize } from '../transcript/PanelSize.tsx';
+import { PANEL_EDGE, PanelSize } from '../transcript/PanelSize.tsx';
 import { create } from 'zustand';
 import { useEffect, useId, useMemo, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react';
 import type { TerminalInfo, TerminalKind } from '@seshboard/protocol/client';
@@ -317,7 +317,7 @@ export function TerminalPanel({
       aria-label="Terminal"
       onKeyDown={onPanelKey}
       className={`relative flex min-h-0 min-w-0 flex-col ${tabs ? 'bg-bg' : 'theme-dark @container/terminal bg-terminal text-text'} ${
-        maximized ? 'flex-1' : tabs ? 'shrink-0 border-l border-border' : right ? 'shrink-0 border-l border-border terminal-edge-left' : 'shrink border-t border-border terminal-edge-top'
+        maximized ? 'flex-1' : tabs ? `shrink-0 ${PANEL_EDGE}` : right ? `shrink-0 ${PANEL_EDGE} terminal-edge-left` : 'shrink border-t border-border terminal-edge-top'
       }`}
       style={size}
       data-terminal-panel

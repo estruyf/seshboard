@@ -6,6 +6,7 @@ import { useOverlayHistory } from './overlayHistory.ts';
 import { PhoneQuestion } from './PhoneQuestion.tsx';
 import { PhoneRowView, ThreadRows, useShowFlash } from './PhoneRows.tsx';
 import { PromptCard, RequestState, SessionNames, StartedLine, StartedList } from './PhoneSessions.tsx';
+import { ToastHost } from './Toasts.tsx';
 import { useReading, type RowParts } from './TranscriptRow.tsx';
 import { Button, RoundButton } from './ui.tsx';
 import { useDetailedChat } from './usePhoneDetailed.ts';
@@ -171,6 +172,7 @@ export function PhoneThread({ root, parts, tail, foot, box, onRefresh, computer 
           </div>
         </SessionNames>
       </div>
+      <ToastHost level="thread" />
       {foot}
       <div className="mx-auto w-full max-w-3xl px-3 pt-2 sm:px-0">
         {jobs.length > 0 && (

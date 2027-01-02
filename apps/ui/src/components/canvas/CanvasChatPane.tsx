@@ -31,6 +31,7 @@ import { Select } from '../ui/Select.tsx';
 import { canvasChangeLine, canvasFirstMessage, canvasLine, CHAT_PANE_MIN_WIDTH, CHAT_PANE_MAX_SHARE, chatWidthForKey, NEW_CHAT, withCanvasSession } from './canvasView.ts';
 import { useCanvasChat } from './useCanvasChat.ts';
 import { prBranch } from '../github/githubStart.ts';
+import { PANEL_EDGE } from '../transcript/PanelSize.tsx';
 
 /**
  * The New session message box for a canvas's project (#384): no session until you send, the agent and options from
@@ -307,7 +308,7 @@ export function CanvasChatPane({ canvas, project, choices, companions = [], onPr
     useCanvasView.getState().setChatWidth(next, true);
   };
   return (
-    <aside aria-label={`Sessions with ${canvas.name}`} className="relative flex min-h-0 shrink-0 flex-col border-l border-border bg-sidebar forced-colors:border-l" style={{ width }} data-canvas-chat-pane={canvas.id}>
+    <aside aria-label={`Sessions with ${canvas.name}`} className={`relative flex min-h-0 shrink-0 flex-col bg-sidebar ${PANEL_EDGE}`} style={{ width }} data-canvas-chat-pane={canvas.id}>
       <div
         role="separator"
         aria-orientation="vertical"

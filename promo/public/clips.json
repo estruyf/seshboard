@@ -1,18 +1,31 @@
 {
   "profile": {
-    "frames": 202,
-    "fps": 30
+    "frames": 269,
+    "fps": 30,
+    "marks": {
+      "added": 203
+    }
   },
   "project": {
-    "frames": 366,
-    "fps": 30
+    "frames": 365,
+    "fps": 30,
+    "marks": {
+      "open": 53,
+      "workspace": 247
+    }
   },
   "companion": {
-    "frames": 197,
-    "fps": 30
+    "frames": 225,
+    "fps": 30,
+    "marks": {
+      "chip": 147
+    }
   },
   "companion-code": {
-    "frames": 197,
-    "fps": 30
+    "frames": 225,
+    "fps": 30,
+    "marks": {
+      "chip": 147
+    }
   }
 }
